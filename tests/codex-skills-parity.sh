@@ -663,6 +663,108 @@ if [ -x "$GENERATOR" ]; then
   fi
 fi
 
+# ── A whole skill retired from the manifest (#14) ─────────────────
+# The ownership inventory lists files only. Removing the stale files of a retired skill used to
+# leave its directories behind, empty, and the exact skill-directory check above then failed on
+# every later run. The generator now removes the directories a stale file leaves empty, walking
+# up from the file and stopping below skills/, references/ and bin/.
+if [ -x "$GENERATOR" ]; then
+  RETIRED_BUNDLE="$TEST_TMP_ROOT/retired skill bundle"
+  if "$GENERATOR" --bundle-root "$RETIRED_BUNDLE" >/dev/null 2>&1 \
+      && [ -r "$RETIRED_BUNDLE/$INVENTORY_NAME" ]; then
+    mkdir -p -- "$RETIRED_BUNDLE/skills/codex-retired/references/nested" \
+      "$RETIRED_BUNDLE/references/retired-dir/deeper"
+    printf '%s\n' '---' 'name: codex-retired' '---' "<!-- $GENERATED_MARKER -->" > \
+      "$RETIRED_BUNDLE/skills/codex-retired/SKILL.md"
+    printf '%s\n' 'retired nested resource' > \
+      "$RETIRED_BUNDLE/skills/codex-retired/references/nested/template.sh"
+    printf '%s\n' 'retired shared resource' > \
+      "$RETIRED_BUNDLE/references/retired-dir/deeper/resource.txt"
+    {
+      cat "$RETIRED_BUNDLE/$INVENTORY_NAME"
+      printf '%s\n' \
+        'references/retired-dir/deeper/resource.txt' \
+        'skills/codex-retired/SKILL.md' \
+        'skills/codex-retired/references/nested/template.sh'
+    } | LC_ALL=C sort -u > "$TEST_TMP_ROOT/retired-inventory"
+    mv "$TEST_TMP_ROOT/retired-inventory" "$RETIRED_BUNDLE/$INVENTORY_NAME"
+
+    if "$GENERATOR" --bundle-root "$RETIRED_BUNDLE" >/dev/null 2>&1; then
+      assert_no_file "$RETIRED_BUNDLE/skills/codex-retired" \
+        "rerun removes the directory of a skill retired from the manifest"
+      assert_eq "$(cat "$EXPECTED_SKILLS_FILE")" \
+        "$(find "$RETIRED_BUNDLE/skills" -mindepth 1 -maxdepth 1 -type d -print | sed 's#.*/##' | LC_ALL=C sort)" \
+        "bundle holds exactly the expected skill directories after a skill is retired"
+      assert_no_file "$RETIRED_BUNDLE/references/retired-dir" \
+        "rerun removes the directories a retired shared resource leaves empty"
+      assert_directory "$RETIRED_BUNDLE/references" \
+        "rerun keeps the references/ ownership root"
+    else
+      fail "generator exits non-zero while cleaning a retired skill"
+    fi
+
+    # A retired skill directory that also holds a file the inventory does not list: the owned
+    # file goes, the other file and the directories on its path stay.
+    mkdir -p -- "$RETIRED_BUNDLE/skills/codex-retired-kept/notes" \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/references"
+    printf '%s\n' '---' 'name: codex-retired-kept' '---' "<!-- $GENERATED_MARKER -->" > \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/SKILL.md"
+    printf '%s\n' 'retired nested resource' > \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/references/template.sh"
+    printf '%s\n' 'keep-this-byte-for-byte' > \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/notes/mine.txt"
+    {
+      cat "$RETIRED_BUNDLE/$INVENTORY_NAME"
+      printf '%s\n' \
+        'skills/codex-retired-kept/SKILL.md' \
+        'skills/codex-retired-kept/references/template.sh'
+    } | LC_ALL=C sort -u > "$TEST_TMP_ROOT/retired-inventory"
+    mv "$TEST_TMP_ROOT/retired-inventory" "$RETIRED_BUNDLE/$INVENTORY_NAME"
+
+    if "$GENERATOR" --bundle-root "$RETIRED_BUNDLE" >/dev/null 2>&1; then
+      assert_no_file "$RETIRED_BUNDLE/skills/codex-retired-kept/SKILL.md" \
+        "rerun removes the owned file of a retired skill that also holds another file"
+      assert_no_file "$RETIRED_BUNDLE/skills/codex-retired-kept/references" \
+        "rerun removes the emptied subdirectory of that retired skill"
+      assert_eq 'keep-this-byte-for-byte' \
+        "$(cat "$RETIRED_BUNDLE/skills/codex-retired-kept/notes/mine.txt" 2>/dev/null)" \
+        "rerun preserves a file the inventory does not list inside a retired skill directory"
+    else
+      fail "generator exits non-zero while cleaning a retired skill that holds another file"
+    fi
+  else
+    fail "retired-skill cleanup could not be exercised because no fresh bundle was generated"
+  fi
+
+  # The walk itself, run on its own: it stops below an ownership root even when the root ends
+  # up empty, stops at a directory that still holds something, and leaves a symlink alone.
+  PRUNE_FUNCTION="$(sed -n '/^prune_empty_parents() {$/,/^}$/p' "$GENERATOR")"
+  if [ -n "$PRUNE_FUNCTION" ]; then
+    PRUNE_BUNDLE="$TEST_TMP_ROOT/prune walk bundle"
+    PRUNE_EXTERNAL="$TEST_TMP_ROOT/prune walk external"
+    mkdir -p -- "$PRUNE_BUNDLE/bin/empty/deeper" "$PRUNE_BUNDLE/references/held/empty" \
+      "$PRUNE_BUNDLE/skills" "$PRUNE_EXTERNAL/empty"
+    printf '%s\n' 'held' > "$PRUNE_BUNDLE/references/held/other.txt"
+    ln -s -- "$PRUNE_EXTERNAL" "$PRUNE_BUNDLE/skills/link"
+    (
+      eval "$PRUNE_FUNCTION"
+      prune_empty_parents "$PRUNE_BUNDLE" 'bin/empty/deeper/file'
+      prune_empty_parents "$PRUNE_BUNDLE" 'bin/file'
+      prune_empty_parents "$PRUNE_BUNDLE" 'references/held/empty/file'
+      prune_empty_parents "$PRUNE_BUNDLE" 'skills/link/empty/file'
+    ) >/dev/null 2>&1
+    assert_no_file "$PRUNE_BUNDLE/bin/empty" "the walk removes every empty directory below the root"
+    assert_directory "$PRUNE_BUNDLE/bin" "the walk keeps an ownership root that ended up empty"
+    assert_no_file "$PRUNE_BUNDLE/references/held/empty" \
+      "the walk removes the empty directory under a directory that holds a file"
+    assert_eq 'held' "$(cat "$PRUNE_BUNDLE/references/held/other.txt" 2>/dev/null)" \
+      "the walk stops at a directory that still holds a file"
+    assert_directory "$PRUNE_EXTERNAL/empty" "the walk does not go through a symlinked directory"
+  else
+    fail "generator defines prune_empty_parents"
+  fi
+fi
+
 # ── 拒絕不安全的輸出目的地 ───────────────────────────────────────
 # generator 會在輸出目錄內 rm -rf 孤兒。目的地被指到 repo root 時,那個迴圈會
 # 把 .git/、plugins/、scripts/ 一併當孤兒 —— 破壞不可逆,所以必須擋在刪除之前。
