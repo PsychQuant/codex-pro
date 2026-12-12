@@ -10,3 +10,6 @@ __pycache__/
 # run state is written per run. Values to put in the config: CLAUDE.md, Development workflow.
 .claude/.idd/local.json
 .claude/.idd/state/
+# IDD also writes a working-tree lock and isolated worktrees for concurrent runs.
+.claude/.idd/tree-lock
+.claude/worktrees/

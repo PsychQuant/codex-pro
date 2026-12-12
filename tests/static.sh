@@ -175,6 +175,28 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
   fi
 done
 
+# ── IDD run paths (#33, #39): ignored by the tracked .gitignore, not only per clone ──
+# A throwaway repository that holds only this .gitignore stands for a fresh clone: it has no
+# .git/info/exclude entry, and `check-ignore -v` names the file whose rule matched.
+gitignore_probe=$(mktemp -d)
+if git init -q "$gitignore_probe" >/dev/null 2>&1 \
+    && cp "$REPO_ROOT/.gitignore" "$gitignore_probe/.gitignore"; then
+  for idd_path in \
+      .claude/.idd/local.json \
+      .claude/.idd/state/run.json \
+      .claude/.idd/tree-lock \
+      .claude/worktrees/run/file; do
+    gitignore_rule=$(git -C "$gitignore_probe" check-ignore -v -- "$idd_path" 2>/dev/null || true)
+    case "$gitignore_rule" in
+      .gitignore:*) pass ".gitignore ignores $idd_path" ;;
+      *) fail ".gitignore ignores $idd_path (no rule in the tracked .gitignore matched)" ;;
+    esac
+  done
+else
+  fail "could not build the throwaway repository for the .gitignore check"
+fi
+rm -rf -- "$gitignore_probe"
+
 # ── Role registry (#20): the one place that names a model per kind of request ──
 role_check=$(python3 - "$REPO_ROOT/plugins/codex-pro/references" <<'ROLES'
 import json, os, re, sys
