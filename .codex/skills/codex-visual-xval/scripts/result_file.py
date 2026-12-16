@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import tempfile
 from typing import Any
 
@@ -236,6 +237,10 @@ def emit(text: str, error: str | None, argv: list[str], run: str | None = None) 
             raise refused
         # through the write entry; --out is the user's own path, so a link or a FIFO there is refused, not replaced
         # (round 11, F1; round 12, H1)
+        # SIGINT and SIGTERM are held from here to the end of the process, where a held signal is dropped: the
+        # replace that puts the file in place and the line that names it are done whole or not at all. Before this
+        # the step can be interrupted like any other, and the write entry removes its temporary file (#28, E6)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         write_bytes(target, data, refuse_links=True)
     except (OSError, Stop) as exc:   # the result step's own error, kept out of the run's (round 8, K1)
         if exc is refused:
@@ -269,6 +274,9 @@ def last_resort(run: str) -> tuple[str, str]:
         "its answers were sealed before they were read, depend on the skill being followed.",   # true of any run: no record read (round 18 audit)
         "- Classes without a key point, if the vocabulary has any, are compared by count only, so count "
         "disagreements on them cannot be settled.",
+        "- If the vocabulary has relations, a SAM distance settles a relation both ways only when SAM measured as many "
+        "tips as both sides counted, which treats the agreed count as the true count; both sides can miss the same "
+        "object.",
         "- The model that gave the first side's answers is not shown here; if it was not a Claude model, both "
         "sides may come from one model family, whose errors are not independent."]
     return "\n".join(lines) + "\n", error

@@ -57,7 +57,7 @@ Marketplace metadata 讓同一份 Git snapshot 可被 Codex CLI／App 或 Claude
 | `visual-xval` (`/codex-pro:codex-visual-xval`) | v0.1.0 | 視覺交叉驗證：Claude 與 Codex 對同一批圖片各自判讀，Claude 的答案先封存（SHA-256＋時間），Codex 經 `codex-call --image` 盲答。分歧分數量、位置、關係三類，只用放大輪、SAM 2.1 量測、物理約束裁決，不用多數決。需要 parallel-ai-agents 2.24.0 以上的 `codex-call`；SAM 環境首次使用前徵得同意才安裝（約 1 GB）。結果寫 `.codex-pro/visual-xval-<ts>.md`。失敗一律寫結果檔、不 retry；`codex-call` 的失敗一律當成已送出，是否登入、圖片與題目是否就緒改在呼叫前自己檢查。 |
 | `status` (`/codex-pro:codex-status`) | v0.1.0 | Read-only consumer — 掃 `.codex-pro/*.md` 並輸出 markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄）。 |
 | `result` (`/codex-pro:codex-result`) | v0.1.0 | Read-only consumer — 顯示特定 result file（frontmatter + body verbatim）、三 selection mode 互斥：位置 `<filename>` / `--latest <skill>` / `--latest`（無 arg）；用 filename ISO8601 portion 決定 most recent（不查 mtime / frontmatter timestamp）；fail-fast with `/codex-pro:codex-status` 或 producer skill 之 remediation、不 silent fallback。 |
-| `cancel` (`/codex-pro:codex-cancel`) | v0.1.0 | **Informational only** — codex-pro v0.2 為 stateless single-shot、不殺任何 PID、不送 HTTPS；輸出 stateless explainer + 3 條 remediation（Ctrl-C / `--max-time 600` timeout / future v0.3+ background mode）、永遠 exit 0、deterministic byte-identical output；displayed limitation 而非 silent stub。 |
+| `cancel` (`/codex-pro:codex-cancel`) | v0.1.0 | **Informational only** — codex-pro v0.2 為 stateless single-shot、不殺任何 PID、不送 HTTPS；輸出 stateless explainer + 3 條 remediation（由啟動 run 的 session 執行 `codex-call --abort <run id>` / `--max-time 600` timeout / future 版本代為 abort）、永遠 exit 0、deterministic byte-identical output；displayed limitation 而非 silent stub。 |
 | `config` (`/codex-pro:codex-config`) | v0.1.0 | Read-only consumer — display resolved profile（global `~/.codex-pro/profile.yaml` + project `.codex-pro/profile.yaml` two-layer、field-level merge、project override global）；4-row markdown table（field / resolved value / source）+ 2 行 file 存在性；schema v0.1（4 fields：`model` / `effort` / `max_time` / `focus_default`）；missing field → hardcoded default（gpt-5.6-sol / xhigh / 600 / 空）；零 file mutation、零 Codex 互動。補 Design constraint #5 profile-based config 部分落地。 |
 
 ## Review vs adversarial-review — when to use which
@@ -94,7 +94,7 @@ v0.2 起 codex-pro 把 skill 分四 category 讓使用者一眼看出「跑這�
 2. 用 producer skill 跑 review / rescue / adversarial-review（each 一次 quota）
 3. 用 `/codex-pro:codex-status` 列出累積的 result files（read-only）
 4. 用 `/codex-pro:codex-result --latest` 看最近一次 detail（read-only）
-5. 想 cancel 跑到一半的 producer call？用 Ctrl-C 或等 `--max-time 600`（`/codex-pro:codex-cancel` 為 informational explainer、解釋為何 v0.2 stateless model 無法真 cancel）
+5. 想 cancel 跑到一半的 producer call？請 Claude 在同一個 session 執行 `codex-call --abort <run id>`（review／rescue／adversarial-review 的 worker 不會因為 Ctrl-C 停下），或等 `--max-time 600`（`/codex-pro:codex-cancel` 為 informational explainer、說明它為何不能代為 cancel）
 
 ## Codex 原生安裝
 

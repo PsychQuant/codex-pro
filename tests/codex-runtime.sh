@@ -279,7 +279,7 @@ for producer_skill in codex-review codex-adversarial-review codex-rescue; do
     'error=package_corruption' \
     'legacy PATH fallback' \
     'command -v codex-call' \
-    '"$CODEX_CALL" \'; do
+    '"$CODEX_CALL" --detach \'; do
     assert_contains "$producer_body" "$required_text" "$producer_skill runtime resolver contains: $required_text"
   done
 
@@ -316,7 +316,7 @@ for producer_skill in codex-review codex-adversarial-review codex-rescue; do
     '[ -L "$BUNDLE_ROOT/.claude-plugin/plugin.json" ]' \
     'error=package_corruption' \
     'legacy PATH fallback' \
-    '"$CODEX_CALL" \'; do
+    '"$CODEX_CALL" --detach \'; do
     assert_contains "$producer_body" "$required_text" "source $producer_skill runtime resolver contains: $required_text"
   done
   if grep -q '^codex-call \\' "$producer_path"; then
@@ -373,6 +373,114 @@ PY_RESOLVER
   fi
 done
 [ -n "$claude_fixture" ] && rm -rf "$claude_fixture"
+
+# ── Producer wait contract (#26): start with --detach, wait with --poll ──
+# The start block and the poll block are taken from each source SKILL.md, their
+# documented placeholders are filled in, and they run against a stub codex-call
+# that keeps its state in files, as the real worker keeps its run on disk.
+wait_fixture=$(mktemp -d "${TMPDIR:-/tmp}/codex-runtime-wait.XXXXXX") || wait_fixture=""
+for producer_skill in codex-review codex-adversarial-review codex-rescue; do
+  producer_path="$REPO_ROOT/plugins/codex-pro/skills/$producer_skill/SKILL.md"
+  [ -r "$producer_path" ] && [ -n "$wait_fixture" ] || { fail "wait contract fixture for $producer_skill"; continue; }
+  fx="$wait_fixture/$producer_skill"; mkdir -p "$fx"
+  wait_check=$(python3 -I - "$producer_path" "$fx/start.sh" "$fx/poll.sh" <<'PY_WAIT'
+import re
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+a = text.index("\n### Step 4.3: codex-call invocation\n")
+step = text[a:text.index("\n## Step 5", a)]
+blocks = re.findall(r"^```\n(.*?)^```$", step, flags=re.M | re.S)
+start = [b for b in blocks if "--detach" in b]
+poll = [b for b in blocks if "--poll" in b]
+checks = {
+    "one_start_block": len(start) == 1 and start[0].count("--detach") == 1,
+    "one_poll_block": len(poll) == 1 and '--poll "<run_id>" --wait 100' in poll[0],
+    "start_is_guarded": bool(start) and start[0].startswith('if [ -z "$CODEX_RUNTIME_ERROR" ]; then\n'),
+    "max_time_passed": bool(start) and '--max-time "$MAX_TIME"' in start[0],
+    "no_sync_call": not re.search(r'^\s*"\$CODEX_CALL" \\$', step, flags=re.M),
+    "states": all(f"| `{t}" in step for t in ("RUNNING", "DONE <path>", "FAILED <reason>", "TIMEOUT")),
+    "abort_documented": '--abort "<run_id>"' in step,
+    "not_a_retry": "這不是 retry" in step,
+    "legacy_fallback": "legacy PATH fallback" in step and "--help" in step,
+    "still_foreground": "run_in_background" in step and "前景同步執行" in step,
+    "no_shell_sleep": not re.search(r"^\s*sleep \d", step, flags=re.M),
+}
+if start:
+    body = re.sub(r"--output \.codex-pro/[a-z-]+-<timestamp>\.md", '--output "$OUT"', start[0])
+    body = re.sub(r'--instructions "<[^"]*>"', '--instructions "fixture instructions"', body)
+    body = re.sub(r"--prompt-file <[^>]*>", '--prompt-file "$PROMPT_FILE"', body)
+    checks["placeholders_filled"] = "<" not in body
+    open(sys.argv[2], "w", encoding="utf-8").write(body)
+if poll:
+    open(sys.argv[3], "w", encoding="utf-8").write(
+        poll[0].replace('"<codex_call>"', '"$1"').replace('"<run_id>"', '"$2"'))
+print(" ".join(f"{k}={'ok' if v else 'MISSING'}" for k, v in checks.items()))
+PY_WAIT
+)
+  case "$wait_check" in
+    *MISSING*|"") fail "source $producer_skill wait contract: $wait_check" ;;
+    *) pass "source $producer_skill wait contract ($wait_check)" ;;
+  esac
+  [ -s "$fx/start.sh" ] && [ -s "$fx/poll.sh" ] || continue
+  # The stub: --detach records the request and prints a 32-character id; --poll answers from a script of
+  # states, one line per call, and stays on the last one.
+  cat >"$fx/codex-call" <<STUB
+#!/usr/bin/env bash
+case "\${1:-}" in
+  --detach)
+    if [ -e "$fx/refuse-start" ]; then echo "error: HTTP 401 unauthorized" >&2; exit 1; fi
+    printf '%s\n' "\$*" >>"$fx/requests"
+    printf '0123456789abcdef0123456789abcdef\n' ;;
+  --poll)
+    [ "\${2:-}" = "0123456789abcdef0123456789abcdef" ] && [ "\${3:-}" = "--wait" ] || { echo "unknown run id" >&2; exit 1; }
+    n=\$(cat "$fx/polls" 2>/dev/null || echo 0); n=\$((n + 1)); printf '%s\n' "\$n" >"$fx/polls"
+    line=\$(sed -n "\${n}p" "$fx/states"); [ -n "\$line" ] || line=\$(tail -1 "$fx/states")
+    [ "\$line" = "HANG" ] && { sleep 30; exit 0; }
+    printf '%s\n' "\$line"
+    case "\$line" in RUNNING|DONE*) exit 0 ;; FAILED*) exit 2 ;; TIMEOUT) exit 3 ;; esac ;;
+  *) echo "unexpected: \$*" >&2; exit 64 ;;
+esac
+STUB
+  chmod +x "$fx/codex-call"
+  run_start() {
+    ( cd "$fx" && CODEX_RUNTIME_ERROR="${1:-}" CODEX_CALL="$fx/codex-call" MODEL=m EFFORT=e MAX_TIME=900 \
+        OUT="$fx/out.md" PROMPT_FILE="$fx/prompt.txt" bash "$fx/start.sh" 2>&1 )
+  }
+  run_poll() { bash "$fx/poll.sh" "$fx/codex-call" "0123456789abcdef0123456789abcdef" 2>&1; }
+  rm -f "$fx/requests" "$fx/polls"; printf 'RUNNING\nRUNNING\nDONE %s\n' "$fx/out.md" >"$fx/states"
+  start_out=$(run_start)
+  assert_contains "$start_out" "run_id=0123456789abcdef0123456789abcdef" "$producer_skill start prints the run id"
+  assert_contains "$start_out" "codex_call=$fx/codex-call" "$producer_skill start prints the runtime path the polls need"
+  assert_contains "$start_out" "start_status=0" "$producer_skill start reports its status"
+  assert_contains "$(cat "$fx/requests")" "--max-time 900" "$producer_skill hands the profile's max_time to the worker, above the 600 s Bash ceiling"
+  assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill first poll: still running"
+  assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill second poll: still running"
+  assert_eq "DONE $fx/out.md poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill third poll: done, with the output path"
+  assert_eq "1" "$(wc -l <"$fx/requests" | tr -d ' ')" "$producer_skill sends one request however many polls it takes"
+  rm -f "$fx/polls"; printf 'FAILED 429 rate limit reached\n' >"$fx/states"
+  assert_eq "FAILED 429 rate limit reached poll_status=2" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill poll reports a failure with its reason"
+  rm -f "$fx/polls"; printf 'TIMEOUT\n' >"$fx/states"
+  assert_eq "TIMEOUT poll_status=3" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill poll reports the worker's own timeout (the inner limit expired first)"
+  # The outer limit expires first: the harness ends one poll call; the run is untouched and the next poll answers.
+  rm -f "$fx/polls"; printf 'HANG\nDONE %s\n' "$fx/out.md" >"$fx/states"
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 1 bash "$fx/poll.sh" "$fx/codex-call" "0123456789abcdef0123456789abcdef" >/dev/null 2>&1
+    assert_eq "DONE $fx/out.md poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill: a poll ended by the harness loses nothing, the next poll answers"
+    assert_eq "1" "$(wc -l <"$fx/requests" | tr -d ' ')" "$producer_skill: and no second request is sent"
+  else
+    skip "$producer_skill: a poll ended by the harness" "no timeout command on this machine"
+  fi
+  rm -f "$fx/requests"; : >"$fx/refuse-start"
+  start_out=$(run_start)
+  assert_contains "$start_out" "start_status=1" "$producer_skill: a start that fails reports a non-zero status"
+  assert_contains "$start_out" "run_id=" "$producer_skill: and prints an empty run id, so nothing is polled"
+  refute_contains "$start_out" "run_id=0123" "$producer_skill: no run id is invented for a failed start"
+  rm -f "$fx/refuse-start" "$fx/requests"
+  start_out=$(run_start package_corruption)
+  assert_eq "" "$start_out" "$producer_skill: a runtime preflight error starts nothing"
+  assert_no_file "$fx/requests" "$producer_skill: and sends nothing"
+done
+[ -n "$wait_fixture" ] && rm -rf "$wait_fixture"
 
 # Build a controlled Darwin fixture. The wrapper copy receives a fixture-only
 # expected hash; the committed wrapper remains pinned to the real snapshot.

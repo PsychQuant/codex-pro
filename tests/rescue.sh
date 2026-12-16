@@ -75,8 +75,10 @@ def invocation_block_guarded(block: str) -> bool:
         return False
     body = guard.group("body")
     return (
-        body.count('"$CODEX_CALL"') == 1
-        and re.search(r'^[ \t]+"\$CODEX_CALL"[ \t]+\\$', body, re.MULTILINE)
+        body.count('"$CODEX_CALL" --') == 1
+        and re.search(
+            r'^[ \t]+CODEX_RUN_ID=\$\("\$CODEX_CALL" --detach[ \t]+\\$', body, re.MULTILINE
+        )
         is not None
     )
 

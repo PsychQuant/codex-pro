@@ -45,7 +45,7 @@ allowed-tools:
 4. `parse_failed`：Codex 的回覆不是符合 schema 的 JSON
 5. `runtime_unavailable`：找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`python3` 比 3.10 舊、`codex-call` 根本沒能啟動，或寫不進 prompt 檔
 6. `internal_error`：腳本內部的意外例外。照樣寫結果檔；例外的文字只留在 run 目錄的 `error.json`，結果檔只說它在那裡。
-   步驟被 SIGINT 或 SIGTERM 中斷時也是這一類（它已寫出的檔照樣登記；`result` 不登記任何東西，而且在兩個直譯器都擋住中斷到結束、不會被打斷；3.9 的路徑從它的第一個敘述起擋住中斷；Python 啟動時到的訊號則在寫任何東西之前結束程序，那個訊號在啟動時就被忽略的除外），只有 `ask` 在 codex-call 執行中被中斷是 `backend_error`
+   步驟被 SIGINT 或 SIGTERM 中斷時也是這一類（它已寫出的檔照樣登記；`result` 不登記任何東西；主路徑（Python 3.10 以上）的 `result` 讀紀錄時可以被中斷，那是它自己的失敗，只從把結果檔換上去的那一步起擋住中斷到結束，所以結果檔與印出的路徑要嘛完整、要嘛沒有，也不留暫存檔；3.9 的路徑從它的第一個敘述起擋住中斷；Python 啟動時到的訊號則在寫任何東西之前結束程序，那個訊號在啟動時就被忽略的除外），只有 `ask` 在 codex-call 執行中被中斷是 `backend_error`
 7. `backend_error`：`codex-call` 啟動之後失敗、沒有更具體的類別：後端回錯誤（例如 HTTP 500）、連線中斷、
    沒說明原因（`HTTP 0`），或它自己的本機問題（讀不到 prompt、鎖檔權限）；`ask` 在 codex-call 執行中被 SIGINT 或 SIGTERM 中斷時也是這一類
    （codex-call 跟著終止，它已寫出的回覆照樣登記）。
@@ -215,13 +215,13 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
 `runtime_unsupported`）；寫好 prompt 檔，記下請求時間（這一步先前在送出前停下的錯誤，此時清除）後送出、
 驗證回覆、記下回覆的 SHA-256。從記下請求之前到 codex-call 啟動之間擋住中斷：這段期間收到的中斷要等到啟動之後才處理，
 啟動成功時這一輪就算已送出。這段期間因為其他原因停下（codex-call 沒能啟動、登記失敗、意外例外）時，在擋住的狀態下撤回
-請求；訊息在這一步寫出的檔登記之後才決定，與錯誤的 `used_up` 用同一個判斷：請求不在紀錄上寫 nothing was sent，還在紀錄上（撤回失敗）說這一輪已用掉，請求紀錄與帳本不符（登記不進去）時說判斷不了、這一輪算用掉；codex-call 啟動之後的意外失敗說已經送出。送出前的檢查發現請求紀錄被改過而停下時，這一步沒有記下請求，所以寫 nothing was sent，錯誤也不算用掉。一步停下或完成之後，記錄期間的中斷一律忽略。它只印出狀態，Codex 的答案寫在 `$RUN/codex.json`。
+請求；訊息在這一步寫出的檔登記之後才決定，與錯誤的 `used_up` 用同一個判斷：三種說法有優先序：(1) 判斷為沒用掉（請求不在紀錄上，或這一步還沒記下請求就停下）寫 nothing was sent；(2) 否則 codex-call 只要啟動過，一律說已經送出，不論請求紀錄此時與帳本符不符；(3) 否則請求紀錄與帳本不符（登記不進去）時說判斷不了、這一輪算用掉；以上都不是，就是請求還在紀錄上（撤回失敗），說這一輪已用掉。這一步寫出的檔只登記一次，說法與 `used_up` 都在那一次登記之後判定。送出前的檢查發現請求紀錄被改過而停下時，這一步沒有記下請求，所以寫 nothing was sent，錯誤也不算用掉。一步停下或完成之後，記錄期間的中斷一律忽略。它只印出狀態，Codex 的答案寫在 `$RUN/codex.json`。
 
 **每一輪只送一次**：同一輪再跑一次 `ask` 會被拒絕，已記錄的答案不會被取代。這是「不 retry」與
 「不用重問來湊一致」的程式保證。
 
 **codex-call MUST 前景同步執行（foreground, synchronous）**：嚴禁 `run_in_background`、`&`、nohup。
-已知限制（PsychQuant/codex-pro#26 追蹤）：在 Claude Code 裡呼叫 `ask` 時，Bash 工具的 timeout 要設成 600000
+已知限制（PsychQuant/codex-pro#26）：review、rescue、adversarial-review 已改為 `codex-call --detach` 加輪詢，本 skill 不能照做，因為 codex-call 的背景模式不帶圖片（`--image` 只限同步模式；worker 重建請求時沒有圖），而且 `ask` 的請求紀錄與中斷規則以「codex-call 是它的子程序」為前提。所以 `ask` 仍是一次同步呼叫：在 Claude Code 裡呼叫 `ask` 時，Bash 工具的 timeout 要設成 600000
 （不設時 120 秒就被結束）。即使如此，它的上限 600 秒等於預設的 `max_time`；`max_time` 為預設值或更大時，harness 會比 codex-call 先到期，
 `timeout` 這個類別出不來（`max_time` 加上送出前的檢查時間明顯小於 600 時 codex-call 先逾時：回應標頭已到時記為 `timeout`，還沒到就逾時時它印 `HTTP 0`，記為 `backend_error`，見 PsychQuant/parallel-ai-agents#89）：harness 以 SIGTERM 結束時記成 `backend_error`；以 SIGKILL 結束時什麼都來不及記，但請求
 已經記下，結果檔仍會顯示這一輪失敗：沒有其他紀錄不符時從請求紀錄推出 `backend_error`，否則（例如 codex-call 之後
@@ -245,8 +245,8 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
   不記；其餘的拒絕（含 run 目錄上未知的 `--round`）記一行在 `errors.jsonl`。
 - **這一步跑不起來或寫不出檔，但 run 沒有停**：`python3` 比 3.10 舊時，`result` 以外的每一步都停在 `runtime_unavailable`
   （`--run` 含 `..` 或是 symlink 時例外，屬於上面的第四組；沒給 `--run`、`--run` 後面沒有值或給空字串時，兩個直譯器都只印用法、exit 64，什麼都不寫；run 照原樣，改用 3.10 以上重跑那一步）；以及 `result` 自己的失敗（`target_invalid`：位置會落在 `--run` 指的目錄裡、
-  路徑沒有指名檔案（含空的 `--out`）或它的目錄不存在、`--out` 是 symlink 或不是一般檔、寫不出去；被中斷或意外失敗時是
-  `internal_error`（`result` 擋住中斷到結束，只有意外失敗）；`--run` 含 `..` 或是 symlink 時屬於上面的第四組，什麼都不寫）。
+  路徑沒有指名檔案（含空的 `--out`）或它的目錄不存在、`--out` 是 symlink 或不是一般檔、寫不出去；意外失敗，或主路徑在換上結果檔之前被中斷時是
+  `internal_error`（3.9 的路徑全程擋住中斷，只有意外失敗）；`--run` 含 `..` 或是 symlink 時屬於上面的第四組，什麼都不寫）。
   `$RUN/error.json` 不會改變；照訊息修好（換 Python、給 `--out` 一個 run 外的路徑）之後重跑同一步。
 - **run 停止**：`$RUN/error.json` 記下錯誤（run 已有一個與帳本不符或永遠解不開的錯誤，或帳本不見、讀不到時，這次只記進歷史，
   原本的錯誤留著；error.json 寫不出去時也只剩歷史）。`ask` 在記下請求之後、codex-call 啟動之前停下時（啟動失敗、
@@ -378,7 +378,7 @@ run 停在 Step 5 時也要跑這兩步：沒有比對結果時 `adjudicate` 照
 錯誤會被清除，歷史留在 `$RUN/errors.jsonl`。被拒絕的指令（見 Step 5 的四組）不會取代這個 run 原本的錯誤：
 `--run` 含 `..`、是 symlink 或不是 run 目錄時什麼都不記，其餘在 `errors.jsonl` 記一行。用掉的 run 或一輪的錯誤（init 嘗試記下之後的 init 錯誤、請求記下之後那一輪的錯誤）
 永遠解不開：之後別的步驟停下只記進歷史，不會取代它，也不會被清除；萬一它不見了，結果檔也會從紀錄推出這個失敗。用掉與否在
-寫下錯誤的當下判定、記在錯誤裡（`used_up`），所以送出前停下的錯誤，修好後重跑那一輪成功時照常清除。回報使用者結果檔路徑、一致率與各裁決的數量。
+寫下錯誤的當下判定、記在錯誤裡（`used_up`），所以送出前停下、判定為沒用掉的錯誤，修好後重跑那一步成功時照常清除（已經問過的那一輪不會再完成：那種錯誤留到別的步驟的錯誤取代它為止）。回報使用者結果檔路徑、一致率與各裁決的數量。
 
 ## Result file structure（完整契約）
 

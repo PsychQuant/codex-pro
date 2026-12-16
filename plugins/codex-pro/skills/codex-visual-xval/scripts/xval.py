@@ -202,6 +202,9 @@ def _older_python(argv):
                  "its answers were sealed before they were read, depend on the skill being followed.",
                  "- Classes without a key point, if the vocabulary has any, are compared by count only, so count "
                  "disagreements on them cannot be settled.",
+                 "- If the vocabulary has relations, a SAM distance settles a relation both ways only when SAM measured as many "
+                 "tips as both sides counted, which treats the agreed count as the true count; both sides can miss the same "
+                 "object.",
                  "- The model that gave the first side's answers is not shown here; if it was not a Claude model, "
                  "both sides may come from one model family, whose errors are not independent."]
         out = argv[argv.index("--out") + 1] if "--out" in argv and argv.index("--out") + 1 < len(argv) else None
@@ -689,7 +692,7 @@ def call_codex(run: str, prompt: str, images: list[str], tag: str, argv: list[st
         proc.kill()
         proc.wait()   # what it wrote before it stopped is entered as the step ends (round 10, C4; round 12, G3)
         state = ("codex-call was stopped" if status is None else
-                 "codex-call ended on a signal as the step was interrupted" if status < 0 else
+                 "codex-call had ended on a signal when the interrupt was handled" if status < 0 else
                  "codex-call had ended when the interrupt was handled")
         raise Stop("backend_error", f"interrupted: {state}; the request is counted as sent, so this round is used up")
     except BaseException:
@@ -1107,10 +1110,9 @@ def main(argv: list[str]) -> None:
         return "; the request is on record, so this round counts as used up"
     def stopped_by_interrupt() -> None:
         stopping.append(0)
-        commit_written(files)
         entered = "; what it wrote is entered in the run's ledger" if command != "result" else ""   # result: none (L5)
-        stop_run(run, step, "internal_error", "interrupted: the step was stopped partway" + entered + request_note(),
-                 command != "result", refused=False, files=files)
+        stop_run(run, step, "internal_error", "interrupted: the step was stopped partway" + entered,
+                 command != "result", refused=False, files=files, note=request_note)
     # Both handlers are installed while both signals are held, and taken only once both are in place, inside the outer
     # net, so no signal finds one installed and the other not (round 19, B1 and its audit). One that arrives before this,
     # as Python starts, ends the process with its default action, before anything is written.
@@ -1119,8 +1121,9 @@ def main(argv: list[str]) -> None:
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:   # an ignored SIGINT stays ignored
         signal.signal(signal.SIGINT, interrupted)
     try:
-        if command != "result":   # result holds both until it exits, as under Python 3.9 (round 20, D3)
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous)   # a signal held above arrives here, in the net
+        # every step, result included: result reads the run's records like any other step, so one that stalls on them
+        # can be interrupted; it holds both signals only around the replace that puts its file in place (#28, E6)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)   # a signal held above arrives here, in the net
         try:
             if command not in ("init", "confirm-privacy", "result") and not is_run_dir(run):
                 # the steps that may write into a directory that is not a run are a closed list (round 6, Q1)
@@ -1153,17 +1156,15 @@ def main(argv: list[str]) -> None:
             files.commit()   # what the step wrote, entered as it ends (round 12, G3)
         except Stop as stop:   # result's own failure goes to the history only: the run's error stays (round 7, Y3)
             stopping.append(0)   # stopping: recording it is not cut short by an interrupt (round 16, Q7)
-            commit_written(files)
-            detail = stop.detail + request_note() if stop.note else stop.detail   # after the entry (round 19, B2)
-            stop_run(run, stop.step or step, stop.error, detail, stop.record and command != "result",
-                     refused=not stop.record, records=stop.records, source=stop.source, files=files)
+            stop_run(run, stop.step or step, stop.error, stop.detail, stop.record and command != "result",
+                     refused=not stop.record, records=stop.records, source=stop.source, files=files,
+                     note=request_note if stop.note else None)   # said after the one entry (round 19, B2; #28 E1)
         except KeyboardInterrupt:   # SIGINT or SIGTERM: what it wrote is entered, and the error says so (round 12, G2)
             stopped_by_interrupt()
         except Exception as exc:   # an unexpected failure still leaves a record and a result file
             stopping.append(0)
-            commit_written(files)
-            stop_run(run, step, "internal_error", f"{type(exc).__name__}: {failure(exc)}" + request_note(), command != "result",
-                     refused=False, source="python", files=files)
+            stop_run(run, step, "internal_error", f"{type(exc).__name__}: {failure(exc)}", command != "result",
+                     refused=False, source="python", files=files, note=request_note)
         clear_error(run, step, files)
     except KeyboardInterrupt:
         # one that arrived as a stop or the end began, before `stopping` was set, is answered and recorded too
@@ -1181,10 +1182,17 @@ def commit_written(files: Step) -> None:
 
 def stop_run(run: str, command: str, error: str, detail: str, record_error: bool = True,
              refused: bool | None = None, records: list[str] | None = None, source: str = "xval",
-             files: Step | None = None) -> None:
+             files: Step | None = None, note: Any = None) -> None:
     """refused marks a command whose step was already done; a result step's own failure is not one,
     though it does not replace the run's error either (round 8, K1). source says who wrote the detail:
-    the result file shows it only when it is xval's own (round 9)."""
+    the result file shows it only when it is xval's own (round 9). What the step wrote is entered here, once,
+    before anything is decided: `note` (what happened to an ask's request) and the error's `used_up` are both read
+    after that one entry, so the answer and error.json cannot disagree because a first entry failed and a second
+    one succeeded (#28, E1)."""
+    if files is not None:
+        commit_written(files)
+    if note is not None:
+        detail += note()
     record = {"error": error, "detail": detail, "step": command, "at": now_iso(), "source": source}
     if records:   # the ledger's records it stopped on (round 9, B4)
         record["records"] = records
@@ -1203,11 +1211,6 @@ def stop_run(run: str, command: str, error: str, detail: str, record_error: bool
             if keeps_error(run) or not ledger_usable(run, "error.json"):
                 record["kept_run_error"] = True
             else:
-                if files is not None:   # what the step wrote, entered once more before the decision (round 20, C1)
-                    try:
-                        files.commit()
-                    except (Stop, OSError):
-                        pass
                 if uses_up(run, command, getattr(files, "asked", False)):   # decided now, kept in the error (I1)
                     record["used_up"] = True
                 try:   # the run's error is a record like the others (round 10, C2)

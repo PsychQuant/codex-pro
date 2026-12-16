@@ -3862,6 +3862,8 @@ PY
     "an old Python's fixed-text result file names the zoom subagent's limitation"
   assert_contains "$(cat "$WORK/r18g_result.md")" "compared by count only" \
     "and the count-only limitation, which is true of any run"
+  assert_contains "$(cat "$WORK/r18g_result.md")" "If the vocabulary has relations, a SAM distance settles a relation both ways only when" \
+    "the Python 3.9 result file carries the relations limitation too (#28, E7)"
   assert_contains "$(cat "$WORK/r18g_result.md")" "if it was not a Claude model" \
     "and the first-side limitation, said as a condition: this path does not read who the first side was"
 else
@@ -3876,6 +3878,8 @@ fi
 assert_contains "$(cat "$WORK/run9x_result.md")" "whether it was started fresh" \
   "the last-resort result file names the zoom subagent's limitation"
 assert_contains "$(cat "$WORK/run9x_result.md")" "compared by count only" "and the count-only limitation"
+assert_contains "$(cat "$WORK/run9x_result.md")" "If the vocabulary has relations, a SAM distance settles a relation both ways only when" \
+  "and the relations limitation, as a condition true of any run (#28, E7)"
 assert_contains "$(cat "$WORK/run9x_result.md")" "if it was not a Claude model" "and the first-side limitation, said as a condition"
 
 # Round 19 (B1): the main path installs its handlers inside the outer net, so a SIGTERM right after the SIGTERM handler is
@@ -4065,6 +4069,7 @@ PY
 
 # Round 20 (C1): a request record that does not match the ledger makes an error used up only when this step recorded the
 # round's request; a pre-send check that finds it changed answers "nothing was sent" and its error can be cleared later.
+# (r20a and r20e below are regression guards written after the behaviour they pin, not tests seen to fail first: #28, E10)
 rm -rf "$WORK/r20a"; cp -R "$WORK/run6w" "$WORK/r20a"; printf ' ' >> "$WORK/r20a/requests.json"
 RUN_OUT=$(cd "$WORK" && HOME="$WORK/home" PATH="$WORK/stubbin:$PATH" python3 "$SCRIPTS/xval.py" ask --run "$WORK/r20a" --round zoom 2>&1)
 assert_contains "$RUN_OUT" "nothing was sent" "a pre-send check that finds the request record changed says nothing was sent (C1)"
@@ -4113,6 +4118,111 @@ PY
 )
 assert_contains "$RUN_OUT" "had ended when the interrupt was handled" "an interrupt handled after codex-call ended says so (C2)"
 refute_contains "$RUN_OUT" "codex-call was stopped" "and not that it was stopped (C2)"
+# #28 (E3, E10): codex-call that had ended on a signal when the interrupt is handled is said in those words; the line is
+# about where the handler ran, not when the interrupt came. A regression guard: the branch had no assertion before.
+rm -rf "$WORK/r28b"; SEQ= new_run "$WORK/r28b"
+RUN_OUT=$(HOME="$WORK/home" MOCK_REPLY="$WORK/codex_reply.md" MOCK_LOG="$WORK/mock.log" MOCK_PROMPTS="$WORK/prompts.txt" \
+  PATH="$WORK/stubbin:$PATH" python3 -B - "$WORK/r28b" "$SCRIPTS" "$WORK/stubbin/codex-call" 2>&1 <<'PY'
+import subprocess, sys
+run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval
+class Signalled(subprocess.Popen):
+    def communicate(self, *a, **k):   # it ended on a signal, then the interrupt is handled
+        super().communicate(*a, **k)
+        self.returncode = -2
+        raise KeyboardInterrupt
+xval.subprocess.Popen = Signalled
+xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
+try:
+    xval.main(["ask", "--run", run, "--round", "1"])
+except SystemExit:
+    pass
+PY
+)
+assert_contains "$RUN_OUT" "codex-call had ended on a signal when the interrupt was handled" \
+  "codex-call that ended on a signal is said by its state when the interrupt was handled (#28, E3)"
+assert_contains "$RUN_OUT" '"error": "backend_error"' "and the round counts as sent (#28, E10)"
+# #28 (E1): the answer about the request and the error's used_up are decided from one entry of what the step wrote.
+rm -rf "$WORK/r28a"; SEQ= new_run "$WORK/r28a"
+assert_eq "one-entry agree" "$(printf '%s\n' "$(HOME="$WORK/home" python3 -B - "$WORK/r28a" "$SCRIPTS" "$WORK/stubbin/codex-call" <<'PY' 2>/dev/null
+import json, os, sys
+run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval, run_files
+commits, seen, failed = [], [], []
+real_commit, real_uses_up, real_dump = xval.Step.commit, xval.uses_up, run_files.dump
+def commit(self):
+    commits.append(1)
+    return real_commit(self)
+def uses_up(*a, **k):
+    seen.append(len(commits))
+    return real_uses_up(*a, **k)
+def dump(path, data):   # the ledger cannot be written once, right after the failed start, and can again after that
+    if armed and not failed and os.path.basename(path) == "ledger.json":
+        failed.append(1)
+        raise OSError(28, "No space left on device")
+    return real_dump(path, data)
+armed = []
+def start(*a, **k):
+    armed.append(1)
+    raise OSError(8, "Exec format error")
+xval.Step.commit, xval.uses_up, run_files.dump = commit, uses_up, dump
+xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
+xval.subprocess.Popen = start
+try:
+    xval.main(["ask", "--run", run, "--round", "1"])
+except SystemExit:
+    pass
+history = [json.loads(l) for l in open(f"{run}/errors.jsonl")]
+last = history[-1]
+said_used = "used up" in last.get("detail", "")
+print("one-entry" if len(set(seen)) == 1 and seen else f"entries-differ:{seen}",
+      "agree" if said_used == bool(last.get("used_up")) or last.get("kept_run_error") else "disagree")
+PY
+)" | tail -1)" "the request's answer and used_up are decided after one entry, so they cannot disagree (#28, E1)"
+# #28 (E6): result can be interrupted while it reads the run, and holds both signals only around the final replace.
+rm -rf "$WORK/r28c" "$WORK/r28c_out"; cp -R "$WORK/r12q" "$WORK/r28c"; mkdir -p "$WORK/r28c_out"
+RUN_OUT=$(HOME="$WORK/home" python3 -B - "$WORK/r28c" "$SCRIPTS" "$WORK/r28c_out/result.md" 2>&1 <<'PY'
+import signal, sys
+run, scripts, out = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval, result_file
+real_render, real_write = result_file.render, result_file.write_bytes
+held = lambda: sorted(s for s in (signal.SIGINT, signal.SIGTERM) if s in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+def render(*a, **k):
+    print("reading-held" if held() else "reading-open")
+    return real_render(*a, **k)
+def write_bytes(*a, **k):
+    print("replace-held" if len(held()) == 2 else "replace-open")
+    return real_write(*a, **k)
+result_file.render, result_file.write_bytes = render, write_bytes
+try:
+    xval.main(["result", "--run", run, "--out", out])
+except SystemExit:
+    pass
+PY
+)
+assert_contains "$RUN_OUT" "reading-open" "result does not hold interrupts while it reads the run's records (#28, E6)"
+assert_contains "$RUN_OUT" "replace-held" "and holds SIGINT and SIGTERM around the replace that puts its file in place (#28, E6)"
+assert_file "$WORK/r28c_out/result.md" "the result file is written"
+rm -rf "$WORK/r28d" "$WORK/r28d_out"; cp -R "$WORK/r12q" "$WORK/r28d"; mkdir -p "$WORK/r28d_out"
+RUN_OUT=$(HOME="$WORK/home" python3 -B - "$WORK/r28d" "$SCRIPTS" "$WORK/r28d_out/result.md" 2>&1 <<'PY'
+import os, signal, sys
+run, scripts, out = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval, result_file
+def render(*a, **k):   # an interrupt arrives while the records are read
+    os.kill(os.getpid(), signal.SIGINT)
+    raise AssertionError("the interrupt was not delivered while reading")
+result_file.render = render
+try:
+    xval.main(["result", "--run", run, "--out", out])
+except SystemExit as e:
+    print("exit", e.code)
+PY
+)
+assert_contains "$RUN_OUT" '"error": "internal_error"' "an interrupt while result reads the run stops it with a structured answer (#28, E6)"
+assert_eq "0" "$(ls -A "$WORK/r28d_out" | wc -l | tr -d ' ')" "and leaves no result file and no temporary file in the --out folder (#28, E6)"
+assert_no_file "$WORK/r28d/error.json" "result's own stop does not become the run's error"
 
 # Round 20 audit: a Ctrl-C reaches codex-call too; the answer says what state codex-call was in, never that the interrupt
 # came after it ended.

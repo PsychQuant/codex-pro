@@ -61,6 +61,24 @@ Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
 - `tests/codex-plugin.sh` 檢查這些文件裡的 `--ref v<version>` 都是這一版的版本號，所以發版時漏改會失敗。
 - `CLAUDE.md` 的開發流程加上「每次發版推 `v<version>` tag」。**這次沒有推任何 tag**（tag 是公開面，要維護者確認）：`v0.11.0` 目前還不存在，在它推上去之前，文件裡的穩定安裝指令會失敗，請先用 `--ref main`。
 
+Issue: [#28](https://github.com/PsychQuant/codex-pro/issues/28)
+
+- `codex-visual-xval` 的十項低優先修正。程式：一步停下時，它寫出的檔只登記一次，對請求的說法與錯誤的 `used_up` 都在那一次登記之後判定（此前登記兩次、判斷兩次，第一次失敗第二次成功時兩者可能不一致）；`uses_up()` 不再把參數重新指派成別的東西。
+- **行為改變**：主路徑（Python 3.10 以上）的 `result` 讀紀錄時可以被 SIGINT／SIGTERM 中斷（此前整段擋住，讀紀錄卡住時只能 SIGKILL），中斷時以 `internal_error` 回答、不留結果檔與暫存檔；只從把結果檔換上去的那一步起擋住中斷到結束。3.9 的路徑不變，全程擋住。
+- 訊息：codex-call 已因訊號結束時，說法改為 `codex-call had ended on a signal when the interrupt was handled`（界線是中斷在哪裡被處理，不是何時到）。
+- 兩份固定內容的結果檔（無法呈現紀錄時、Python 3.9 時）補上「詞彙表有關係時」那條 Limitations，寫成對任何 run 都成立的條件句。
+- spec 與 SKILL 的措辭與程式對齊：三種「是否已送出」說法的優先序、SIGINT 結束時父程序看到的是 return code -2（shell 顯示 130）、處理函式只在主路徑安裝、已問過的那一輪的錯誤留到別的步驟的錯誤取代它為止、`result` 自己的失敗清單。上一版在 0.11.0 段落裡「各步驟…裝好處理函式」那一句補上「主路徑」的限定。
+- 新測試是在行為改好之後補的回歸保護（`status < 0` 的訊息、一次登記、`result` 的遮罩範圍與中斷）；這些測試需要 macOS 的 `sips`，這次在 Linux 上以本機替身跑過，沒有在 macOS 上跑。
+
+Issue: [#26](https://github.com/PsychQuant/codex-pro/issues/26)
+
+- **`codex-review`、`codex-rescue`、`codex-adversarial-review` 不再讓一個前景指令等到 Codex 回完**。Step 4.3 改成兩段：先用 `codex-call --detach` 啟動（幾秒內回來，印出 run id），再用 `--poll <run id> --wait 100` 反覆查詢，每次查詢都在 harness 的 120 秒前景上限之內。`--max-time` 照舊由 worker 自己守，所以 xhigh 的長時間呼叫不會再被 harness 砍掉，也不會留下沒人看的呼叫。
+- 查詢結果逐一對應：`RUNNING` 繼續查；`DONE` 讀回覆檔；`FAILED <code>` 依 code 歸到既有的失敗類別；`TIMEOUT` 是 `codex_call_timeout`；沒有任何回答（exit 1、沒有狀態行）不當成成功，也不重送。查詢次數有上限（依 `--max-time` 算），超過就 `--abort` 並寫失敗結果檔。harness 自己結束某次查詢時，不重新啟動呼叫，只繼續查同一個 run id。
+- 只有沒有套件標記檔的舊式鏡像、而且 PATH 上的 `codex-call` 沒有 `--detach` 時，才退回原本的同步呼叫。
+- `codex-visual-xval` 維持同步：`--image` 只支援同步呼叫，SKILL 的限制一節寫明原因與影響。
+- `codex-cancel` 的說明改寫：現在有 run id 可以 abort，但那個 id 只在啟動它的那個 session 手上，`codex-cancel` 本身仍然不保存狀態、不殺任何行程。
+- `tests/codex-runtime.sh` 新增一節，從三份 SKILL 取出啟動與查詢兩段指令，對 stub 實際執行，檢查每一種查詢結果的輸出。沒有對真的 Codex 後端跑過。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)
@@ -129,7 +147,7 @@ Issue: [#23](https://github.com/PsychQuant/codex-pro/issues/23)
   從記下請求之前到 codex-call 啟動之間的中斷先被擋住，等啟動之後才處理（啟動成功就算已送出，記為 `backend_error`）；
   這段期間因其他原因停下（含啟動失敗）時，在擋住的狀態下撤回；訊息在登記之後才決定，與 `error.json` 的 `used_up` 用同一個
   判斷：請求不在紀錄上寫 nothing was sent，還在紀錄上或請求紀錄與帳本不符時說這一輪已用掉，codex-call 啟動之後說已經送出；`ask` 的 `internal_error` 也一樣。請求紀錄與帳本不符只在這一步自己記過這一輪的請求時才算用掉，送出前的檢查發現它被改過而停下時不算。一步停下或完成之後，記錄期間的中斷一律忽略，剛進入處理時收到的中斷
-  也會被回答並記下。其他時候被中斷記為 `internal_error`，已寫出的檔照樣登記（`result` 不登記，而且在兩個直譯器都擋住中斷到結束）。各步驟在兩個訊號都擋住時裝好處理函式；Python 啟動、載入模組時到的訊號在寫任何東西之前結束程序（那個訊號在程序啟動時就被忽略的除外）。回覆不是 UTF-8 時為 `parse_failed`。工具的輸出一律以 UTF-8 解碼，Big5、Shift-JIS 的 locale 下
+  也會被回答並記下。其他時候被中斷記為 `internal_error`，已寫出的檔照樣登記（`result` 不登記，而且在兩個直譯器都擋住中斷到結束）。主路徑（Python 3.10 以上）的各步驟在兩個訊號都擋住時裝好處理函式（3.9 的路徑不裝處理函式，從第一個敘述起擋住兩個訊號）；Python 啟動、載入模組時到的訊號在寫任何東西之前結束程序（那個訊號在程序啟動時就被忽略的除外）。回覆不是 UTF-8 時為 `parse_failed`。工具的輸出一律以 UTF-8 解碼，Big5、Shift-JIS 的 locale 下
   檔名含中日文的圖也量得到尺寸。
 - `--vocab` 可以是管線或程序替換（`--vocab <(...)`）；run 的紀錄仍只讀一般檔案。`.gitignore` 第一行讀不成 UTF-8 的目錄不是 run 目錄。
 - 結果檔沒顯示出核對過的有效 first side 模型或詞彙表時（固定內容、不是 run、沒通過核對、值無效），對應的 Limitations 寫成對任何 run 都成立的條件句，不說「沒有記錄」。

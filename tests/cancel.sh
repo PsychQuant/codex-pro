@@ -47,7 +47,9 @@ case "$fm_check" in
 esac
 
 # ── (b) Read-only + no-Codex invariants ──────────────────────────
-for forbidden in 'codex-call' 'codex exec' 'mkdir'; do
+# The explainer names codex-call (#26: a run can be aborted by the session that started it); what
+# the skill must not do is resolve or run it.
+for forbidden in 'CODEX_CALL' 'codex-pro-call' 'codex exec' 'mkdir'; do
   cnt=$(grep -c "$forbidden" "$CANCEL_SKILL")
   assert_eq "0" "$cnt" "SKILL.md does NOT contain '$forbidden' (read-only invariant)"
 done

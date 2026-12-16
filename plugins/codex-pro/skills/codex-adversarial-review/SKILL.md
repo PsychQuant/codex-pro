@@ -283,30 +283,68 @@ OAuth 或連網前停止；`/codex-pro:codex-status`、`/codex-pro:codex-result`
 
 ### Step 4.3: codex-call invocation
 
-呼叫 `codex-call` 寫結果到 `.codex-pro/adversarial-review-<ISO8601-timestamp>.md`（首次跑 skill 需 `mkdir -p .codex-pro/`）：
+呼叫 `codex-call` 寫結果到 `.codex-pro/adversarial-review-<ISO8601-timestamp>.md`（首次跑 skill 需 `mkdir -p .codex-pro/`）。
+
+等 Codex 回覆的時間可能比單一 Bash 呼叫的上限還長（Bash 工具預設 120 秒、最多 600 秒，`max_time` 可以設得更長），
+所以呼叫分成「啟動」與「輪詢」兩種短呼叫（#26）：`--detach` 啟動一個由 codex-call 自己守 `--max-time` 的 worker，
+之後每一次 `--poll … --wait 100` 都在 Bash 的預設逾時之內結束。何時停下只由 `max_time` 決定，不由 Bash 工具的逾時決定。
+
+**(a) 啟動**（一個 Bash 呼叫，約一秒返回）：
 
 ```
 if [ -z "$CODEX_RUNTIME_ERROR" ]; then
-  "$CODEX_CALL" \
+  CODEX_RUN_ID=$("$CODEX_CALL" --detach \
   --output .codex-pro/adversarial-review-<timestamp>.md \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --max-time "$MAX_TIME" \
   --instructions "<Step 3 system instructions with focus delimiter expanded>" \
-  --prompt-file <Step 2 prompt 暫存檔>
+  --prompt-file <Step 2 prompt 暫存檔>)
+  CODEX_START_STATUS=$?
+  printf 'codex_call=%s\nrun_id=%s\nstart_status=%s\n' "$CODEX_CALL" "$CODEX_RUN_ID" "$CODEX_START_STATUS"
 fi
 ```
 
+`start_status` 不是 0，或 `run_id` 不是 32 個字元，代表 worker 沒有啟動、沒有送出請求：stderr 是 codex-call 自己的訊息，
+照 Step 5 的對照表分類並寫結果檔，**不輪詢、不重試**。
+
+**(b) 輪詢**（每次一個 Bash 呼叫。每個 Bash 呼叫都是新的 shell，所以把 (a) 印出的 `codex_call` 與 `run_id` 原樣代入）：
+
+```
+"<codex_call>" --poll "<run_id>" --wait 100
+printf 'poll_status=%s\n' "$?"
+```
+
+依 stdout 的第一行決定下一步：
+
+| stdout 第一行 | `poll_status` | 意義與下一步 |
+|---|---|---|
+| `RUNNING` | 0 | worker 還在跑：再執行一次 (b)。這不是 retry，請求只送出一次 |
+| `DONE <path>` | 0 | 成功，`<path>` 是 `--output` 的檔：進 Step 5 的 Success |
+| `FAILED <reason>` | 2 | 失敗：把 `<reason>`（codex-call 的錯誤碼與訊息，最多 300 bytes）當成 stderr，照 Step 5 的對照表分類 |
+| `TIMEOUT` | 3 | 超過 `max_time`：`timeout` |
+| （空） | 1 | 這次呼叫沒有答案（run id 不存在，或另一個呼叫正在處理它）：不再輪詢，把 stderr 照 Step 5 分類 |
+
+輪詢次數有上限：`RUNNING` 超過 `(MAX_TIME + 60) / 100` 無條件進位再加 2 次時（codex-call 自己會在 `max_time + 60` 秒
+把 worker 判為 `TIMEOUT`，正常不會到這裡），執行一次 `"<codex_call>" --abort "<run_id>"` 並記為 `timeout`。
+使用者要求中止時也用 `--abort`。任何終態都只回報一次，之後不要再對同一個 run id 輪詢。
+
+**舊式 PATH 退路**：Step 4.2 的 `CODEX_RUNTIME_SOURCE` 是 `legacy PATH fallback` 時，先看 `"$CODEX_CALL" --help` 有沒有列出
+`--detach`。沒有（2.23.0 之前的 codex-call 會把不認得的旗標當成 prompt 吞掉）就不用背景模式：拿掉 `--detach`，
+以同一組旗標同步呼叫一次，並把那一個 Bash 呼叫的 timeout 明確設為 `(MAX_TIME + 30) × 1000` 毫秒（上限 600000）；
+`max_time` 超過 570 時先告訴使用者這個 codex-call 太舊、等待可能被 Bash 工具截斷。自帶的 runtime 一律走 (a)(b)。
+
 關鍵 flag：
 
-- `--max-time "$MAX_TIME"`：hard timeout（profile `max_time` 或 default `600`、與 review / rescue 同）、超過即 fail-fast 為 `timeout`
+- `--detach`／`--poll <id> --wait N`／`--abort <id>`：codex-call 2.23.0 起的背景模式；`--wait N`（1–120）在 codex-call 內部等待，不用 shell 的 `sleep`
+- `--max-time "$MAX_TIME"`：hard timeout（由 worker 自己守；profile `max_time` 或 default `600`、與 review / rescue 同）、超過即 fail-fast 為 `timeout`
 - `--model "$MODEL"`：profile `model` 或 default `gpt-5.6-sol`
 - `--effort "$EFFORT"`：profile `effort` 或 default `xhigh`（adversarial 需深度推理）
 - `--output <path>`：codex-call 直接寫 markdown 到該路徑（不 echo stdout）
 
 **Skill 嚴禁 spawn `codex` CLI**。所有 adversarial-review 必經 `codex-call` HTTPS direct（與 review / rescue 同 default rule、與 batch 的 explicit exception 對比）。若未來 future skill 想 spawn subprocess、須在 design.md 明列 explicit exception（如 batch skill）並於 SKILL body 明文標記。
 
-**codex-call MUST 前景同步執行（foreground, synchronous）**：以 Bash 呼叫 codex-call 時**嚴禁** `run_in_background`、嚴禁任何形式的背景化（`&` / nohup / 丟背景 task 後結束回合）。result file 寫入完成前本 task 未完成 — 不得提前結束回合、不得以「已在背景執行，稍後接手」回報（result file is the contract，Design constraint #4；背景孤兒化即上游 #324 silent-stub 的變體，issue #6 實證於 `--print` 單輪）。`--max-time` 已是 hard timeout，前景等待（最長 `$MAX_TIME` 秒）是預期行為、不是要繞開的問題。
+**codex-call MUST 前景同步執行（foreground, synchronous）**：`--detach` 是 codex-call 自己的背景模式，不是 shell 的背景化：(a) 與每一次 (b) 都是前景、同步的 Bash 呼叫，而且要一直輪詢到終態為止。以 Bash 呼叫 codex-call 時**嚴禁** `run_in_background`、嚴禁任何形式的背景化（`&` / nohup / 丟背景 task 後結束回合）。result file 寫入完成前本 task 未完成 — 不得提前結束回合、不得以「已在背景執行，稍後接手」回報（result file is the contract，Design constraint #4；背景孤兒化即上游 #324 silent-stub 的變體，issue #6 實證於 `--print` 單輪）。`--max-time` 已是 hard timeout，前景等待（最長 `$MAX_TIME` 秒）是預期行為、不是要繞開的問題。
 
 ## Step 5: Handle exit code
 
@@ -336,7 +374,8 @@ fi
 |---|---|---|
 | `rate limit` / `429` | `rate_limit` | 「Codex 限額耗盡。等限額重置後重 invoke。**不會自動 retry**。」 |
 | `auth` / `401` / `unauthorized` | `oauth_invalid` | 「OAuth token 失效。跑 /codex-pro:codex-setup 確認 ~/.codex/auth.json 狀態並重 login。」 |
-| timeout / >600 秒 | `timeout` | 「Adversarial-review 超過 10 分鐘 hard timeout。考慮縮小 target scope（用 file path 限縮範圍、縮短 --focus 字串）。」 |
+| 輪詢回報 `TIMEOUT`、`FAILED TIMEOUT …`、輪詢次數用盡後 `--abort`，或同步退路的 timeout | `timeout` | 「Adversarial-review 超過 hard timeout（`max_time`，預設 600 秒）。考慮縮小 target scope（用 file path 限縮範圍、縮短 --focus 字串）。」 |
+| Bash 工具在 codex-call 回覆前結束了那一次呼叫（harness 的逾時或中斷） | 輪詢 (b)：不算失敗，worker 不受影響，再輪詢一次。啟動 (a) 在印出 run id 之前被結束：`timeout` | 「啟動呼叫在回報 run id 之前被結束，無法確認請求是否送出。**不會自動 retry**；確認限額後再重新 invoke。」 |
 | pre-flight target 為空 / unreadable | `target_invalid` | 「Target 無法解析或為空。請確認 file path 可讀 / git diff 非空 / branch ref 有效。**不會自動 retry**、也不會發送空 prompt 給 Codex。」 |
 | runtime preflight：套件缺檔、不可執行或 hash mismatch | `package_corruption` | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
 | runtime preflight：unsupported platform、缺 Swift 或 runtime unavailable | `runtime_unavailable` | 「Producer runtime 不可用。跑 /codex-pro:codex-setup 查看 remediation；consumer skills 仍可使用。**不會自動 retry**。」 |

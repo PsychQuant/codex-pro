@@ -606,8 +606,8 @@ def uses_up(run: str, step: str, asked: bool = False) -> bool:
         # itself. A step that stopped before that found the record changed and sent nothing (round 20, C1)
         return asked
     requests = load(os.path.join(run, "requests.json"), {})
-    asked = requests.get(match.group(1)) if isinstance(requests, dict) else None
-    return isinstance(asked, dict) and bool(asked.get("requested_at"))
+    entry = requests.get(match.group(1)) if isinstance(requests, dict) else None   # not `asked`, the caller's flag
+    return isinstance(entry, dict) and bool(entry.get("requested_at"))
 
 
 def keeps_error(run: str) -> bool:

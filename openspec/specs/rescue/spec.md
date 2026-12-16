@@ -71,7 +71,22 @@ code:
 ---
 ### Requirement: Rescue invocation uses codex-call HTTPS direct without subprocess for Codex
 
-The skill SHALL invoke the `codex-call` Swift wrapper (provided by the `parallel-ai-agents` runtime dependency) to delegate the task to Codex. The skill MUST NOT spawn the `codex` CLI as a subprocess. This requirement places `rescue` alongside `review` as the canonical adherence pattern for codex-pro Design constraint #1 ("No subprocess spawn for Codex"), in deliberate contrast to the `batch` capability which is the documented explicit exception. The skill MUST pass `--model`, `--effort`, and `--max-time` flags to `codex-call` whose values come from the resolved profile (per the `config` capability). When no profile is set or the field is absent, hardcoded defaults SHALL apply: `--model gpt-5.6-sol` / `--effort xhigh` / `--max-time 600` (the 2026-07 default bump per issue #3: `gpt-5.6-sol` is the only 5.6-generation model the codex-call ChatGPT-account backend-api path accepts — verified empirically 2026-07-10; users with a profile override are unaffected, 100% backward compatible). The frontmatter description block in SKILL.md SHALL contain the literal substring `v0.2 — profile-aware` to make the v0.1.1 → v0.2 version bump discoverable. Rescue remains stateless per-invocation (no session continuity; the `--resume` / `--fresh` flags from v0.1 remain removed per the v0.1.1 fix because `codex-call` has no `--session` flag).
+The skill SHALL invoke the `codex-call` Swift wrapper (the pinned snapshot bundled with the plugin, run through its `codex-pro-call` integrity wrapper) to delegate the task to Codex. The skill MUST NOT spawn the `codex` CLI as a subprocess. This requirement places `rescue` alongside `review` as the canonical adherence pattern for codex-pro Design constraint #1 ("No subprocess spawn for Codex"), in deliberate contrast to the `batch` capability which is the documented explicit exception. The skill MUST pass `--model`, `--effort`, and `--max-time` flags to `codex-call` whose values come from the resolved profile (per the `config` capability). When no profile is set or the field is absent, hardcoded defaults SHALL apply: `--model gpt-5.6-sol` / `--effort xhigh` / `--max-time 600` (the 2026-07 default bump per issue #3: `gpt-5.6-sol` is the only 5.6-generation model the codex-call ChatGPT-account backend-api path accepts — verified empirically 2026-07-10; users with a profile override are unaffected, 100% backward compatible). The frontmatter description block in SKILL.md SHALL contain the literal substring `v0.2 — profile-aware` to make the v0.1.1 → v0.2 version bump discoverable. Rescue remains stateless per-invocation (no session continuity; the `--resume` / `--fresh` flags from v0.1 remain removed per the v0.1.1 fix because `codex-call` has no `--session` flag). The skill SHALL NOT wait for Codex inside one tool call whose own time limit could end before `--max-time`: it SHALL start the request with `codex-call --detach`, which prints a run id and leaves a worker that enforces `--max-time` itself, and SHALL then wait with repeated `codex-call --poll <id> --wait N` calls (N at most 120 seconds), each of them a foreground, synchronous call, until the poll reports `DONE <path>`, `FAILED <reason>` or `TIMEOUT`; polling SHALL NOT send a second request. A start that reports a non-zero status or no run id SHALL be treated as a failure without polling. `FAILED <reason>` SHALL be classified from its reason by the skill's failure table and `TIMEOUT` SHALL be recorded as `timeout`. A poll call ended by the harness is not a failure of the run, and the skill SHALL poll again. When `RUNNING` outlasts the bound derived from `max_time`, the skill SHALL run `codex-call --abort <id>` and record `timeout`. Only a legacy PATH fallback whose `--help` does not list `--detach` MAY use one synchronous call, with an explicit tool timeout derived from `max_time`.
+
+#### Scenario: A long request outlives one tool call
+
+- **WHEN** the resolved `max_time` is 900 and Codex answers after 700 seconds
+- **THEN** the skill started one request with `--detach`, polled until `DONE`, and wrote a successful result file; no tool call waited longer than its poll's `--wait`
+
+#### Scenario: Polling is not a retry
+
+- **WHEN** three polls report `RUNNING` and the fourth reports `DONE`
+- **THEN** exactly one request was sent to Codex
+
+#### Scenario: The worker reports its own timeout
+
+- **WHEN** a poll reports `TIMEOUT`
+- **THEN** the result file carries `error: timeout` and no further poll or request is made
 
 #### Scenario: SKILL.md contains codex-call invocation
 
@@ -115,6 +130,17 @@ code:
   - tests/batch.sh
   - README.md
   - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
+-->
+
+<!-- @trace
+source: idd-26-producers-detach-and-poll
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/skills/codex-review/SKILL.md
+  - plugins/codex-pro/skills/codex-rescue/SKILL.md
+  - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
+  - plugins/codex-pro/skills/codex-cancel/SKILL.md
+  - tests/codex-runtime.sh
 -->
 
 ---
