@@ -24,6 +24,12 @@ Issue: [#42](https://github.com/PsychQuant/codex-pro/issues/42)
 
 - 釘選 schema 檢查的九項低優先修正：案例表讀取器嚴格化（沒有外側 `|` 的列、被空行切開的表、欄數不對的表頭或分隔線都會失敗）；空的 repo-root 引數回 64；gate 計數表與測試的 stub 清單比對；gate 以真的檢查對壞掉的副本驗證它確實檢查收到的目錄；補上 marketplace entry 缺 `name`／`source`／`policy` 三個案例，並由檢查自己的欄位表為每個欄位產生一個型別錯誤案例（43 個）；兩份 manifest 不得含 `[TODO` placeholder（上游文件沒有這條規則，所以放在 `tests/codex-plugin.sh`，不放進 schema 檢查）；import 探測不再留下 `__pycache__`；重複 key 的訊息改用 JSON 跳脫。上一筆 #24 的「逐條釘住每一條規則」到這裡才成立。
 
+Issue: [#11](https://github.com/PsychQuant/codex-pro/issues/11)、[#38](https://github.com/PsychQuant/codex-pro/issues/38)
+
+- **安全性修正（`codex-batch`）**：產生出的 batch script 不再把使用者提供的值當成 shell 原始碼。此前輸出檔名 pattern 經 `eval echo` 展開、prompt 放在未加引號的 heredoc 裡，pattern 或 prompt 裡的 `$(...)` 會在執行 script 時被執行，pattern 也能把輸出寫到輸出目錄之外；LaTeX prompt 裡的 `$x$` 與反斜線則會被 shell 改寫後才送給 Codex。現在每個值都以單引號填入，prompt 改放在 script 旁的 `prompt-template.txt`，只有 `${ch}` 與 `${chunk_name}` 兩個字面 token 會被替換；輸出檔名必須是不含 `/` 的檔名，chunk id 只接受字母、數字、點、底線、連字號，兩者都在任何 chunk 開始前檢查。
+- **使用上的改變**：skill 現在在輸出目錄寫兩個檔（`generate.sh` 與 `prompt-template.txt`）。輸出檔名 pattern 不能再帶子目錄（要放子目錄就把輸出目錄設成那個子目錄）。舊版產生的 `generate.sh` 不受影響，但仍帶有上述問題，建議重新產生。
+- template 不再用 `declare -A`，產生出的 script 可以在 macOS 內建的 bash 3.2 執行。「與上游 byte-identical」的條文改寫為「由本 repo 維護、以 sha256 釘住」。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

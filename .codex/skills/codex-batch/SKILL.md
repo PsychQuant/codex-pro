@@ -40,13 +40,27 @@ Ask the user for these parameters (skip any they've already provided in the argu
 ### Optional (with defaults)
 5. **Model** — default: `gpt-5.6-sol`（鏡像 — single source = [`references/defaults.json`](../../references/defaults.json)，#7 契約）
 6. **Reasoning effort** — default: `xhigh`
-7. **Output filename pattern** — default: `ch${ch}_output.tex`
+7. **Output filename pattern** — default: `ch${ch}_output.tex`. A file name only: the output directory is parameter 4, and a pattern with a `/` is refused by the script
 8. **Parallel execution** — default: `true` (all chunks at once)
 9. **Chunk names** — human-readable names for each chunk (for prompts and logging)
 
 ## Step 2: Generate Shell Script
 
-Create a `generate.sh` script in the output directory using the template from `references/script-template.sh`.
+Create two files in the output directory:
+
+1. `generate.sh`, from the template `references/script-template.sh`.
+2. `prompt-template.txt`, holding the user's prompt template exactly as written. Write it with the Write tool; do not pass it through a shell command.
+
+### Filling the template: every value is data
+
+The user's values are never shell source. Follow these rules exactly:
+
+- **Each `__PLACEHOLDER__` sits inside single quotes in the template. Keep the quotes**, and write a single quote inside a value as `'\''`. For example the reference file `Tom's notes.tex` becomes `REF_FILE='Tom'\''s notes.tex'`.
+- `__ALL_CHUNKS__`: one single-quoted id per chunk, separated by spaces — `'2' '3' '10'`. A chunk id may hold only letters, digits, dot, underscore and hyphen; the script stops before starting any chunk when an id has another character.
+- `__CHUNK_NAMES__`: single-quoted id and name in pairs, one pair per line — `'2' 'Probability'`. Leave the placeholder line out when there are no names.
+- `__OUTPUT_PATTERN__`: a file name. Only the literal token `${ch}` is replaced; `$(...)`, backticks and other `$` text stay as written and become part of the file name.
+- **The prompt does not go into `generate.sh`.** The script reads `prompt-template.txt` and replaces the two literal tokens `${ch}` and `${chunk_name}` by plain string replacement. Everything else in the prompt — `$x$` math, backslashes, backticks, `$(...)` — reaches Codex unchanged.
+- Do not add `eval`, an unquoted heredoc, or a double-quoted assignment of a user value to the generated script.
 
 ### Key script features:
 - **Skip existing**: won't overwrite unless `FORCE=1`
@@ -59,7 +73,7 @@ Create a `generate.sh` script in the output directory using the template from `r
 - Tell the model it has the FULL document — "Do NOT search the web"
 - Specify output format explicitly (LaTeX only, Markdown only, etc.)
 - Include structural requirements (sections, subsections, formatting)
-- Use heredoc with variable interpolation for `${ch}`, `${chunk_name}`
+- Write `${ch}` and `${chunk_name}` where the chunk id and the chunk name belong; the script replaces those two tokens and nothing else
 
 ## Step 3: Execute
 

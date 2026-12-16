@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/static.sh — Layer 1: structural invariants for codex-pro artifacts.
 # Verifies manifest schemas, SKILL.md frontmatter, shell syntax,
-# template byte-identical preservation, and namespace consistency.
+# template sha256 pin, and namespace consistency.
 
 set -uo pipefail
 
@@ -12,7 +12,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/lib/assert.sh"
 
 # Known-good invariants (locked by add-test-scenarios D5)
-BATCH_TEMPLATE_SHA256="f545501897697c9d914d77cda2f19d83a58863904e7fc8fc4055443fb1982b78"
+BATCH_TEMPLATE_SHA256="ecff509b2782686519054d37011e6f7e2f294b8d4eb6e426397693d04e047787"
 PLUGIN_NAME="codex-pro"
 NAMESPACE_PREFIX="/codex-pro:"
 OBSOLETE_NAMESPACE="/codex-pro-setup"
@@ -90,7 +90,7 @@ for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh \
   fi
 done
 
-# ── 4. Batch template byte-identical preservation ───────────────
+# ── 4. Batch template pinned by sha256 ──────────────────────────
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 

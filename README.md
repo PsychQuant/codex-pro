@@ -195,7 +195,7 @@ scripts/generate-codex-skills.sh
 - **Codex package contract** — `tests/codex-plugin.sh` 驗原生 manifest、repo marketplace、十個 skills、版本，以及釘在上游 `openai/skills` commit `e940b8a861` 的 manifest schema 檢查（`tests/lib/codex_plugin_schema.py`）
 - **Codex bundle parity** — `tests/codex-skills-parity.sh` 驗兩個完整 bundle、暫存重生、相對連結、ownership 與冪等性
 - **Codex runtime** — `tests/codex-runtime.sh` 驗 provenance、wrapper、resolver matrix；`--smoke` 在 macOS 執行真 Swift 離線檢查
-- **Layer 1 (static)** — Claude manifest JSON schema、SKILL.md frontmatter、`bash -n`、batch template byte-identical sha256、namespace consistency
+- **Layer 1 (static)** — Claude manifest JSON schema、SKILL.md frontmatter、`bash -n`、batch template 釘選的 sha256、namespace consistency
 - **Layer 2 (behavioral)** — setup isolated env、producer skill collection logic mock + behavioral runtime test、read-only consumer mktemp fixture、batch exception markers
 - **Layer 3 (automated e2e, opt-in)** — `bash tests/e2e.sh --skill X --scenario Y`：跑 `claude --print --plugin-dir` 真正觸發 SKILL.md、verify result file 結構與 behavioral marker；6 scenarios × 2 producer skills = 12 組合；release gate（非 commit gate）；約 12 次 codex-call quota + 600k Claude API tokens + 12–36 分鐘；含 Anthropic API rate-limit 自動 retry 3 次 30s／60s／120s backoff
 - **Layer 3 (manual)** — `tests/e2e-checklist.md` 同時涵蓋 Codex CLI／App 原生安裝與 Claude Code UI flow
