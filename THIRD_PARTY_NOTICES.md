@@ -6,7 +6,7 @@ codex-pro 分發一份來自
 [`PsychQuant/parallel-ai-agents`](https://github.com/PsychQuant/parallel-ai-agents)
 的 `codex-call` 原始碼 snapshot：
 
-- 上游 commit：`19564c1567a6110f8ebbafe0ae404984c0ef8745`
+- 上游 commit：`d6c6ceac3e8c56a98590a0683ec329868d711a64`
 - 上游路徑：`plugins/parallel-ai-agents/bin/codex-call`
 - Copyright (c) 2026 Che Cheng
 - 授權：MIT
@@ -19,7 +19,7 @@ Claude marketplace 只封裝 `plugins/codex-pro/` 子目錄，因此該套件另
 [`THIRD_PARTY_NOTICES.md`](plugins/codex-pro/THIRD_PARTY_NOTICES.md)，不依賴
 repository 根層檔案才具備授權聲明。
 
-此 snapshot 會繼承上游已知問題 #28 與 #35，且使用未承諾穩定的 ChatGPT backend
+此 snapshot 會繼承上游已知問題 #35、#93 與 #94，且使用未承諾穩定的 ChatGPT backend
 介面；納入本 repository 不代表該 runtime 已成為穩定的公開 API。
 
 ## SAM 2.1 模型（`facebook/sam2.1-hiera-large`）

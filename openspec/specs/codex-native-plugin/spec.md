@@ -562,7 +562,7 @@ code:
 ---
 ### Requirement: Pinned runtime provenance
 
-The hand-maintained source bundle SHALL include a byte-for-byte snapshot of `PsychQuant/parallel-ai-agents` `codex-call` from the immutable commit recorded in `references/codex-call-provenance.json`; that commit SHALL be one whose `codex-call` accepts the `--image` option. The source snapshot and wrapper SHALL be stored outside the Claude plugin root `bin/` directory, and the resource manifest SHALL map them into each generated native bundle as `bin/codex-call` and `bin/codex-pro-call`. The Claude plugin package MUST NOT contribute either executable to the automatic Bash PATH and SHALL retain external PATH resolution for its unmodified Claude skills. Because Claude marketplace installation copies only `plugins/codex-pro/`, that package root SHALL include a complete MIT `LICENSE` and a third-party notice identifying the vendored snapshot and immutable commit; it MUST NOT depend on repository-root notice files for license compliance. Provenance data SHALL record repository, source path, commit, Git blob, raw URL, size, mode, SHA-256, MIT license, and known upstream issue identifiers. The provenance JSON SHALL be the single authoritative source for these values: the wrapper's expected SHA-256, the provenance tests, and the third-party notices SHALL be checked against it, and specifications SHALL NOT restate the fingerprint values. Updating the snapshot MUST use an immutable commit and MUST update provenance and verification tests in the same change.
+The hand-maintained source bundle SHALL include a byte-for-byte snapshot of `PsychQuant/parallel-ai-agents` `codex-call` from the immutable commit recorded in `references/codex-call-provenance.json`; that commit SHALL be one whose `codex-call` accepts the `--image` and `--json-schema` options and the background-mode options `--detach`, `--poll` and `--abort`. The source snapshot and wrapper SHALL be stored outside the Claude plugin root `bin/` directory, and the resource manifest SHALL map them into each generated native bundle as `bin/codex-call` and `bin/codex-pro-call`. The Claude plugin package MUST NOT contribute either executable to the automatic Bash PATH and SHALL retain external PATH resolution for its unmodified Claude skills. Because Claude marketplace installation copies only `plugins/codex-pro/`, that package root SHALL include a complete MIT `LICENSE` and a third-party notice identifying the vendored snapshot and immutable commit; it MUST NOT depend on repository-root notice files for license compliance. Provenance data SHALL record repository, source path, commit, Git blob, raw URL, size, mode, SHA-256, MIT license, and known upstream issue identifiers. The provenance JSON SHALL be the single authoritative source for these values: the wrapper's expected SHA-256, the provenance tests, and the third-party notices SHALL be checked against it, and specifications SHALL NOT restate the fingerprint values. Updating the snapshot MUST use an immutable commit and MUST update provenance and verification tests in the same change.
 
 #### Scenario: Vendored bytes match the pinned source fingerprint
 
@@ -593,6 +593,11 @@ The hand-maintained source bundle SHALL include a byte-for-byte snapshot of `Psy
 
 - **WHEN** the help output of the vendored `codex-call` snapshot is inspected
 - **THEN** it lists the `--image` option
+
+#### Scenario: Vendored runtime accepts a reply schema and background mode
+
+- **WHEN** the help text of every copy of the vendored `codex-call` snapshot is inspected
+- **THEN** it lists `--json-schema FILE`, `--detach`, `--poll` and `--abort`
 
 
 <!-- @trace
@@ -694,6 +699,16 @@ code:
   - skills/codex-visual-xval/scripts/result_file.py
   - .agents/skills/spectra-propose/SKILL.md
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
+-->
+
+<!-- @trace
+source: idd-29-revendor-codex-call-2-25-1
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/runtime/codex-call
+  - plugins/codex-pro/runtime/codex-pro-call
+  - plugins/codex-pro/references/codex-call-provenance.json
+  - tests/codex-runtime.sh
 -->
 
 ---

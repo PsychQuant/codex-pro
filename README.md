@@ -173,8 +173,11 @@ Codex 原生套件分發的 `codex-call` 是從 `PsychQuant/parallel-ai-agents` 
 
 釘選 snapshot 也保留上游已知限制：
 
-- [`parallel-ai-agents#28`](https://github.com/PsychQuant/parallel-ai-agents/issues/28)：SSE 的 UTF-8／CJK chunk 邊界與截斷問題。
 - [`parallel-ai-agents#35`](https://github.com/PsychQuant/parallel-ai-agents/issues/35)：尚無可依賴的穩定外部 runtime 契約。
+- [`parallel-ai-agents#93`](https://github.com/PsychQuant/parallel-ai-agents/issues/93)：`--json-schema` 下，拒答與未完成的終端事件的處理。
+- [`parallel-ai-agents#94`](https://github.com/PsychQuant/parallel-ai-agents/issues/94)：`--json-schema` 的拒答偵測、schema 大小上限與錯誤順序。
+
+上一版列出的 [`parallel-ai-agents#28`](https://github.com/PsychQuant/parallel-ai-agents/issues/28)（SSE 的 UTF-8／CJK chunk 邊界與截斷）已由這份 snapshot（2.25.1）修掉。
 
 本版不修正上述上游問題，也不新增 Linux／Windows producer、改寫 batch、品牌資產、MCP server 或 hook。
 

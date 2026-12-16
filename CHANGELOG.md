@@ -30,6 +30,12 @@ Issue: [#11](https://github.com/PsychQuant/codex-pro/issues/11)、[#38](https://
 - **使用上的改變**：skill 現在在輸出目錄寫兩個檔（`generate.sh` 與 `prompt-template.txt`）。輸出檔名 pattern 不能再帶子目錄（要放子目錄就把輸出目錄設成那個子目錄）。舊版產生的 `generate.sh` 不受影響，但仍帶有上述問題，建議重新產生。
 - template 不再用 `declare -A`，產生出的 script 可以在 macOS 內建的 bash 3.2 執行。「與上游 byte-identical」的條文改寫為「由本 repo 維護、以 sha256 釘住」。
 
+Issue: [#29](https://github.com/PsychQuant/codex-pro/issues/29)
+
+- 自帶的 `codex-call` 換成上游 `PsychQuant/parallel-ai-agents` commit `d6c6ceac3e8c56a98590a0683ec329868d711a64`（2.25.1）的逐位元快照。新增 `--json-schema FILE`（回覆格式鎖在 API 層），並帶進 SSE 以位元組分幀、最後一個未結束的事件也會送出的修正（上游 #28，CJK 內容在 chunk 邊界被切壞的問題）。provenance、三份 wrapper 的 `EXPECTED_SHA256`、兩份 `THIRD_PARTY_NOTICES.md` 與 README 的已知限制一併更新：上游 #28 移除，新增 #93、#94（`--json-schema` 的拒答與 schema 大小限制），#35 保留。
+- `tests/codex-runtime.sh` 的已知問題清單改為 `35,93,94`，並檢查每一份快照的說明文字列出 `--json-schema FILE`、`--detach`、`--poll`、`--abort`。
+- 這次在 Linux 容器裡換檔，只做了靜態檢查（位元組數、Git blob、SHA-256 與上游 tree 相符）；`tests/codex-runtime.sh --smoke`（需要 macOS 與 Swift）沒有跑。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

@@ -196,7 +196,7 @@ PY
   assert_contains "$provenance_summary" "mode=100755" "provenance records executable Git mode"
   assert_contains "$provenance_summary" "sha256=$PINNED_SHA256" "provenance records SHA-256"
   assert_contains "$provenance_summary" "license=MIT" "provenance records MIT license"
-  assert_contains "$provenance_summary" "issues=28,35" "provenance records known upstream issues"
+  assert_contains "$provenance_summary" "issues=35,93,94" "provenance records known upstream issues"
   case "$provenance_summary" in
     *'/main/'*|*'ref=main'*) fail "provenance does not use mutable main" ;;
     *) pass "provenance does not use mutable main" ;;
@@ -225,12 +225,21 @@ for runtime_path in "${runtime_paths[@]}"; do
   else
     fail "vendored runtime help text lists --image: ${runtime_path#"$REPO_ROOT"/}"
   fi
+  # --json-schema (#29), and the background flags the producer skills wait with (#26).
+  for runtime_flag in '--json-schema FILE' '--detach' '--poll' '--abort'; do
+    if grep -q -- "$runtime_flag" "$runtime_path"; then
+      pass "vendored runtime help text lists $runtime_flag: ${runtime_path#"$REPO_ROOT"/}"
+    else
+      fail "vendored runtime help text lists $runtime_flag: ${runtime_path#"$REPO_ROOT"/}"
+    fi
+  done
 done
 if [ "$(uname -s)" = "Darwin" ] && [ -x /usr/bin/swift ] && [ -x "$SOURCE_RUNTIME" ]; then
   help_status=0
   help_output=$("$SOURCE_RUNTIME" --help 2>&1) || help_status=$?
   assert_eq "0" "$help_status" "vendored runtime --help exits 0"
   assert_contains "$help_output" "--image FILE" "vendored runtime --help lists --image"
+  assert_contains "$help_output" "--json-schema FILE" "vendored runtime --help lists --json-schema"
 fi
 
 assert_file "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "third-party notice exists"

@@ -3,7 +3,7 @@
 
 set -uo pipefail
 
-EXPECTED_SHA256="50ab7eb4296ca1b1cccf3b0707a0bd5f6ffe0acce14a9ef4bd31a0caf1a9098d"
+EXPECTED_SHA256="5743095ff0d738e5023bcc61e17d4ece48610332714634e58554d0139beb6897"
 
 if ! SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)"; then
   printf 'error=runtime_missing path=unresolved\n' >&2
