@@ -1,0 +1,50 @@
+{
+  "about": [
+    "Allow-list of the model-name check (#22). The checker is tests/lib/model_literals.py; its header states the rules.",
+    "mirror: files that may hold model names. A name in such a file must equal the default role's model in roles.yaml, unless a frozen entry matches it.",
+    "frozen: names that do not follow the default. An entry matches a name only on a line that also holds the anchor text.",
+    "The two lists are separate on purpose: a change of how the default is held (#17, #20) edits mirror and leaves frozen alone."
+  ],
+  "mirror": [
+    {"path": "CLAUDE.md", "reason": "skill table: the default that codex-config displays"},
+    {"path": "README.md", "reason": "skill table: the default that codex-config displays"},
+    {"path": "plugins/codex-pro/.claude-plugin/plugin.json", "reason": "marketplace keyword"},
+    {"path": "plugins/codex-pro/references/defaults.json", "reason": "the contract baseline; the role check already holds it to roles.default"},
+    {"path": "plugins/codex-pro/references/profile-contract.md", "reason": "the contract's field table"},
+    {"path": "plugins/codex-pro/runtime/codex-call", "reason": "provenance-pinned runtime; every name in it is frozen below"},
+    {"path": "plugins/codex-pro/skills/codex-adversarial-review/SKILL.md", "reason": "prose and the resolver's fallback values"},
+    {"path": "plugins/codex-pro/skills/codex-batch/SKILL.md", "reason": "the default offered at the Settings step, and the troubleshooting table"},
+    {"path": "plugins/codex-pro/skills/codex-batch/references/script-template.sh", "reason": "example in a comment"},
+    {"path": "plugins/codex-pro/skills/codex-config/SKILL.md", "reason": "prose, sample output and the resolver's fallback values"},
+    {"path": "plugins/codex-pro/skills/codex-rescue/SKILL.md", "reason": "prose and the resolver's fallback values"},
+    {"path": "plugins/codex-pro/skills/codex-review/SKILL.md", "reason": "prose and the resolver's fallback values"},
+    {"path": "plugins/codex-pro/skills/codex-visual-xval/SKILL.md", "reason": "prose and the resolver's fallback values"},
+    {"path": "tests/adversarial-review.sh", "reason": "no-profile assertions"},
+    {"path": "tests/config.sh", "reason": "no-profile assertions; the made-up profile values are frozen below"},
+    {"path": "tests/e2e-checklist.md", "reason": "record of past runs; frozen below"},
+    {"path": "tests/e2e.sh", "reason": "record of past runs; frozen below"},
+    {"path": "tests/rescue.sh", "reason": "no-profile assertions; the made-up profile values are frozen below"},
+    {"path": "tests/review.sh", "reason": "no-profile assertions; the made-up profile values are frozen below"},
+    {"path": "tests/status.sh", "reason": "result fixtures written with the default model"},
+    {"path": "tests/visual-xval.sh", "reason": "a first side named after the default model"}
+  ],
+  "frozen": [
+    {"path": "plugins/codex-pro/runtime/codex-call", "literal": "gpt-5.6-sol", "anchor": "[--model gpt-5.6-sol]", "reason": "vendored source with a provenance pin: it changes only by re-vendoring (usage text)"},
+    {"path": "plugins/codex-pro/runtime/codex-call", "literal": "gpt-5.6-sol", "anchor": "meta[\"model\"] as? String ??", "reason": "vendored source with a provenance pin: it changes only by re-vendoring (fallback when a record has no model)"},
+    {"path": "plugins/codex-pro/runtime/codex-call", "literal": "gpt-5.6-sol", "anchor": "var model: String =", "reason": "vendored source with a provenance pin: it changes only by re-vendoring (the runtime's own default; callers pass --model)"},
+    {"path": "plugins/codex-pro/skills/codex-batch/SKILL.md", "literal": "gpt-5.6-sol", "anchor": "requires a newer version of Codex", "reason": "the CLI version this one model needed; a fact about that model, not about the default"},
+    {"path": "tests/config.sh", "literal": "gpt-5.0", "anchor": "model: gpt-5.0", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/config.sh", "literal": "gpt-5.0", "anchor": "\\| gpt-5.0 +\\|", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/config.sh", "literal": "gpt-5.0", "anchor": "model=gpt-5.0 source=global", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/config.sh", "literal": "gpt-4.5", "anchor": "model: gpt-4.5", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/config.sh", "literal": "gpt-4.5", "anchor": "\\| gpt-4.5 +\\|", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/rescue.sh", "literal": "gpt-5.0", "anchor": "model: gpt-5.0", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/rescue.sh", "literal": "gpt-5.0", "anchor": "gpt-5.0|high|600||project", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/review.sh", "literal": "gpt-5.0", "anchor": "model: gpt-5.0", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/review.sh", "literal": "gpt-5.0", "anchor": "model=gpt-5.0 (global)", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/review.sh", "literal": "gpt-5.0", "anchor": "gpt-5.0|xhigh|1200||mixed", "reason": "made-up profile value: the test needs a name that is not the default"},
+    {"path": "tests/e2e-checklist.md", "literal": "gpt-6.1-sol", "anchor": "profile `gpt-6.1-sol`", "reason": "describes a past run"},
+    {"path": "tests/e2e.sh", "literal": "gpt-5.6-sol", "anchor": "heading warns on gpt-5.6-sol", "reason": "describes a past run"},
+    {"path": "tests/e2e.sh", "literal": "gpt-5.6-sol", "anchor": "drift on gpt-5.6-sol", "reason": "describes a past run"}
+  ]
+}

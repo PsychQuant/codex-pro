@@ -94,6 +94,123 @@ done
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 
+# ── Model names outside the role registry (#22) ─────────────────
+# roles.yaml is the one place that names a model. Every other name in a tracked file must be
+# on the allow-list (tests/model-literals.allow.json): either a copy of the default role's
+# model, or a frozen name tied to its line. tests/lib/model_literals.py states the rules.
+# This file holds no model name itself: the cases below put theirs together at run time.
+model_names_problems() {
+  # model_names_problems <root> -- prints "status <n>" and then one problem per line.
+  # The file list is git's when <root> is the root of a work tree, and every file otherwise.
+  local root="$1" listing status
+  listing="$(mktemp "${TMPDIR:-/tmp}/codex-pro-static-names.XXXXXX")" || return 1
+  if [ "$(git -C "$root" rev-parse --show-prefix 2>/dev/null; printf x)" = "$(printf '\nx')" ] \
+      && git -C "$root" ls-files -z >"$listing" 2>/dev/null; then
+    :
+  else
+    ( cd "$root" && find . -type f -print0 ) | python3 -c '
+import sys
+data = sys.stdin.buffer.read().split(b"\0")
+sys.stdout.buffer.write(b"\0".join(p[2:] for p in data if p.startswith(b"./")) + b"\0")
+' >"$listing"
+  fi
+  python3 "$SCRIPT_DIR/lib/model_literals.py" --root "$root" <"$listing"
+  status=$?
+  rm -f "$listing"
+  printf 'status %s\n' "$status"
+}
+
+model_names_out="$(model_names_problems "$REPO_ROOT")"
+if [ "$model_names_out" = "status 0" ]; then
+  pass "model names: every name outside roles.yaml is a current mirror or a frozen entry"
+else
+  fail "model names (allow-list: tests/model-literals.allow.json): $(printf '%s' "$model_names_out" | tr '\n' ';')"
+fi
+
+# The check itself, on a made-up tree: a registry whose default is <family>-7.1-test, one
+# listed file and one frozen entry.
+MODEL_NAMES_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-static-names.XXXXXX")"
+model_family="gpt"
+model_default="$model_family-7.1-test"
+model_old="$model_family-7.0"
+model_names_fixture() {
+  # model_names_fixture <name> -- a fresh tree under $MODEL_NAMES_ROOT/<name>; prints its path
+  local root="$MODEL_NAMES_ROOT/$1"
+  mkdir -p "$root/plugins/codex-pro/references" "$root/tests" "$root/docs"
+  printf 'default:\n  model: %s\n  effort: xhigh\n' "$model_default" \
+    >"$root/plugins/codex-pro/references/roles.yaml"
+  printf '{"mirror":[{"path":"docs/listed.md","reason":"case"}],"frozen":[{"path":"docs/listed.md","literal":"%s","anchor":"needed CLI","reason":"case"}]}\n' \
+    "$model_old" >"$root/tests/model-literals.allow.json"
+  printf 'The default is %s.\n| 400 | %s needed CLI 1.2 |\n' "$model_default" "$model_old" \
+    >"$root/docs/listed.md"
+  printf 'no model here\n' >"$root/docs/other.md"
+  printf '%s' "$root"
+}
+model_names_case() {
+  # model_names_case <root> <expected output> <message>
+  local out
+  out="$(model_names_problems "$1")"
+  if [ "$out" = "$2" ]; then
+    pass "$3"
+  else
+    fail "$3 (got: $(printf '%s' "$out" | tr '\n' ';'))"
+  fi
+}
+
+mn_root="$(model_names_fixture clean)"
+model_names_case "$mn_root" "status 0" \
+  "model names: a current mirror and a frozen name with its anchor pass"
+
+mn_root="$(model_names_fixture unlisted)"
+printf 'first line\nrun it on %s xhigh\n' "$(printf '%s' "$model_old" | tr '[:lower:]' '[:upper:]')" \
+  >"$mn_root/docs/other.md"
+model_names_case "$mn_root" \
+  "docs/other.md:2: $model_old is in a file the allow-list does not list
+status 1" \
+  "model names: an upper-case name in an unlisted file is reported with file and line"
+
+mn_root="$(model_names_fixture stale-mirror)"
+printf 'The default is %s.\n| 400 | %s needed CLI 1.2 |\n' "$model_family-6.9" "$model_old" \
+  >"$mn_root/docs/listed.md"
+model_names_case "$mn_root" \
+  "docs/listed.md:1: $model_family-6.9 differs from roles.default.model ($model_default) and no frozen entry matches the line
+status 1" \
+  "model names: a name in a listed file that is not the default is reported"
+
+mn_root="$(model_names_fixture no-anchor)"
+printf 'The default is %s.\n| 400 | %s needed CLI 1.2 |\ntry -m %s\n' \
+  "$model_default" "$model_old" "$model_old" >"$mn_root/docs/listed.md"
+model_names_case "$mn_root" \
+  "docs/listed.md:3: $model_old differs from roles.default.model ($model_default) and no frozen entry matches the line
+status 1" \
+  "model names: a frozen name on a line without its anchor is held to the default"
+
+mn_root="$(model_names_fixture history)"
+mkdir -p "$mn_root/changelog" "$mn_root/openspec/specs" "$mn_root/skills"
+printf 'moved from %s\n' "$model_old" >"$mn_root/CHANGELOG.md"
+printf 'moved from %s\n' "$model_old" >"$mn_root/changelog/0.1.md"
+printf 'moved from %s\n' "$model_old" >"$mn_root/openspec/specs/spec.md"
+printf 'generated copy naming %s\n' "$model_old" >"$mn_root/skills/copy.md"
+printf 'skills/copy.md\n' >"$mn_root/.codex-bundle-files"
+model_names_case "$mn_root" "status 0" \
+  "model names: history files and the generated files of the inventory are not scanned"
+
+mn_root="$(model_names_fixture no-registry)"
+rm -f "$mn_root/plugins/codex-pro/references/roles.yaml"
+model_names_case "$mn_root" \
+  "the role registry could not be read: FileNotFoundError
+status 2" \
+  "model names: a missing registry is an error, not a pass"
+
+mn_root="$(model_names_fixture bad-allow)"
+printf '{"mirror":[{"path":"docs/listed.md"}]}\n' >"$mn_root/tests/model-literals.allow.json"
+model_names_case "$mn_root" \
+  'a mirror entry needs a path and a reason: {"path": "docs/listed.md"}
+status 2' \
+  "model names: an allow-list entry without a reason is an error"
+
+rm -rf "$MODEL_NAMES_ROOT"
+
 # ── 5. Namespace consistency ────────────────────────────────────
 # Check no obsolete namespace appears in user-facing artifacts
 count_matches() {

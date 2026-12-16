@@ -15,6 +15,11 @@ Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。
 - `tests/static.sh` 的角色表檢查遇到重複的角色或欄位會失敗並指名（`role <name> appears twice`、`<role>.<field> appears twice`）；讀不到角色表或 `defaults.json` 時印出 `roles.yaml: the registry could not be read`，不再是冒號後空白的訊息。第二項檢查（`proof-hard-ultrafast`）沒有跑到時，訊息分別寫明是讀不到角色表，或是第一項檢查已提早停下。
 
+Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
+
+- `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
+- 新增模型名稱檢查（`tests/lib/model_literals.py`，由 `tests/static.sh` 執行）：`roles.yaml` 以外，已追蹤檔案裡的每個模型名稱都要列在 `tests/model-literals.allow.json`。清單分兩類，各自一份：`mirror` 是可以出現模型名稱的檔案，裡面的名稱必須等於 `roles.default.model`；`frozen` 是不跟著預設值走的名稱（釘住來源的 runtime、測試裡虛構的值、過去執行的紀錄），每一筆要有同一行上的錨點文字與理由，沒有錨點的同名字串仍然照 `mirror` 檢查。比對不分大小寫。`CHANGELOG.md`、`changelog/`、`openspec/` 與兩份 inventory 列出的產生檔不掃。之後 `default` 換代時，這個檢查會失敗到每一處都更新為止。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

@@ -2,7 +2,7 @@
 name: codex-batch
 description: |
   Generate and run batch Codex CLI jobs — split a large reference document into chunks,
-  parallel-execute codex exec (GPT-5.5 xhigh) with structured prompts, monitor progress.
+  parallel-execute codex exec (model and reasoning effort chosen per run) with structured prompts, monitor progress.
   Use when: "batch generate", "codex batch", "parallel codex", "generate solutions/summaries/translations for each chapter"
 argument-hint: "[task description]"
 allowed-tools: Bash, Read, Write, Glob, Grep, Agent(general-purpose)
