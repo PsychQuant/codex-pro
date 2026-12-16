@@ -1036,6 +1036,38 @@ prepare_complete_bundle() {
   validate_bundle_state "$bundle" "$prior"
 }
 
+# prune_empty_parents <bundle> <inventory-path>
+# 刪掉一個 stale owned 檔之後，沿它的 inventory path 往上收回因此變空的目錄（#14）。
+# inventory 只記檔案，所以整個 skill 從 manifest 退休時，沒有別的步驟會收回它的目錄。
+# - 只用 rmdir：目錄裡還有東西（包含使用者自己放的檔）就停下，那一層與以上都保留。
+# - 不刪 ownership root：走到 skills/、references/、bin/ 本身就停，即使它是空的。
+# - 路徑來自 validate_bundle_state 驗證過的 inventory；這裡再檢查一次：路徑上任何一層是
+#   symlink 就什麼都不刪，不跟隨它走到 bundle 之外。
+prune_empty_parents() {
+  local bundle="$1" dir="${2%/*}" probe rest
+  probe="$bundle"
+  rest="$dir"
+  while [ -n "$rest" ]; do
+    probe="$probe/${rest%%/*}"
+    if [ -L "$probe" ]; then
+      return 0
+    fi
+    case "$rest" in
+      */*) rest="${rest#*/}" ;;
+      *) rest="" ;;
+    esac
+  done
+  while :; do
+    case "$dir" in
+      */*) ;;
+      *) return 0 ;;
+    esac
+    [ -d "$bundle/$dir" ] || return 0
+    rmdir -- "$bundle/$dir" 2>/dev/null || return 0
+    dir="${dir%/*}"
+  done
+}
+
 apply_prepared_bundle() {
   local bundle="$1" index="$2" stage prior resource old target skill inventory_tmp
   stage="$WORK_ROOT/stage-$index"
@@ -1056,6 +1088,7 @@ apply_prepared_bundle() {
       fi
       rm -f -- "$target"
     fi
+    prune_empty_parents "$bundle" "$old"
   done < "$prior"
 
   for skill in "${EXPECTED[@]}"; do
