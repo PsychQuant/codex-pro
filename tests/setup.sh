@@ -391,22 +391,110 @@ assert_contains "$source_body" 'command -v codex-call' "Claude source setup reta
 assert_contains "$source_body" '.claude-plugin/plugin.json' "Claude source setup retains Claude manifest self-check"
 
 # ── Read-only discipline ─────────────────────────────────────────
-# Running all three checks against the real environment must leave
-# ~/.codex/ unchanged. This verifies "Setup performs no mutating actions".
-if [ -d "$HOME/.codex" ]; then
-  ls_before=$(ls -la "$HOME/.codex" 2>&1)
-  # Run real checks in the user's actual environment (no isolation)
-  oauth_check >/dev/null
-  codex_call_check >/dev/null
-  manifest_self_check >/dev/null
-  ls_after=$(ls -la "$HOME/.codex" 2>&1)
-  if [ "$ls_before" = "$ls_after" ]; then
-    pass "~/.codex/ listing unchanged after running all three setup checks (read-only discipline)"
-  else
-    fail "~/.codex/ listing changed after setup checks — mutation detected"
-  fi
+# The three checks run with HOME pointed at a seeded temporary home, and that home is compared
+# before and after. Nothing else writes there, so any difference is a write by the checks
+# themselves, and the failure names the entry. This verifies "Setup performs no mutating actions".
+#
+# The real ~/.codex/ is not listed any more. Other Codex processes (a desktop app, an IDE
+# extension, a daemon) write to it at any time; a listing that changed during the window failed
+# this check although setup had written nothing (#41).
+
+# home_snapshot <dir> — one line per entry under <dir>, sorted by path:
+# path, type, permission bits, size, mtime in ns, and sha256 or link target. Access time is left
+# out (reading changes it); symlinks are not followed.
+home_snapshot() {
+  python3 - "$1" <<'PY'
+import hashlib, json, os, stat, sys
+
+root = sys.argv[1]
+entries = []
+for current, dirs, files in os.walk(root):
+    for name in dirs + files:
+        entries.append(os.path.join(current, name))
+for path in sorted(entries):
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
+        kind, detail = "link", os.readlink(path)
+    elif stat.S_ISDIR(info.st_mode):
+        kind, detail = "dir", ""
+    elif stat.S_ISREG(info.st_mode):
+        with open(path, "rb") as handle:
+            kind, detail = "file", hashlib.sha256(handle.read()).hexdigest()
+    else:
+        kind, detail = "other", ""
+    print(json.dumps([os.path.relpath(path, root), kind, oct(stat.S_IMODE(info.st_mode)),
+                      info.st_size, info.st_mtime_ns, detail]))
+PY
+}
+
+# home_snapshot_changes <before-file> <after-file> — one line per entry that was added, removed
+# or changed, with what changed. Prints nothing when the two snapshots are the same.
+home_snapshot_changes() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+
+def load(path):
+    with open(path, encoding="utf-8") as handle:
+        return {row[0]: row[1:] for row in map(json.loads, handle)}
+
+before, after = load(sys.argv[1]), load(sys.argv[2])
+fields = ("type", "mode", "size", "mtime", "content")
+for name in sorted(set(before) | set(after)):
+    if name not in before:
+        print("added: %s" % name)
+    elif name not in after:
+        print("removed: %s" % name)
+    elif before[name] != after[name]:
+        what = [field for field, old, new in zip(fields, before[name], after[name]) if old != new]
+        print("changed: %s (%s)" % (name, ", ".join(what)))
+PY
+}
+
+readonly_home="$SETUP_TEST_ROOT/readonly-home"
+readonly_before="$SETUP_TEST_ROOT/readonly-before.jsonl"
+readonly_after="$SETUP_TEST_ROOT/readonly-after.jsonl"
+mkdir -p "$readonly_home/.codex/sessions"
+printf '{"fake":"token"}\n' > "$readonly_home/.codex/auth.json"
+chmod 600 "$readonly_home/.codex/auth.json"
+printf 'fake = "config"\n' > "$readonly_home/.codex/config.toml"
+printf '{"fake":"session"}\n' > "$readonly_home/.codex/sessions/rollout.jsonl"
+
+home_snapshot "$readonly_home" > "$readonly_before"
+readonly_oauth=$(HOME="$readonly_home" bash -c 'oauth_check')
+HOME="$readonly_home" bash -c 'codex_call_check; manifest_self_check' >/dev/null
+home_snapshot "$readonly_home" > "$readonly_after"
+readonly_changes=$(home_snapshot_changes "$readonly_before" "$readonly_after")
+
+case "$readonly_oauth" in
+  "readable mode="*) pass "the OAuth check read the token of the seeded home" ;;
+  *) fail "the OAuth check read the token of the seeded home (reported '$readonly_oauth')" ;;
+esac
+assert_eq 5 "$(wc -l < "$readonly_before" | tr -d '[:space:]')" \
+  "the snapshot of the seeded home lists its five entries"
+if [ -z "$readonly_changes" ]; then
+  pass "seeded home unchanged after running all three setup checks (read-only discipline)"
 else
-  pass "~/.codex/ does not exist; read-only discipline vacuously satisfied"
+  fail "setup checks changed the seeded home — mutation detected: $(printf '%s' "$readonly_changes" | tr '\n' ';')"
 fi
+
+# The comparison itself: each kind of write is seen and named, so a failure above says which
+# entry changed.
+: > "$readonly_home/.codex/written-by-a-check"
+chmod 644 "$readonly_home/.codex/auth.json"
+printf '{"fake":"SESSION"}\n' > "$readonly_home/.codex/sessions/rollout.jsonl"
+rm -f -- "$readonly_home/.codex/config.toml"
+mkdir -p "$readonly_home/.codex-pro"
+home_snapshot "$readonly_home" > "$readonly_after"
+readonly_changes=$(home_snapshot_changes "$readonly_before" "$readonly_after")
+assert_contains "$readonly_changes" "added: .codex/written-by-a-check" \
+  "the read-only comparison names a file added under .codex/"
+assert_contains "$readonly_changes" "added: .codex-pro" \
+  "the read-only comparison names a directory created in the home"
+assert_contains "$readonly_changes" "removed: .codex/config.toml" \
+  "the read-only comparison names a removed file"
+assert_contains "$readonly_changes" "changed: .codex/auth.json (mode" \
+  "the read-only comparison names a file whose mode changed"
+assert_contains "$readonly_changes" "changed: .codex/sessions/rollout.jsonl (" \
+  "the read-only comparison names a file whose content changed"
 
 report_summary "setup"
