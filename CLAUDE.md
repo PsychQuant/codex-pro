@@ -120,6 +120,7 @@ codex-pro/                                ← marketplace root（自身為 catal
 │           ├── codex-rescue/SKILL.md           ← 已落地：/codex-pro:codex-rescue v0.2（codex-call HTTPS direct、Design constraint #1 default rule；task delegation；fail-fast 4 類含 task_unclear；session continuity 為 known limitation、待 upstream codex-call 加 session support；v0.2 profile-aware model/effort/max_time + profile_source）
 │           ├── codex-adversarial-review/SKILL.md ← 已落地 v0.3（hostile review、4 mandatory H2 sections 各 non-empty、fail-fast 4 類含 target_invalid pre-flight；v0.2 untracked-by-default + binary path-only + 64KB/512KB size cap + pre-first-commit fallback；--focus 200-char cap + fenced delimiter 防 #333、--depth shallow|deep；v0.3 profile-aware model/effort/max_time + focus_default fallback + profile_source）
 │           ├── codex-visual-xval/SKILL.md      ← 已落地 v0.1（兩個模型對同一批圖片各自判讀、程式比對、只用第三種證據裁決；Claude 答案先封存、Codex 經 codex-call --image 盲答；內建 SAM 2.1 追蹤需使用者同意才安裝；所有步驟在 scripts/xval.py）
+│           ├── codex-verified/SKILL.md         ← 已落地 v0.1（verified delegation：沙盒副本裡跑 codex exec、harness 自己重跑 check 通過才接受；Design constraint #1 的第二個有界例外；所有步驟在 scripts/verified.py）
 │           ├── codex-status/SKILL.md            ← 已落地 v0.1（read-only consumer — 掃 .codex-pro/*.md + markdown table summary、--skill filter）
 │           ├── codex-result/SKILL.md            ← 已落地 v0.1（read-only consumer — 顯示特定 result file、三 selection mode）
 │           ├── codex-cancel/SKILL.md            ← 已落地 v0.1（informational only — stateless explainer + 3 remediation、永遠 exit 0）
@@ -164,7 +165,7 @@ codex-pro 不收斂成官方 CLI 的薄殼，全部 skill 保留自帶的 `codex
 
 ## Design constraints（implementation 期必守）
 
-1. **No subprocess spawn for Codex** — 一律走 `codex-call` HTTPS direct（防 #330 deadlock）
+1. **No subprocess spawn for Codex** — 一律走 `codex-call` HTTPS direct（防 #330 deadlock）。**有界例外只有兩個，各自寫明界線，其他 skill 不得引用為先例**：(a) `codex-batch`：fan-out 的 shell job control，每個 `codex exec` 是獨立的背景 job；(b) `codex-verified`（#21）：`codex-call` 不能執行檢查指令，所以在沙盒裡跑 `codex exec -s workspace-write`，界線由 `scripts/verified.py` 執行：stdin 關閉、輸出寫檔不經 pipe、獨立 process group、hard timeout 到時殺掉整個 group、不 retry、每種結局都寫 result file，而且是否接受只由 harness 自己重跑的 check 決定。constraint #2、#3、#4 對兩個例外照樣適用
 2. **Hard timeout mandatory** — 任何 Codex call 必須有 `DispatchSemaphore` 或等價 timeout，無 unbound wait
 3. **Circuit breaker on rate limit** — 一次 rate limit fail 後鎖 session、persist degraded state，禁止 same-session retry（防 #306）
 4. **Structured result file** — Codex output 一律寫進 disk 結構化檔案，禁止 silent stub return（防 #324）
@@ -182,6 +183,7 @@ codex-pro 不收斂成官方 CLI 的薄殼，全部 skill 保留自帶的 `codex
 | `/codex:adversarial-review` | `/codex-pro:codex-adversarial-review` — 已落地 v0.3 | 走 codex-call HTTPS direct、Design constraint #1 default rule（與 review / rescue 同模板、與 batch exception 對比、3:1 default vs exception）；single-oracle hostile reviewer pass；結果寫 `.codex-pro/adversarial-review-<ts>.md` 含 4 mandatory H2 sections（Assumptions Challenged / Failure Modes / Alternative Approaches / Trade-off Counterarguments）各 non-empty；fail-fast 4 類含 adversarial-specific **`target_invalid`** pre-flight class（防空 prompt 浪費 quota、v0.2 延伸 condition：post binary+size filter empty）；**v0.2 untracked-by-default**：`--diff` mode 含 `git diff HEAD` + untracked enumeration、binary path-only、per-file 64KB / aggregate 512KB size cap、`diff (pre-first-commit)` fallback；`--focus <area>` 經 200-char cap + fenced delimiter（`<<<USER_FOCUS_START>>>` / `<<<USER_FOCUS_END>>>`）+ role-protection 防 prompt-injection（解上游 #333）；`--depth shallow\|deep` 控制 adversarial 強度（預設 deep）；**v0.3 profile-aware**：`--model` / `--effort` / `--max-time` + `--focus` 未給時用 profile `focus_default`、frontmatter 加 `profile_source`（見 `/codex-pro:codex-config`）|
 | `/codex:rescue` | `/codex-pro:codex-rescue` — 已落地 v0.2 | 走 codex-call HTTPS direct、Design constraint #1 default rule（與 review 同模板、與 batch exception 對比）；task delegation；fail-fast 4 類含 task_unclear；結果寫 `.codex-pro/rescue-<ts>.md`；**known limitation**：session continuity 暫已移除（codex-call 尚無 session flag upstream support、待 restore）；**v0.2 profile-aware**：`--model` / `--effort` / `--max-time` 從 profile resolve、frontmatter 加 `profile_source`（見 `/codex-pro:codex-config`）|
 | （無對應）| `/codex-pro:codex-visual-xval` — 已落地 v0.1 | 走 codex-call HTTPS direct（`--image`）、Design constraint #1 default rule；兩個模型對同一批圖片各自判讀，Claude 答案先封存，分歧只用放大輪、SAM 2.1 量測、物理約束裁決，不用多數決；結果寫 `.codex-pro/visual-xval-<ts>.md`；fail-fast 6 類含 `runtime_unsupported`、`parse_failed` |
+| （無對應）| `/codex-pro:codex-verified` — 已落地 v0.1 | **Design constraint #1 的第二個有界例外**（#21）：`codex exec -s workspace-write` 在工作目錄的副本裡執行，stdin 關閉、獨立 process group、hard timeout 殺整個 group；Codex 結束後 harness 用原始檔加上允許修改的部分重建驗證目錄、自己再跑一次 check，exit 0 且印出 pass token 才接受；結果寫 `.codex-pro/verified-<ts>.md`，run 目錄保留 `pristine/`、`work/`、`verify/`、`accepted/`；start + poll 等待；不 retry；harness 以替身測過，尚未對真的 Codex CLI 跑過 |
 | `/codex:status` | `/codex-pro:codex-status` — 已落地 v0.1 | Read-only consumer — 掃 `.codex-pro/*.md` + markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄） |
 | `/codex:result` | `/codex-pro:codex-result` — 已落地 v0.1 | Read-only consumer — 顯示特定 result file（frontmatter + body verbatim）、三 selection mode 互斥：位置 `<filename>` / `--latest <skill>` / `--latest`（無 arg）；用 filename ISO8601 portion 決定 most recent（不查 mtime / frontmatter timestamp）；fail-fast with `/codex-pro:codex-status` 或 producer skill 之 remediation、不 silent fallback |
 | `/codex:cancel` | `/codex-pro:codex-cancel` — 已落地 v0.1 | **informational only** — producer 是 stateless single-shot（每次啟動一個自己守 `--max-time` 的 codex-call worker，#26），本 skill 不保存 run id、不殺任何 PID、無 upstream cancel API；輸出 deterministic explainer + 3 remediation（由啟動 run 的 session 執行 `codex-call --abort <run id>` / `--max-time 600` timeout / future 版本代為 abort）；零 file ops、零 process signal、永遠 exit 0；displayed limitation 而非 silent stub |
@@ -213,13 +215,13 @@ v0.2 起 codex-pro 把 skill 分四 category：
 | **Read-only environment** | setup | 環境檢查、無 disk mutation、無 Codex 互動 |
 | **Read-only consumer**（v0.2 新增、v0.5 加 config）| status / result / cancel / config | 讀 `.codex-pro/` producer output 或 `~/.codex-pro/` + `.codex-pro/` profile（cancel 不讀）、無 disk mutation、無 Codex 互動 |
 | **Mutating producer** | review / rescue / adversarial-review / visual-xval | 寫 `.codex-pro/<skill>-<ts>.md`、走 Codex HTTP wrapper、Design constraint #1 default rule；v0.5 起 profile-aware（讀 profile 決定 model/effort/max_time/focus_default、但仍不寫 profile）|
-| **Mutating exception** | batch | `codex exec --full-auto` 平行批次、Design constraint #1 explicit exception |
+| **Mutating exception** | batch / verified | 都用 `codex exec` subprocess，是 Design constraint #1 的兩個有界例外：batch 是平行批次；verified 是在沙盒副本裡跑 Codex、harness 自己重跑 check 通過才接受（protocol skill，#36 的意義下） |
 
 User 一眼看出「我跑這 skill 會不會動 disk / 燒 Codex quota」— 是 mental model 必備 affordance：
 
 - Read-only category（5 skill：setup + status + result + cancel + config）跑都安全、不耗 quota、不破壞既有 disk 狀態
 - Producer category（4 skill）會建 `.codex-pro/` + 寫 result file + 燒 quota（一次 codex-call）；v0.5 起額外讀 profile（read-only）決定 codex-call flags
-- Exception（batch）會 fan-out shell jobs + 寫 output dir + 燒大量 quota
+- Exception（batch）會 fan-out shell jobs + 寫 output dir + 燒大量 quota；Exception（verified）會啟動一個 `codex exec`、寫 run 目錄與 result file，而且 harness 的 check 會以使用者的權限執行 Codex 改過的內容
 
 Future skill design：先決定 category 再寫 SKILL.md、prevent 散亂的 skill 屬性蔓延。如 v0.3 可能加 `/codex-pro:doctor` 既檢查環境（read-only）也修配置（mutating）— 走 design 一輪歸主屬性類、配 secondary tag。
 

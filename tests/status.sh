@@ -125,9 +125,9 @@ run_status() {
   fi
   if [ -n "$skill_filter" ]; then
     case "$skill_filter" in
-      review|rescue|adversarial-review|visual-xval) ;;
+      review|rescue|adversarial-review|visual-xval|verified) ;;
       *)
-        echo "Error: --skill must be one of: review, rescue, adversarial-review, visual-xval" >&2
+        echo "Error: --skill must be one of: review, rescue, adversarial-review, visual-xval, verified" >&2
         return 2
         ;;
     esac
@@ -147,6 +147,7 @@ for fname in files:
     elif fname.startswith("rescue-"): skill = "rescue"
     elif fname.startswith("adversarial-review-"): skill = "adversarial-review"
     elif fname.startswith("visual-xval-"): skill = "visual-xval"
+    elif fname.startswith("verified-"): skill = "verified"
     else: skill = "—"
     try:
         content = open(path).read()
@@ -164,7 +165,7 @@ for fname in files:
         target_or_task = (target.group(1).strip() if target else
                           (task.group(1).strip()[:50] if task else "—"))
         if skill == "review": outcome_summary = f"{findings.group(1)} findings" if findings else "—"
-        elif skill == "rescue": outcome_summary = outcome.group(1) if outcome else "—"
+        elif skill in ("rescue", "verified"): outcome_summary = outcome.group(1) if outcome else "—"
         elif skill == "adversarial-review": outcome_summary = "4/4 sections"
         elif skill == "visual-xval": outcome_summary = f"{float(rate.group(1)) * 100:.1f}% agreement" if rate else "—"
         else: outcome_summary = "—"
@@ -241,8 +242,8 @@ F
 # ── (h2) visual-xval is a producer prefix in the SKILL.md itself (#23) ──
 # The behavioral cases below run a mirror of the SKILL.md logic, so they cannot
 # catch the SKILL.md falling behind; these checks read the SKILL.md directly.
-for token in 'review|rescue|adversarial-review|visual-xval)' \
-             'must be one of: review, rescue, adversarial-review, visual-xval' \
+for token in 'review|rescue|adversarial-review|visual-xval|verified)' \
+             'must be one of: review, rescue, adversarial-review, visual-xval, verified' \
              'fname.startswith("visual-xval-")' \
              '% agreement'; do
   if grep -qF -- "$token" "$STATUS_SKILL"; then
@@ -364,7 +365,7 @@ else
   fail "behavioral: --skill visual-xval filter wrong"
 fi
 VX_BOGUS=$(cd "$TMP_VX" && run_status bogus 2>&1)
-if echo "$VX_BOGUS" | grep -qF 'review, rescue, adversarial-review, visual-xval'; then
+if echo "$VX_BOGUS" | grep -qF 'review, rescue, adversarial-review, visual-xval, verified'; then
   pass "behavioral: an invalid --skill lists the four accepted values"
 else
   fail "behavioral: invalid --skill hint wrong ($VX_BOGUS)"

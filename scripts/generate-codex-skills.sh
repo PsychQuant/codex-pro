@@ -774,6 +774,11 @@ HOST_RULES = {
     "codex-rescue": [
         (r"用 Read tool 拿內容", "直接讀取檔案內容", 1, "rescue: reading the context file"),
     ],
+    "codex-verified": [
+        (r"（Claude Code 載入本 skill 時會顯示；不得從目前工作目錄猜）",
+         "（Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑，取它所在的目錄；不得從目前工作目錄猜）",
+         1, "verified: how the host states the skill directory"),
+    ],
     "codex-visual-xval": [
         (r"  - AskUserQuestion\n  - Agent\n", "", 1, "visual-xval: allowed-tools"),
         (r"（Claude Code 會在載入時顯示 base directory；不得從目前工作目錄猜）",

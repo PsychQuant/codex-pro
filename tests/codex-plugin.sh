@@ -198,8 +198,8 @@ if native is not None:
             if path.is_dir() and (path / "SKILL.md").is_file()
         )
         emit(
-            len(expected_skills) == 10,
-            "scripts/codex-skills.manifest declares exactly ten skills",
+            len(expected_skills) == 11,
+            "scripts/codex-skills.manifest declares exactly eleven skills",
             f"actual={len(expected_skills)}",
         )
         emit(

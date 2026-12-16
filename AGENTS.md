@@ -69,6 +69,7 @@ bash tests/codex-skills-parity.sh
 | `$codex-rescue` | 把單一任務委派給 Codex |
 | `$codex-batch` | 平行批次處理大型 reference doc |
 | `$codex-visual-xval` | Claude 與 Codex 對同一批圖片各自判讀、比對，只用第三種證據裁決分歧 |
+| `$codex-verified` | 把有 check 指令的工作交給 Codex，harness 自己重跑 check 通過才接受 |
 | `$codex-config` | 顯示解析後的 profile（model / effort / max_time）|
 | `$codex-cancel` | Informational only — 目前為 stateless single-shot |
 
@@ -80,6 +81,7 @@ bash tests/codex-skills-parity.sh
 | Consumer | `$codex-status`、`$codex-result`、`$codex-config`、`$codex-cancel` | 純本機讀取；不需要 macOS、Swift 或 runtime |
 | 診斷 | `$codex-setup` | 任何平台都可執行；唯讀檢查 OAuth 與 producer readiness，不連網 |
 | Batch 例外 | `$codex-batch` | 使用 `codex exec --full-auto` subprocess 並寫 output dir，不使用 bundle 內 Swift runtime |
+| Verified 例外 | `$codex-verified` | 使用 `codex exec -s workspace-write` subprocess（stdin 關閉、獨立 process group、hard timeout），harness 自己重跑 check 通過才接受；需要 Codex CLI 與 `python3`，不使用 bundle 內 Swift runtime |
 
 釘選 runtime 的手工來源位於 `plugins/codex-pro/runtime/`，resource manifest 只在生成
 Codex 原生 bundle 時將它映射成 `bin/codex-call` 與 `bin/codex-pro-call`；不需要安裝
@@ -94,6 +96,6 @@ codex plugin marketplace add PsychQuant/codex-pro --ref v0.11.0 --json   # 穩�
 codex plugin add codex-pro@codex-pro --json
 ```
 
-安裝後必須開新 task 讓 Codex 重新探索十個 skill，再先跑 `$codex-setup`。完整的安裝、
+安裝後必須開新 task 讓 Codex 重新探索十一個 skill，再先跑 `$codex-setup`。完整的安裝、
 更新、producer smoke 與回復流程見 `tests/e2e-checklist.md`；runtime 的 OAuth side effect、
 private backend 與已知上游限制見 `README.md`。

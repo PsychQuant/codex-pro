@@ -60,6 +60,7 @@ else
     result
     cancel
     config
+    verified
     visual-xval
   )
 fi

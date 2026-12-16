@@ -96,6 +96,14 @@ Issue: [#13](https://github.com/PsychQuant/codex-pro/issues/13)
 - `allowed-tools` 在原生版只移除 Claude Code 專屬的項目；沒有查證 Codex 是否讀這個欄位。轉換後的文字沒有在 Codex 裡實際執行過。
 - 測試：`tests/codex-skills-parity.sh` 對六種殘留各加一行到來源副本，確認產生器停下並指出類別。
 
+Issue: [#21](https://github.com/PsychQuant/codex-pro/issues/21)
+
+- **新 skill `/codex-pro:codex-verified`（`$codex-verified`）：verified delegation**。把有客觀檢查的工作（證明、測試、build）連同 check 指令與 pass token 交給 Codex，在工作目錄的副本裡用 `codex exec -s workspace-write` 執行，Codex 自己反覆跑 check。結束後 harness（`scripts/verified.py`）不看 Codex 的回覆，用原始檔加上 spec 允許修改的部分重建一個驗證目錄，自己再跑一次 check；exit 0 而且印出一行等於 pass token 才接受。使用者的目錄不會被改；Codex 改掉 check 腳本、改掉可編輯區段以外的內容、或新增檔案，都進不了驗證目錄。
+- **Design constraint #1 的第二個有界例外**，寫在 `CLAUDE.md` 的 constraint 旁邊：stdin 關閉、輸出寫檔不經 pipe、獨立 process group、到時間上限殺掉整個 group、不 retry、每種結局（含 timeout、abort、harness 自己出錯）都寫 `.codex-pro/verified-<ts>.md`。以 `start` 啟動、`poll --wait 100` 輪詢，所以長時間的 run 不會被 harness 的前景上限砍掉。
+- `codex-status`、`codex-result` 認得 `verified` 的結果檔（`--skill verified`、`--latest verified`）。skill 總數從十個變成十一個。
+- **限制**：harness 是用替身（stub）測過流程，**沒有對真的 Codex CLI 跑過**；`codex exec` 的旗標沿用 `codex-batch` 既有的寫法。harness 那一次 check 不在沙盒裡，會以使用者的權限執行 Codex 改過的內容，check 的強度與安全由使用它的一方負責。下游的證明流程要改用這個 skill，是它自己那邊的改動。
+- 測試：新增 `tests/verified.sh`（61 項）：解出來的被接受、只宣稱成功的被拒絕、改掉 check 的被拒絕、區段以外的修改被丟棄、symlink 不被讀取、abort 與時間上限殺掉整個 process group、三種 Codex 失敗各自分類且不重跑、九種不合法的 spec 在啟動前被拒絕。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

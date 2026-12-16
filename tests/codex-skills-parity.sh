@@ -633,7 +633,7 @@ if [ -x "$GENERATOR" ]; then
       fi
 
       skill_only_count="$(find "$tmp_out" -type f -name SKILL.md | wc -l | tr -d '[:space:]')"
-      assert_eq "${#EXPECTED[@]}" "$skill_only_count" "legacy --output still writes exactly ten SKILL.md files"
+      assert_eq "${#EXPECTED[@]}" "$skill_only_count" "legacy --output still writes one SKILL.md file per expected skill"
       assert_no_file "$tmp_out/$INVENTORY_NAME" "legacy --output remains skill-only (no bundle inventory)"
     else
       fail "generator exited non-zero when writing to a temp dir"

@@ -21,7 +21,7 @@ The plugin SHALL expose a `/codex-pro:codex-status` skill registered at `plugins
 
 - **WHEN** a user invokes `/codex-pro:codex-status --skill review`
 - **THEN** the skill SHALL filter the listing to only `review-*.md` filenames
-- **AND** the skill SHALL accept `--skill rescue`, `--skill adversarial-review`, and `--skill visual-xval` identically
+- **AND** the skill SHALL accept `--skill rescue`, `--skill adversarial-review`, `--skill visual-xval`, and `--skill verified` identically
 
 #### Scenario: Invalid --skill value is rejected
 

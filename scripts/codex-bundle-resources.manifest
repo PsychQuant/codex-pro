@@ -10,6 +10,7 @@ references/profile-contract.md
 references/resolve_profile.py
 references/roles.yaml
 skills/codex-batch/references/script-template.sh
+skills/codex-verified/scripts/verified.py
 skills/codex-visual-xval/references/claim-schema.md
 skills/codex-visual-xval/references/vocab-format.md
 skills/codex-visual-xval/scripts/adjudicate.py

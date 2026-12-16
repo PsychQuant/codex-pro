@@ -1,6 +1,6 @@
 # codex-pro
 
-對 [`openai/codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) 的進階重寫，同時提供 **Codex 原生 plugin** 與 **Claude Code plugin**。兩種安裝方式共用十個 skill、profile 契約與結構化 `.codex-pro/` 結果檔。
+對 [`openai/codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) 的進階重寫，同時提供 **Codex 原生 plugin** 與 **Claude Code plugin**。兩種安裝方式共用十一個 skill、profile 契約與結構化 `.codex-pro/` 結果檔。
 
 `codex-pro` 以具 hard timeout、circuit breaker 與可觀測結果檔的 Swift HTTPS runtime 取代不穩定的 IPC 路徑。0.8.0 起，Codex 原生套件內含已釘選來源與雜湊的 runtime，不需另外安裝 Claude Code 或 `parallel-ai-agents`。
 
@@ -22,6 +22,7 @@
 | `/codex:adversarial-review` | `/codex-pro:codex-adversarial-review` — 已落地 v0.3 |
 | `/codex:rescue` | `/codex-pro:codex-rescue` — 已落地 v0.2 |
 | （無對應） | `/codex-pro:codex-visual-xval` — 已落地 v0.1 |
+| （無對應） | `/codex-pro:codex-verified` — 已落地 v0.1 |
 | `/codex:status` | `/codex-pro:codex-status` — 已落地 v0.1 |
 | `/codex:result` | `/codex-pro:codex-result` — 已落地 v0.1 |
 | `/codex:cancel` | `/codex-pro:codex-cancel` — 已落地 v0.1（informational only） |
@@ -55,6 +56,7 @@ Marketplace metadata 讓同一份 Git snapshot 可被 Codex CLI／App 或 Claude
 | `adversarial-review` (`/codex-pro:codex-adversarial-review`) | v0.3.0 | Single-oracle hostile review。Target 三選一同 review：current uncommitted diff / file path / `--base <ref>` branch comparison。走 codex-call HTTPS direct（**無 subprocess**、與 review / rescue 同 Design constraint #1 default rule、與 batch exception 對比、3:1 default vs exception）。結果寫 `.codex-pro/adversarial-review-<ts>.md`（YAML frontmatter 6 必填 + optional `error` + body **4 mandatory H2 sections 各 non-empty**：Assumptions Challenged / Failure Modes / Alternative Approaches / Trade-off Counterarguments）。`--focus <area>` 經 200-char cap + fenced delimiter（`<<<USER_FOCUS_START>>>` / `<<<USER_FOCUS_END>>>`）+ role-protection 防 prompt-injection（解上游 #333）。`--depth shallow\|deep` 控制 adversarial 強度（預設 deep）。**v0.2 untracked-by-default**：`--diff` mode 含 `git diff HEAD` + untracked enumeration、binary path-only、per-file 64KB / aggregate 512KB size cap、`diff (pre-first-commit)` fallback。**v0.3 profile-aware**：`--model` / `--effort` / `--max-time` + `--focus` 未給時用 profile `focus_default`、frontmatter 加 `profile_source`（見 `/codex-pro:codex-config`）。Fail-fast 4 類含 **`target_invalid`** pre-flight class（v0.2 延伸 condition：post binary+size filter empty 也 fire、防空 prompt 浪費 quota）。 |
 | `rescue` (`/codex-pro:codex-rescue`) | v0.2.0 | Single-oracle task delegation 給 Codex（與 review 同 default rule、與 batch exception 對比）。argument 三欄：`<task description>` + `--context <path>` (可重複) + `--criteria <text>`。結果寫 `.codex-pro/rescue-<ts>.md`（YAML frontmatter 7 fields + Task Brief + Outcome + Suggested Next Steps）。Fail-fast 4 類含 **task_unclear**（Codex 無法 commit 答案時顯式回報、消除 #324 silent stub）。**v0.1.1 known limitation**：session continuity 已移除（codex-call 尚無 session flag upstream support、待 restore）。**v0.2 profile-aware**：`--model` / `--effort` / `--max-time` 從 profile resolve、frontmatter 加 `profile_source`（見 `/codex-pro:codex-config`）。 |
 | `visual-xval` (`/codex-pro:codex-visual-xval`) | v0.1.0 | 視覺交叉驗證：Claude 與 Codex 對同一批圖片各自判讀，Claude 的答案先封存（SHA-256＋時間），Codex 經 `codex-call --image` 盲答。分歧分數量、位置、關係三類，只用放大輪、SAM 2.1 量測、物理約束裁決，不用多數決。需要 parallel-ai-agents 2.24.0 以上的 `codex-call`；SAM 環境首次使用前徵得同意才安裝（約 1 GB）。結果寫 `.codex-pro/visual-xval-<ts>.md`。失敗一律寫結果檔、不 retry；`codex-call` 的失敗一律當成已送出，是否登入、圖片與題目是否就緒改在呼叫前自己檢查。 |
+| `verified` (`/codex-pro:codex-verified`) | v0.1.0 | Verified delegation：把有客觀檢查的工作（證明、測試、build）交給 Codex 在沙盒目錄的副本裡做，Codex 自己反覆跑 check；結束後 harness 在自己重建的目錄裡再跑一次 check，只有那一次通過才接受。使用者的目錄不會被改，Codex 改掉 check、pass token 或可編輯區段以外的內容都進不了驗證。走 `codex exec -s workspace-write`（Design constraint #1 的第二個有界例外：stdin 關閉、獨立 process group、hard timeout 殺整個 group、每種結局都寫 `.codex-pro/verified-<ts>.md`）；以 start + poll 等待；不 retry。harness 以替身測過，**尚未對真的 Codex CLI 跑過**。 |
 | `status` (`/codex-pro:codex-status`) | v0.1.0 | Read-only consumer — 掃 `.codex-pro/*.md` 並輸出 markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄）。 |
 | `result` (`/codex-pro:codex-result`) | v0.1.0 | Read-only consumer — 顯示特定 result file（frontmatter + body verbatim）、三 selection mode 互斥：位置 `<filename>` / `--latest <skill>` / `--latest`（無 arg）；用 filename ISO8601 portion 決定 most recent（不查 mtime / frontmatter timestamp）；fail-fast with `/codex-pro:codex-status` 或 producer skill 之 remediation、不 silent fallback。 |
 | `cancel` (`/codex-pro:codex-cancel`) | v0.1.0 | **Informational only** — codex-pro v0.2 為 stateless single-shot、不殺任何 PID、不送 HTTPS；輸出 stateless explainer + 3 條 remediation（由啟動 run 的 session 執行 `codex-call --abort <run id>` / `--max-time 600` timeout / future 版本代為 abort）、永遠 exit 0、deterministic byte-identical output；displayed limitation 而非 silent stub。 |
@@ -86,7 +88,7 @@ v0.2 起 codex-pro 把 skill 分四 category 讓使用者一眼看出「跑這�
 
 - **Read-only category（不耗 quota、不破壞 disk）**：`setup`（環境檢查）+ `status`（list result files）+ `result`（顯示單一 result file）+ `cancel`（informational only）+ `config`（display resolved profile、v0.5 新增）
 - **Mutating producer category（會建 `.codex-pro/` + 寫 result file + 一次 Codex HTTP wrapper call）**：`review`（assessment）+ `rescue`（task delegation）+ `adversarial-review`（hostile review）。v0.5 起 profile-aware（讀 `~/.codex-pro/profile.yaml` + project profile 決定 model / effort / max_time / focus_default、read-only 讀取、不寫 profile）
-- **Mutating exception category（fan-out shell jobs + 寫 output dir + 大量 quota）**：`batch`（Design constraint #1 explicit exception）
+- **Mutating exception category（用 `codex exec` subprocess、Design constraint #1 的兩個有界例外）**：`batch`（fan-out shell jobs + 寫 output dir + 大量 quota）+ `verified`（沙盒裡跑 Codex、harness 自己重跑 check 通過才接受、寫 result file 與 run 目錄）
 
 實務 workflow：
 
@@ -154,7 +156,7 @@ codex plugin marketplace remove codex-pro --json
 
 Codex App 使用者要先在 Terminal 執行 `codex plugin marketplace add
 PsychQuant/codex-pro --ref v0.11.0 --json`（或 `--ref main`），完全結束並重啟 App，再從 Plugins Directory 選擇
-`codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查十個 skill。App 的可見性、
+`codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查十一個 skill。App 的可見性、
 更新與解除安裝仍是發行前的人工 gate。本專案尚未宣稱已進入 OpenAI 官方 plugin
 directory；0.8.0 發布後仍須依[官方 plugin 提交流程](https://developers.openai.com/plugins/deploy/submission)
 另行完成 directory submission 與審核，實際要求以提交當時的官方文件為準。
@@ -198,13 +200,13 @@ Codex 原生套件分發的 `codex-call` 是從 `PsychQuant/parallel-ai-agents` 
 scripts/generate-codex-skills.sh
 ```
 
-會同步產生 repo 根層與 `.codex/` 兩個完整 bundle，包含十個 skills、nested resources、shared references、runtime wrapper、runtime snapshot 與 `.codex-bundle-files` inventory。不要直接編輯這些受管產物；修改來源後重生，並以 `bash tests/codex-skills-parity.sh` 檢查漂移。
+會同步產生 repo 根層與 `.codex/` 兩個完整 bundle，包含十一個 skills、nested resources、shared references、runtime wrapper、runtime snapshot 與 `.codex-bundle-files` inventory。不要直接編輯這些受管產物；修改來源後重生，並以 `bash tests/codex-skills-parity.sh` 檢查漂移。
 
 ## Tests
 
 自動與人工測試在 `tests/`：
 
-- **Codex package contract** — `tests/codex-plugin.sh` 驗原生 manifest、repo marketplace、十個 skills、版本，以及釘在上游 `openai/skills` commit `e940b8a861` 的 manifest schema 檢查（`tests/lib/codex_plugin_schema.py`）
+- **Codex package contract** — `tests/codex-plugin.sh` 驗原生 manifest、repo marketplace、十一個 skills、版本，以及釘在上游 `openai/skills` commit `e940b8a861` 的 manifest schema 檢查（`tests/lib/codex_plugin_schema.py`）
 - **Codex bundle parity** — `tests/codex-skills-parity.sh` 驗兩個完整 bundle、暫存重生、相對連結、ownership 與冪等性
 - **Codex runtime** — `tests/codex-runtime.sh` 驗 provenance、wrapper、resolver matrix；`--smoke` 在 macOS 執行真 Swift 離線檢查
 - **Layer 1 (static)** — Claude manifest JSON schema、SKILL.md frontmatter、`bash -n`、batch template 釘選的 sha256、namespace consistency
