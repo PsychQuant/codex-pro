@@ -198,8 +198,8 @@ if native is not None:
             if path.is_dir() and (path / "SKILL.md").is_file()
         )
         emit(
-            len(expected_skills) == 10,
-            "scripts/codex-skills.manifest declares exactly ten skills",
+            len(expected_skills) == 11,
+            "scripts/codex-skills.manifest declares exactly eleven skills",
             f"actual={len(expected_skills)}",
         )
         emit(
@@ -390,6 +390,9 @@ documentation = {
 required_tokens = {
     "README.md": (
         "codex plugin marketplace add PsychQuant/codex-pro",
+        # #12: the stable install names this release's tag, the latest one names main
+        f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
+        "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
         "codex plugin marketplace upgrade codex-pro",
         "codex plugin remove codex-pro@codex-pro",
         "macOS",
@@ -423,6 +426,10 @@ required_tokens = {
     ),
     "Codex installation e2e checklist": (
         "CODEX_PRO_E2E_WORKDIR",
+        f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
+        "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
+        f"git ls-remote --tags origin v{expected_version}",
+        "記下實際解析到的 ref 與 manifest 版本",
         "codex plugin marketplace list --json",
         "codex plugin add",
         "新 Codex",
@@ -454,6 +461,16 @@ for label, tokens in required_tokens.items():
         f"{label} covers the native distribution documentation contract",
         f"missing={missing!r}",
     )
+
+# #12: no install line pins a version tag other than this release's
+stale_refs = sorted({
+    f"{label}: {ref}"
+    for label in ("README.md", "AGENTS.md", "Codex installation e2e checklist")
+    for ref in re.findall(r"--ref (v[0-9][0-9A-Za-z.+-]*)", documentation[label])
+    if ref != f"v{expected_version}"
+})
+emit(not stale_refs, "every --ref v<version> in the install documentation names this release",
+     f"stale={stale_refs!r}")
 
 profile_text = documentation["profile contract"]
 emit(
@@ -611,24 +628,63 @@ fi
 # run it in a subshell with fresh counters against a missing checker, a checker
 # that exits 1 and one that exits 0, and read back the counts it left.
 gate_stub_dir="$schema_tmp/gate-stubs"
+# stub file | the spec table's name for it | failures added | passes added
+GATE_STUBS='missing.py|missing|1|0
+fails.py|exits 1|1|0
+passes.py|exits 0|0|1'
 if [ -n "$schema_tmp" ] && mkdir -p "$gate_stub_dir" \
     && printf 'import sys\nsys.exit(1)\n' >"$gate_stub_dir/fails.py" \
     && printf 'import sys\nsys.exit(0)\n' >"$gate_stub_dir/passes.py" \
     && [ -s "$gate_stub_dir/fails.py" ] && [ -s "$gate_stub_dir/passes.py" ]; then
-while IFS='|' read -r stub expect_fail expect_pass; do
+while IFS='|' read -r stub _label expect_fail expect_pass; do
   counts=$(PASS_COUNT=0 FAIL_COUNT=0; run_schema_gate "$gate_stub_dir/$stub" "$REPO_ROOT" >/dev/null; printf '%s %s' "$FAIL_COUNT" "$PASS_COUNT")
   if [ "$counts" = "$expect_fail $expect_pass" ]; then
     pass "the gate adds $expect_fail fail and $expect_pass pass for a $stub checker"
   else
     fail "the gate adds $expect_fail fail and $expect_pass pass for a $stub checker (got fail pass = $counts)"
   fi
-done <<'STUBS'
-missing.py|1|0
-fails.py|1|0
-passes.py|0|1
-STUBS
+done <<<"$GATE_STUBS"
 else
   fail "the gate-accounting fixtures could be written"
+fi
+
+# The spec's gate-accounting table must list exactly the stubs above (#42).
+gate_table=$(python3 -I - "$REPO_ROOT/openspec/specs/tests/spec.md" <<'PY_GATE_TABLE'
+import re
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index("##### Example: the gate's failure is counted")
+rows = []
+for line in text[start:].splitlines()[1:]:
+    if line.startswith("#"):
+        break
+    if line.strip().startswith("|"):
+        rows.append([c.strip() for c in line.strip().strip("|").split("|")])
+for row in rows[2:]:
+    print("|".join(row))
+PY_GATE_TABLE
+)
+if [ "$gate_table" = "$(cut -d'|' -f2- <<<"$GATE_STUBS")" ]; then
+  pass "the spec's gate-accounting table lists exactly the stubs this test runs"
+else
+  fail "the spec's gate-accounting table lists exactly the stubs this test runs (spec: $(tr '\n' ';' <<<"$gate_table"))"
+fi
+
+# The gate must check the root it is given: the real checker on a broken copy
+# adds one failure, where a gate that ignored its argument would pass (#42).
+gate_broken_root="$schema_tmp/gate-broken-root"
+if [ -n "$schema_tmp" ] && [ -r "$SCHEMA_CHECK" ] \
+    && mkdir -p "$gate_broken_root/.codex-plugin" "$gate_broken_root/.agents/plugins" \
+    && printf '{"name": "Not Kebab"}\n' >"$gate_broken_root/.codex-plugin/plugin.json" \
+    && cp "$REPO_ROOT/.agents/plugins/marketplace.json" "$gate_broken_root/.agents/plugins/marketplace.json"; then
+  counts=$(PASS_COUNT=0 FAIL_COUNT=0; run_schema_gate "$SCHEMA_CHECK" "$gate_broken_root" >/dev/null; printf '%s %s' "$FAIL_COUNT" "$PASS_COUNT")
+  if [ "$counts" = "1 0" ]; then
+    pass "the gate checks the root it is given (one failure for a broken copy)"
+  else
+    fail "the gate checks the root it is given (got fail pass = $counts for a broken copy)"
+  fi
+else
+  fail "a broken copy for the gate's repo-root test could be written"
 fi
 
 # spec-example: codex-native-plugin / pinned schema check accepts the native manifest
@@ -647,6 +703,13 @@ if [ -r "$SCHEMA_CHECK" ] && [ -n "$schema_tmp" ]; then
     pass "pinned schema check exits 64 on a usage error"
   else
     fail "pinned schema check exits 64 on a usage error (got $usage_exit)"
+  fi
+  # An empty argument must not be read as the current directory (#42).
+  empty_arg_exit=$(cd "$REPO_ROOT" && python3 -I "$SCHEMA_CHECK" "" >/dev/null 2>&1 </dev/null; printf '%s' "$?")
+  if [ "$empty_arg_exit" -eq 64 ]; then
+    pass "pinned schema check exits 64 on an empty repo-root argument"
+  else
+    fail "pinned schema check exits 64 on an empty repo-root argument (got $empty_arg_exit)"
   fi
 fi
 
@@ -732,6 +795,9 @@ keywords-element-number|1|plugin.json keywords:
 market-name-missing|1|marketplace.json name:
 market-plugins-missing|1|marketplace.json plugins:
 entry-not-object|1|marketplace.json plugins[0]: must be an object
+entry-name-missing|1|plugins[0].name: required
+entry-source-missing|1|plugins[0].source: required
+entry-policy-missing|1|plugins[0].policy: required
 plugin-duplicate-key|2|plugin.json: not JSON
 plugin-deep-nesting|2|plugin.json: not JSON
 plugin-infinity|2|plugin.json: not JSON
@@ -872,6 +938,12 @@ elif case == "market-plugins-missing":
     del market["plugins"]
 elif case == "entry-not-object":
     market["plugins"] = ["codex-pro"]
+elif case == "entry-name-missing":
+    del entry["name"]
+elif case == "entry-source-missing":
+    del entry["source"]
+elif case == "entry-policy-missing":
+    del entry["policy"]
 elif case == "plugin-duplicate-key":
     plugin_path.write_text('{"name": "Bad Name", "name": "codex-pro"}', encoding="utf-8")
     sys.exit(0)
@@ -958,23 +1030,39 @@ fi
 
 # spec-example: tests / the case table matches the test
 # The spec's Example table must list exactly the cases this test runs.
-spec_table=$(python3 -I - "$REPO_ROOT/openspec/specs/tests/spec.md" <<'PY_TABLE'
+# read_case_table <spec-file> — the Example table as case|exit|output lines, or
+# a line in capitals for each way the table is malformed.
+read_case_table() {
+  python3 -I - "$1" <<'PY_TABLE'
 import re
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 start = text.index("##### Example: pinned schema rejects a broken manifest")
 lines = []
+out = []
+blank_since_row = False
 for line in text[start:].splitlines()[1:]:
     if line.startswith("#"):
         break
-    if line.strip():
-        lines.append(line.strip())
+    if not line.strip():
+        blank_since_row = bool(lines)
+        continue
+    if blank_since_row:
+        out.append("TABLE SPLIT BY A BLANK LINE")
+        blank_since_row = False
+    lines.append(line.strip())
+outer = lambda line: len(line) >= 2 and line.startswith("|") and line.endswith("|")
 cells = lambda line: [c.strip() for c in line.strip("|").split("|")]
-out = []
-if len(lines) < 2 or cells(lines[0])[:1] != ["Case in `tests/codex-plugin.sh`"] \
+if len(lines) < 2 or not outer(lines[0]) or not outer(lines[1]) \
+        or cells(lines[0])[:1] != ["Case in `tests/codex-plugin.sh`"] \
         or not all(re.fullmatch(r":?-+:?", c) for c in cells(lines[1])):
     out.append("TABLE HEADER OR SEPARATOR MISSING")
+elif len(cells(lines[0])) != 3 or len(cells(lines[1])) != 3:
+    out.append("TABLE HEADER AND SEPARATOR MUST HAVE THREE CELLS EACH")
 for line in lines[2:]:
+    if not outer(line):
+        out.append("ROW WITHOUT OUTER PIPES: " + line)
+        continue
     row = cells(line)
     m = len(row) == 3 and re.fullmatch(r"`([^`]+)`", row[0]) and re.fullmatch(r"\d", row[1]) \
         and re.fullmatch(r"`(.*)`", row[2])
@@ -984,15 +1072,152 @@ for line in lines[2:]:
     out.append("|".join([row[0][1:-1], row[1], row[2][1:-1]]))
 print("\n".join(out))
 PY_TABLE
-)
+}
+spec_table=$(read_case_table "$REPO_ROOT/openspec/specs/tests/spec.md")
 if [ "$spec_table" = "$SCHEMA_CASES" ]; then
   pass "the spec's case table lists exactly the cases this test runs"
 else
   fail "the spec's case table lists exactly the cases this test runs (diff: $(diff <(printf '%s\n' "$spec_table") <(printf '%s\n' "$SCHEMA_CASES") | grep '^[<>]' | head -3 | tr '\n' ' '))"
 fi
 
+# The table reader itself: malformed shapes must not read as a clean table (#42).
+if [ -n "$schema_tmp" ]; then
+  while IFS='|' read -r shape expect; do
+    shape_file="$schema_tmp/table-$shape.md"
+    {
+      printf '%s\n\n' '##### Example: pinned schema rejects a broken manifest'
+      printf '%s\n' '| Case in `tests/codex-plugin.sh` | Exit | Output names |'
+      case "$shape" in
+        separator-cell-count) printf '%s\n' '| --- | --- |' ;;
+        *) printf '%s\n' '| --- | --- | --- |' ;;
+      esac
+      case "$shape" in
+        no-outer-pipes) printf '%s\n' '`a` | 1 | `x:`' ;;
+        *) printf '%s\n' '| `a` | 1 | `x:` |' ;;
+      esac
+      [ "$shape" = "blank-line-split" ] && printf '\n'
+      printf '%s\n' '| `b` | 1 | `y:` |'
+    } >"$shape_file"
+    got=$(read_case_table "$shape_file" | grep -E '^[A-Z ]+(:|$)' | sed 's/:.*//' | tr '\n' ';')
+    if [ "$got" = "$expect" ]; then
+      pass "case-table shape '$shape' reads as '${expect:-clean}'"
+    else
+      fail "case-table shape '$shape' reads as '${expect:-clean}' (got: '$got')"
+    fi
+  done <<'SHAPES'
+clean|
+no-outer-pipes|ROW WITHOUT OUTER PIPES;
+blank-line-split|TABLE SPLIT BY A BLANK LINE;
+separator-cell-count|TABLE HEADER AND SEPARATOR MUST HAVE THREE CELLS EACH;
+SHAPES
+fi
+
+# Every documented field rejects a value of the wrong type. The cases are
+# generated from the checker's own *_FIELDS tables, so a field added to a table
+# is covered without a new row here (#42).
+if [ -n "$schema_tmp" ] && [ -r "$SCHEMA_CHECK" ]; then
+  sweep=$(python3 -I -B - "$SCHEMA_CHECK" "$REPO_ROOT" "$schema_tmp/type-sweep" <<'PY_SWEEP' 2>&1
+import contextlib
+import importlib.util
+import io
+import json
+import sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("schema", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+repo, work = Path(sys.argv[2]), Path(sys.argv[3])
+plugin0 = json.loads((repo / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
+market0 = json.loads((repo / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))
+WRONG = {mod.STRING: 1, mod.OBJECT: "x", mod.STRINGS: "x", "array": "x"}
+# (table, manifest, path to the object that holds the field, printed prefix)
+TABLES = [
+    (mod.PLUGIN_FIELDS, "plugin", [], "plugin.json "),
+    (mod.AUTHOR_FIELDS, "plugin", ["author"], "plugin.json author."),
+    (mod.INTERFACE_FIELDS, "plugin", ["interface"], "plugin.json interface."),
+    (mod.MARKET_FIELDS, "market", [], "marketplace.json "),
+    (mod.MARKET_INTERFACE_FIELDS, "market", ["interface"], "marketplace.json interface."),
+    (mod.ENTRY_FIELDS, "market", ["plugins", 0], "marketplace.json plugins[0]."),
+    (mod.SOURCE_FIELDS, "market", ["plugins", 0, "source"], "marketplace.json plugins[0].source."),
+    (mod.POLICY_FIELDS, "market", ["plugins", 0, "policy"], "marketplace.json plugins[0].policy."),
+]
+ran, bad = 0, []
+for table, which, path, prefix in TABLES:
+    for field, kind in table.items():
+        docs = {"plugin": json.loads(json.dumps(plugin0)), "market": json.loads(json.dumps(market0))}
+        holder = docs[which]
+        for step in path:
+            if isinstance(step, str) and step not in holder:
+                holder[step] = {}
+            holder = holder[step]
+        holder[field] = WRONG[kind]
+        root = work / f"{ran}"
+        (root / ".codex-plugin").mkdir(parents=True)
+        (root / ".agents/plugins").mkdir(parents=True)
+        (root / ".codex-plugin/plugin.json").write_text(json.dumps(docs["plugin"]), encoding="utf-8")
+        (root / ".agents/plugins/marketplace.json").write_text(json.dumps(docs["market"]), encoding="utf-8")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = mod.main(["codex_plugin_schema.py", str(root)])
+        want = f"{prefix}{field}: must be {kind}"
+        ran += 1
+        if code != 1 or want not in buffer.getvalue().splitlines():
+            bad.append(f"{want} (exit {code})")
+print(f"ran={ran} bad={len(bad)}" + "".join(f"; {b}" for b in bad[:3]))
+PY_SWEEP
+)
+  case "$sweep" in
+    "ran="[1-9]*" bad=0") pass "every documented field rejects a value of the wrong type (${sweep%% bad=*})" ;;
+    *) fail "every documented field rejects a value of the wrong type ($sweep)" ;;
+  esac
+fi
+
+# The removed Codex validator also refused template placeholder text. The
+# pinned upstream document has no such rule, so this is a codex-pro check and
+# lives here, not in the schema check (#42): no string in either published
+# manifest holds a `[TODO` marker.
+placeholder_fields() {
+  python3 -I - "$1" <<'PY_PLACEHOLDER'
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def walk(value, where):
+    if isinstance(value, str):
+        if "[TODO" in value:
+            print(where)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            walk(item, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            walk(item, f"{where}[{index}]")
+for rel in (".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"):
+    walk(json.loads((root / rel).read_text(encoding="utf-8")), rel)
+PY_PLACEHOLDER
+}
+placeholder_hits=$(placeholder_fields "$REPO_ROOT" 2>&1)
+if [ -z "$placeholder_hits" ]; then
+  pass "the published manifests hold no [TODO placeholder text"
+else
+  fail "the published manifests hold no [TODO placeholder text (in: $(tr '\n' ' ' <<<"$placeholder_hits"))"
+fi
+if [ -n "$schema_tmp" ] && [ -d "$schema_tmp/case-name-not-kebab" ]; then
+  placeholder_root="$schema_tmp/placeholder"
+  mkdir -p "$placeholder_root/.codex-plugin" "$placeholder_root/.agents/plugins"
+  cp "$REPO_ROOT/.agents/plugins/marketplace.json" "$placeholder_root/.agents/plugins/marketplace.json"
+  printf '{"name": "codex-pro", "description": "[TODO: describe the plugin]"}\n' >"$placeholder_root/.codex-plugin/plugin.json"
+  placeholder_hits=$(placeholder_fields "$placeholder_root" 2>&1)
+  if [ "$placeholder_hits" = ".codex-plugin/plugin.json.description" ]; then
+    pass "a [TODO placeholder in a manifest copy is named by its field"
+  else
+    fail "a [TODO placeholder in a manifest copy is named by its field (got: $placeholder_hits)"
+  fi
+fi
+
 # An unexpected error inside the checker exits 3, not 1 (the rule-violation code).
-internal_exit=$(python3 -I - "$SCHEMA_CHECK" "$REPO_ROOT" <<'PY_INTERNAL' 2>/dev/null
+internal_exit=$(python3 -I -B - "$SCHEMA_CHECK" "$REPO_ROOT" <<'PY_INTERNAL' 2>/dev/null
 import importlib.util
 import sys
 spec = importlib.util.spec_from_file_location("schema", sys.argv[1])

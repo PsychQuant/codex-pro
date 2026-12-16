@@ -562,7 +562,7 @@ code:
 ---
 ### Requirement: Pinned runtime provenance
 
-The hand-maintained source bundle SHALL include a byte-for-byte snapshot of `PsychQuant/parallel-ai-agents` `codex-call` from the immutable commit recorded in `references/codex-call-provenance.json`; that commit SHALL be one whose `codex-call` accepts the `--image` option. The source snapshot and wrapper SHALL be stored outside the Claude plugin root `bin/` directory, and the resource manifest SHALL map them into each generated native bundle as `bin/codex-call` and `bin/codex-pro-call`. The Claude plugin package MUST NOT contribute either executable to the automatic Bash PATH and SHALL retain external PATH resolution for its unmodified Claude skills. Because Claude marketplace installation copies only `plugins/codex-pro/`, that package root SHALL include a complete MIT `LICENSE` and a third-party notice identifying the vendored snapshot and immutable commit; it MUST NOT depend on repository-root notice files for license compliance. Provenance data SHALL record repository, source path, commit, Git blob, raw URL, size, mode, SHA-256, MIT license, and known upstream issue identifiers. The provenance JSON SHALL be the single authoritative source for these values: the wrapper's expected SHA-256, the provenance tests, and the third-party notices SHALL be checked against it, and specifications SHALL NOT restate the fingerprint values. Updating the snapshot MUST use an immutable commit and MUST update provenance and verification tests in the same change.
+The hand-maintained source bundle SHALL include a byte-for-byte snapshot of `PsychQuant/parallel-ai-agents` `codex-call` from the immutable commit recorded in `references/codex-call-provenance.json`; that commit SHALL be one whose `codex-call` accepts the `--image` and `--json-schema` options and the background-mode options `--detach`, `--poll` and `--abort`. The source snapshot and wrapper SHALL be stored outside the Claude plugin root `bin/` directory, and the resource manifest SHALL map them into each generated native bundle as `bin/codex-call` and `bin/codex-pro-call`. The Claude plugin package MUST NOT contribute either executable to the automatic Bash PATH and SHALL retain external PATH resolution for its unmodified Claude skills. Because Claude marketplace installation copies only `plugins/codex-pro/`, that package root SHALL include a complete MIT `LICENSE` and a third-party notice identifying the vendored snapshot and immutable commit; it MUST NOT depend on repository-root notice files for license compliance. Provenance data SHALL record repository, source path, commit, Git blob, raw URL, size, mode, SHA-256, MIT license, and known upstream issue identifiers. The provenance JSON SHALL be the single authoritative source for these values: the wrapper's expected SHA-256, the provenance tests, and the third-party notices SHALL be checked against it, and specifications SHALL NOT restate the fingerprint values. Updating the snapshot MUST use an immutable commit and MUST update provenance and verification tests in the same change.
 
 #### Scenario: Vendored bytes match the pinned source fingerprint
 
@@ -593,6 +593,11 @@ The hand-maintained source bundle SHALL include a byte-for-byte snapshot of `Psy
 
 - **WHEN** the help output of the vendored `codex-call` snapshot is inspected
 - **THEN** it lists the `--image` option
+
+#### Scenario: Vendored runtime accepts a reply schema and background mode
+
+- **WHEN** the help text of every copy of the vendored `codex-call` snapshot is inspected
+- **THEN** it lists `--json-schema FILE`, `--detach`, `--poll` and `--abort`
 
 
 <!-- @trace
@@ -696,6 +701,16 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-29-revendor-codex-call-2-25-1
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/runtime/codex-call
+  - plugins/codex-pro/runtime/codex-pro-call
+  - plugins/codex-pro/references/codex-call-provenance.json
+  - tests/codex-runtime.sh
+-->
+
 ---
 ### Requirement: Runtime wrapper preflight and execution
 
@@ -764,6 +779,8 @@ code:
 The generated Codex setup, review, adversarial-review, rescue, and visual-xval skills SHALL set `SKILL_DIR` from the active SKILL.md absolute location supplied by Codex, derive `BUNDLE_ROOT` as two parent directories above it, and prefer `BUNDLE_ROOT/bin/codex-pro-call`. They MUST NOT infer the skill location from the current working directory, scan Codex cache directories, read `CODEX_HOME`, or require `PLUGIN_ROOT`, `CODEX_PLUGIN_ROOT`, `CODEX_SKILL_ROOT`, or `CLAUDE_PLUGIN_ROOT`.
 
 If the bundle contains `.codex-plugin/plugin.json` or `.codex-bundle-files` but its wrapper is missing, not a regular file, or non-executable, the generated skill SHALL fail closed as package corruption. A directory or special file MUST NOT pass as a wrapper merely because its path satisfies `test -x`. A broken symbolic link at either native marker path SHALL still count as native package state and MUST NOT reopen PATH fallback. A final `command -v codex-call` fallback SHALL be permitted only when neither native marker path exists, preserving an explicitly identified legacy project mirror.
+
+The hand-maintained Claude Code skills (setup, review, adversarial-review, rescue) SHALL resolve the same pinned runtime the same way from their own skill directory, with `BUNDLE_ROOT/runtime/codex-pro-call` as the wrapper and `.claude-plugin/plugin.json` as the package marker, so that neither package requires `codex-call` on PATH or the `parallel-ai-agents` plugin. The generator SHALL derive the native resolver from that source by rewriting only the host sentence, the runtime directory and the package markers, and SHALL fail when a Claude package token remains in a generated producer skill. The visual-xval skill SHALL hold no shell resolver in either package: its orchestrator resolves the runtime from its own installed location, as the visual-xval specification states.
 
 The generated producer resolver MUST NOT terminate the skill before result handling. It SHALL set a stable preflight error and detail, skip runtime execution, OAuth access, and network access, and continue to the existing result-writing step. Missing, non-regular, or non-executable native wrapper/runtime and integrity mismatch SHALL map to `package_corruption`; unsupported platform, missing Swift, missing legacy PATH runtime, and other runtime availability failures SHALL map to `runtime_unavailable`. Review, adversarial-review, rescue, and visual-xval SHALL preserve their existing result shapes while permitting these two native-only frontmatter error values, and every such failure SHALL write a result file without retrying. The result body SHALL include a sanitized and bounded representation of the preflight detail; raw control characters or unbounded wrapper output MUST NOT be copied into frontmatter.
 
@@ -897,6 +914,17 @@ code:
   - skills/codex-visual-xval/scripts/result_file.py
   - .agents/skills/spectra-propose/SKILL.md
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
+-->
+
+<!-- @trace
+source: idd-15-claude-code-bundled-runtime
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - plugins/codex-pro/skills/codex-review/SKILL.md
+  - scripts/generate-codex-skills.sh
+  - tests/setup.sh
+  - tests/codex-runtime.sh
 -->
 
 ---
@@ -1183,3 +1211,28 @@ code:
   - .claude-plugin/marketplace.json
   - tests/codex-plugin.sh
 -->
+
+---
+### Requirement: Native skills carry no Claude Code host wording
+
+The source skills under `plugins/codex-pro/skills/` SHALL keep their Claude Code wording. `scripts/generate-codex-skills.sh` SHALL convert every phrase that holds only in Claude Code when it writes a native skill: Claude Code tool names and options, `allowed-tools` entries that name Claude Code tools, the way the host states the skill directory, the host's limits on one shell call, skill names written without their full prefix, and sentences that name Claude as the host. Each phrase-specific conversion SHALL state how many matches it expects and SHALL stop the generation when the count differs. After the conversions the generator SHALL scan every native skill for a closed list of Claude-only tokens and SHALL stop with a message that names the token class, the line, and where to add a rule. A line MAY name Claude Code only when it holds a phrase from the generator's explicit list of compatibility and history statements. In `codex-visual-xval`, `Claude` as the name of the protocol's first side (file names, result fields, verdicts) is not host wording.
+
+#### Scenario: A new Claude-only phrase stops the generation
+
+- **WHEN** a source skill gains a line that names a Claude Code tool, the host, or a skill without its full prefix, and no rule converts it
+- **THEN** the generator SHALL exit non-zero and write no bundle
+- **AND** the message SHALL name the kind of residue and the generator section where the rule belongs
+
+#### Scenario: The committed native skills are clean
+
+- **WHEN** the generator runs on the repository's source skills
+- **THEN** no native `SKILL.md` SHALL contain `Claude Code`, `run_in_background`, `AskUserQuestion`, `Agent tool`, `Read tool`, or a `:codex-` name fragment, outside the allowed compatibility lines
+
+<!-- @trace
+source: idd-13-native-host-wording-and-residue-gate
+updated: 2026-12-16
+code:
+  - scripts/generate-codex-skills.sh
+  - tests/codex-skills-parity.sh
+-->
+

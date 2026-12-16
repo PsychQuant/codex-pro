@@ -97,7 +97,7 @@ code:
 ---
 ### Requirement: Cancel output contains the stateless-explainer plus three remediation lines
 
-The skill SHALL print an explainer paragraph stating that codex-pro v0.2 is single-shot stateless, codex-call is synchronous HTTPS, no background job exists, no upstream cancel API on chatgpt.com/backend-api — therefore there is nothing for cancel to terminate. The skill SHALL follow the explainer with three numbered remediation lines: (1) press Ctrl-C in the Claude Code session, (2) wait for the `--max-time 600` hard timeout, (3) wait for future codex-pro v0.3+ background-job mode. The skill SHALL close with the literal sentence `This message is not an error. exit 0.` The output SHALL be deterministic — identical wording on every invocation — so users can recognise it as a known displayed limitation rather than a transient failure.
+The skill SHALL print an explainer paragraph stating that each producer invocation is single-shot and stateless (one `codex-call` worker started with `--detach`, one HTTPS request, waited for with `--poll`, ended by `--max-time`), that the skill keeps no job list and no run id, and that therefore there is nothing for cancel to terminate and it signals no process. The explainer SHALL NOT say that no background worker exists. The skill SHALL follow the explainer with three numbered remediation lines: (1) in the session that started the run, ask Claude to abort it with `codex-call --abort <run id>`, stating that Ctrl-C alone stops the waiting and not the worker (and that the synchronous visual-xval call is stopped by Ctrl-C), (2) wait for the `--max-time 600` hard timeout, (3) a future codex-pro may let this skill abort a run. The skill SHALL close with the literal sentence `This message is not an error. exit 0.` The output SHALL be deterministic — identical wording on every invocation — so users can recognise it as a known displayed limitation rather than a transient failure.
 
 #### Scenario: Explainer contains required substrings
 
@@ -126,4 +126,15 @@ code:
   - tests/cancel.sh
   - tests/run.sh
   - tests/result.sh
+-->
+
+<!-- @trace
+source: idd-26-producers-detach-and-poll
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/skills/codex-review/SKILL.md
+  - plugins/codex-pro/skills/codex-rescue/SKILL.md
+  - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
+  - plugins/codex-pro/skills/codex-cancel/SKILL.md
+  - tests/codex-runtime.sh
 -->

@@ -42,6 +42,7 @@ declare -a REQUIRED_RESOURCES=(
   "skills/codex-batch/references/script-template.sh"
   "references/defaults.json"
   "references/profile-contract.md"
+  "references/resolve_profile.py"
   "references/roles.yaml"
   "bin/codex-call"
   "bin/codex-pro-call"
@@ -60,6 +61,44 @@ if ! TEST_TMP_ROOT="$(mktemp -d)" || [ -z "$TEST_TMP_ROOT" ] || [ ! -d "$TEST_TM
   exit 2
 fi
 trap 'rm -rf -- "$TEST_TMP_ROOT"' EXIT
+
+# copy_isolated_repo <src> <dest> — build an isolated copy of a repository for a fixture.
+# When <src> is the root of a git work tree, only the files git tracks and the untracked files
+# that are not ignored are copied, each with its working-tree content, mode and link target.
+# Ignored files stay out: a clone can hold ignored files its user cannot read (for example an
+# IDD correction archive, mode 0000 by design), and copying the whole tree with `cp -R` failed
+# on them (#40). Elsewhere git cannot say what is ignored, so the whole tree is copied as before.
+copy_isolated_repo() {
+  local src="$1" dest="$2" src_real top
+  src_real=$(cd "$src" 2>/dev/null && pwd -P) || return 1
+  mkdir -p -- "$dest" || return 1
+  top=$(git -C "$src_real" rev-parse --show-toplevel 2>/dev/null) || top=""
+  if [ -z "$top" ] || [ "$(cd "$top" 2>/dev/null && pwd -P)" != "$src_real" ]; then
+    cp -R "$src_real/." "$dest/"
+    return
+  fi
+  git -C "$src_real" ls-files -z --cached --others --exclude-standard \
+    | python3 -c '
+import os, shutil, sys
+
+src, dest = sys.argv[1], sys.argv[2]
+for raw in sys.stdin.buffer.read().split(b"\0"):
+    if not raw:
+        continue
+    rel = os.fsdecode(raw)
+    source = os.path.join(src, rel)
+    if not os.path.lexists(source):
+        continue  # tracked, but deleted in the working tree
+    if os.path.isdir(source) and not os.path.islink(source):
+        continue  # a nested repository is listed as one directory entry; it is not our content
+    target = os.path.join(dest, rel)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copy2(source, target, follow_symlinks=False)
+' "$src_real" "$dest"
+  # The status of the listing and of the copy both count.
+  local -a copy_status=("${PIPESTATUS[@]}")
+  [ "${copy_status[0]}" -eq 0 ] && [ "${copy_status[1]}" -eq 0 ]
+}
 
 if [ ! -d "$SOURCE_DIR" ]; then
   echo "FATAL: source skills dir missing: $SOURCE_DIR" >&2
@@ -495,12 +534,13 @@ PY
 done
 
 # ── codex-setup 的具名特例 ───────────────────────────────────────
-# Claude Code 版保留 PATH 與專用 manifest self-check；Codex 生成版改從 active
-# SKILL.md 定位 bundled runtime，並以 native markers 判斷套件完整性。
+# 兩個 host 都從 skill 自己的位置定位 bundled runtime（#15）。Claude Code 版另有
+# 專用的 manifest self-check（五項檢查）；Codex 生成版以 native markers 判斷套件
+# 完整性，檢查是四項（OAuth、producer runtime、visual-xval 前置需求、登入方式）。
 SETUP_MIRROR="$MIRROR_DIR/codex-setup/SKILL.md"
 if [ -r "$SETUP_MIRROR" ]; then
   # 掃描列表只放 Codex 生成版不得依賴的 Claude-only token 與過期報表契約。
-  for token in "CLAUDE_PLUGIN_ROOT" ".claude-plugin" "/plugin update" "三項" "<Check 3"; do
+  for token in "CLAUDE_PLUGIN_ROOT" ".claude-plugin" "/plugin update" "五項" "<Check 3" "Check 5"; do
     if grep -qF "$token" "$SETUP_MIRROR"; then
       fail "codex-setup mirror still references Claude-only '$token'"
     else
@@ -515,10 +555,10 @@ if [ -r "$SETUP_MIRROR" ]; then
     fail "codex-setup mirror does not explain its native bundle integrity check"
   fi
 
-  if grep -qF "兩項" "$SETUP_MIRROR"; then
-    pass "codex-setup mirror's report contract says two checks"
+  if grep -qF "按順序執行以下四項檢查" "$SETUP_MIRROR" && grep -qF "四項檢查完成後" "$SETUP_MIRROR"; then
+    pass "codex-setup mirror's report contract says four checks"
   else
-    fail "codex-setup mirror does not state the two-check contract"
+    fail "codex-setup mirror does not state the four-check contract"
   fi
 fi
 
@@ -593,7 +633,7 @@ if [ -x "$GENERATOR" ]; then
       fi
 
       skill_only_count="$(find "$tmp_out" -type f -name SKILL.md | wc -l | tr -d '[:space:]')"
-      assert_eq "${#EXPECTED[@]}" "$skill_only_count" "legacy --output still writes exactly ten SKILL.md files"
+      assert_eq "${#EXPECTED[@]}" "$skill_only_count" "legacy --output still writes one SKILL.md file per expected skill"
       assert_no_file "$tmp_out/$INVENTORY_NAME" "legacy --output remains skill-only (no bundle inventory)"
     else
       fail "generator exited non-zero when writing to a temp dir"
@@ -663,6 +703,108 @@ if [ -x "$GENERATOR" ]; then
   fi
 fi
 
+# ── A whole skill retired from the manifest (#14) ─────────────────
+# The ownership inventory lists files only. Removing the stale files of a retired skill used to
+# leave its directories behind, empty, and the exact skill-directory check above then failed on
+# every later run. The generator now removes the directories a stale file leaves empty, walking
+# up from the file and stopping below skills/, references/ and bin/.
+if [ -x "$GENERATOR" ]; then
+  RETIRED_BUNDLE="$TEST_TMP_ROOT/retired skill bundle"
+  if "$GENERATOR" --bundle-root "$RETIRED_BUNDLE" >/dev/null 2>&1 \
+      && [ -r "$RETIRED_BUNDLE/$INVENTORY_NAME" ]; then
+    mkdir -p -- "$RETIRED_BUNDLE/skills/codex-retired/references/nested" \
+      "$RETIRED_BUNDLE/references/retired-dir/deeper"
+    printf '%s\n' '---' 'name: codex-retired' '---' "<!-- $GENERATED_MARKER -->" > \
+      "$RETIRED_BUNDLE/skills/codex-retired/SKILL.md"
+    printf '%s\n' 'retired nested resource' > \
+      "$RETIRED_BUNDLE/skills/codex-retired/references/nested/template.sh"
+    printf '%s\n' 'retired shared resource' > \
+      "$RETIRED_BUNDLE/references/retired-dir/deeper/resource.txt"
+    {
+      cat "$RETIRED_BUNDLE/$INVENTORY_NAME"
+      printf '%s\n' \
+        'references/retired-dir/deeper/resource.txt' \
+        'skills/codex-retired/SKILL.md' \
+        'skills/codex-retired/references/nested/template.sh'
+    } | LC_ALL=C sort -u > "$TEST_TMP_ROOT/retired-inventory"
+    mv "$TEST_TMP_ROOT/retired-inventory" "$RETIRED_BUNDLE/$INVENTORY_NAME"
+
+    if "$GENERATOR" --bundle-root "$RETIRED_BUNDLE" >/dev/null 2>&1; then
+      assert_no_file "$RETIRED_BUNDLE/skills/codex-retired" \
+        "rerun removes the directory of a skill retired from the manifest"
+      assert_eq "$(cat "$EXPECTED_SKILLS_FILE")" \
+        "$(find "$RETIRED_BUNDLE/skills" -mindepth 1 -maxdepth 1 -type d -print | sed 's#.*/##' | LC_ALL=C sort)" \
+        "bundle holds exactly the expected skill directories after a skill is retired"
+      assert_no_file "$RETIRED_BUNDLE/references/retired-dir" \
+        "rerun removes the directories a retired shared resource leaves empty"
+      assert_directory "$RETIRED_BUNDLE/references" \
+        "rerun keeps the references/ ownership root"
+    else
+      fail "generator exits non-zero while cleaning a retired skill"
+    fi
+
+    # A retired skill directory that also holds a file the inventory does not list: the owned
+    # file goes, the other file and the directories on its path stay.
+    mkdir -p -- "$RETIRED_BUNDLE/skills/codex-retired-kept/notes" \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/references"
+    printf '%s\n' '---' 'name: codex-retired-kept' '---' "<!-- $GENERATED_MARKER -->" > \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/SKILL.md"
+    printf '%s\n' 'retired nested resource' > \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/references/template.sh"
+    printf '%s\n' 'keep-this-byte-for-byte' > \
+      "$RETIRED_BUNDLE/skills/codex-retired-kept/notes/mine.txt"
+    {
+      cat "$RETIRED_BUNDLE/$INVENTORY_NAME"
+      printf '%s\n' \
+        'skills/codex-retired-kept/SKILL.md' \
+        'skills/codex-retired-kept/references/template.sh'
+    } | LC_ALL=C sort -u > "$TEST_TMP_ROOT/retired-inventory"
+    mv "$TEST_TMP_ROOT/retired-inventory" "$RETIRED_BUNDLE/$INVENTORY_NAME"
+
+    if "$GENERATOR" --bundle-root "$RETIRED_BUNDLE" >/dev/null 2>&1; then
+      assert_no_file "$RETIRED_BUNDLE/skills/codex-retired-kept/SKILL.md" \
+        "rerun removes the owned file of a retired skill that also holds another file"
+      assert_no_file "$RETIRED_BUNDLE/skills/codex-retired-kept/references" \
+        "rerun removes the emptied subdirectory of that retired skill"
+      assert_eq 'keep-this-byte-for-byte' \
+        "$(cat "$RETIRED_BUNDLE/skills/codex-retired-kept/notes/mine.txt" 2>/dev/null)" \
+        "rerun preserves a file the inventory does not list inside a retired skill directory"
+    else
+      fail "generator exits non-zero while cleaning a retired skill that holds another file"
+    fi
+  else
+    fail "retired-skill cleanup could not be exercised because no fresh bundle was generated"
+  fi
+
+  # The walk itself, run on its own: it stops below an ownership root even when the root ends
+  # up empty, stops at a directory that still holds something, and leaves a symlink alone.
+  PRUNE_FUNCTION="$(sed -n '/^prune_empty_parents() {$/,/^}$/p' "$GENERATOR")"
+  if [ -n "$PRUNE_FUNCTION" ]; then
+    PRUNE_BUNDLE="$TEST_TMP_ROOT/prune walk bundle"
+    PRUNE_EXTERNAL="$TEST_TMP_ROOT/prune walk external"
+    mkdir -p -- "$PRUNE_BUNDLE/bin/empty/deeper" "$PRUNE_BUNDLE/references/held/empty" \
+      "$PRUNE_BUNDLE/skills" "$PRUNE_EXTERNAL/empty"
+    printf '%s\n' 'held' > "$PRUNE_BUNDLE/references/held/other.txt"
+    ln -s -- "$PRUNE_EXTERNAL" "$PRUNE_BUNDLE/skills/link"
+    (
+      eval "$PRUNE_FUNCTION"
+      prune_empty_parents "$PRUNE_BUNDLE" 'bin/empty/deeper/file'
+      prune_empty_parents "$PRUNE_BUNDLE" 'bin/file'
+      prune_empty_parents "$PRUNE_BUNDLE" 'references/held/empty/file'
+      prune_empty_parents "$PRUNE_BUNDLE" 'skills/link/empty/file'
+    ) >/dev/null 2>&1
+    assert_no_file "$PRUNE_BUNDLE/bin/empty" "the walk removes every empty directory below the root"
+    assert_directory "$PRUNE_BUNDLE/bin" "the walk keeps an ownership root that ended up empty"
+    assert_no_file "$PRUNE_BUNDLE/references/held/empty" \
+      "the walk removes the empty directory under a directory that holds a file"
+    assert_eq 'held' "$(cat "$PRUNE_BUNDLE/references/held/other.txt" 2>/dev/null)" \
+      "the walk stops at a directory that still holds a file"
+    assert_directory "$PRUNE_EXTERNAL/empty" "the walk does not go through a symlinked directory"
+  else
+    fail "generator defines prune_empty_parents"
+  fi
+fi
+
 # ── 拒絕不安全的輸出目的地 ───────────────────────────────────────
 # generator 會在輸出目錄內 rm -rf 孤兒。目的地被指到 repo root 時,那個迴圈會
 # 把 .git/、plugins/、scripts/ 一併當孤兒 —— 破壞不可逆,所以必須擋在刪除之前。
@@ -716,6 +858,28 @@ if [ -x "$GENERATOR" ]; then
     PYC_STATUS=0
     PYC_TEXT=$("$MANIFEST_REPO/scripts/generate-codex-skills.sh" --output "$PYC_OUTPUT" 2>&1) || PYC_STATUS=$?
     assert_eq 0 "$PYC_STATUS" "a __pycache__ left in the source tree does not stop the generator"
+
+    # #13: a Claude-only phrase that no rule converts must stop the generation, whichever skill it
+    # is in, and the message must say what to do. Each case adds one line to a source skill.
+    residue_case() {   # residue_case <skill> <line added to the source> <label in the message> <test name>
+      local skill_file="$MANIFEST_REPO/plugins/codex-pro/skills/$1/SKILL.md" status=0 text
+      cp -- "$skill_file" "$TEST_TMP_ROOT/residue-keep.md"
+      printf '\n%s\n' "$2" >>"$skill_file"
+      text=$("$MANIFEST_REPO/scripts/generate-codex-skills.sh" --output "$MANIFEST_REPO/residue output" 2>&1) || status=$?
+      cp -- "$TEST_TMP_ROOT/residue-keep.md" "$skill_file"
+      if [ "$status" -ne 0 ] && printf '%s' "$text" | grep -qF "host residue ($3)" \
+         && printf '%s' "$text" | grep -qF "Host wording (#13)"; then
+        pass "$4"
+      else
+        fail "$4 (status=$status): $text"
+      fi
+    }
+    residue_case codex-status 'Use the Agent tool for this.' "Agent tool" "residue gate: a Claude Code tool name stops the generation"
+    residue_case codex-result '在 Claude Code 裡會看到表格。' "Claude Code" "residue gate: the host's name stops the generation"
+    residue_case codex-batch 'Start it with `run_in_background`.' "run_in_background" "residue gate: a Claude Code tool option stops the generation"
+    residue_case codex-config '問題用 AskUserQuestion 提出。' "AskUserQuestion" "residue gate: a Claude Code question tool stops the generation"
+    residue_case codex-cancel 'See /codex-pro:codex-status / :codex-result.' "skill name without its prefix" "residue gate: a skill name fragment stops the generation"
+    residue_case codex-review 'Claude 會替你重試。' "Claude as the host" "residue gate: the host model's name stops the generation outside visual-xval"
     assert_eq 0 "$(find "$PYC_OUTPUT" -name '*.pyc' -print 2>/dev/null | wc -l | tr -d '[:space:]')" \
       "no bytecode reaches the generated skills"
     rm -rf -- "$PYC_DIR" "$PYC_OUTPUT"
@@ -971,7 +1135,7 @@ import sys
 
 path = Path(sys.argv[1])
 lines = path.read_text(encoding="utf-8").splitlines()
-anchor = "references/roles.yaml"
+anchor = "references/resolve_profile.py"
 mapping = (
     "references/current-parent-resource.txt "
     "references/redirect/sentinel.txt"
@@ -1082,12 +1246,69 @@ PY
     "$(cat "$ORPHAN_CALLER/victim/sentinel.txt" 2>/dev/null)" \
     "newline-bearing orphan cannot escape cleanup into the caller directory"
 
+  # The isolated repositories below are built from what git tracks plus untracked files that
+  # are not ignored (#40). A synthetic work tree checks the copy itself: an ignored file its
+  # user cannot read neither stops the copy nor reaches it.
+  COPY_SOURCE="$TEST_TMP_ROOT/isolated copy source"
+  COPY_DEST="$TEST_TMP_ROOT/isolated copy dest"
+  mkdir -p -- "$COPY_SOURCE/private" "$COPY_SOURCE/nested dir"
+  if git init -q "$COPY_SOURCE" >/dev/null 2>&1; then
+    printf '%s\n' 'private/' > "$COPY_SOURCE/.gitignore"
+    printf '%s\n' 'committed' > "$COPY_SOURCE/nested dir/tracked.txt"
+    printf '%s\n' 'to-be-deleted' > "$COPY_SOURCE/deleted.txt"
+    printf '%s\n' '#!/bin/sh' > "$COPY_SOURCE/tool.sh"
+    chmod 755 "$COPY_SOURCE/tool.sh"
+    ln -s 'tool.sh' "$COPY_SOURCE/tool-link"
+    git -C "$COPY_SOURCE" add -A >/dev/null 2>&1
+    printf '%s\n' 'working-tree' > "$COPY_SOURCE/nested dir/tracked.txt"
+    rm -f -- "$COPY_SOURCE/deleted.txt"
+    printf '%s\n' 'untracked' > "$COPY_SOURCE/untracked.txt"
+    printf '%s\n' 'ignored' > "$COPY_SOURCE/private/unreadable.txt"
+    chmod 000 "$COPY_SOURCE/private/unreadable.txt"
+    git init -q "$COPY_SOURCE/nested repo" >/dev/null 2>&1
+    printf '%s\n' 'nested' > "$COPY_SOURCE/nested repo/file.txt"
+
+    COPY_STATUS=0
+    copy_isolated_repo "$COPY_SOURCE" "$COPY_DEST" >/dev/null 2>&1 || COPY_STATUS=$?
+    assert_eq 0 "$COPY_STATUS" "isolated copy succeeds beside an unreadable ignored file"
+    assert_no_file "$COPY_DEST/private" "isolated copy leaves ignored files out"
+    assert_eq 'working-tree' "$(cat "$COPY_DEST/nested dir/tracked.txt" 2>/dev/null)" \
+      "isolated copy takes a tracked file's working-tree content"
+    assert_eq 'untracked' "$(cat "$COPY_DEST/untracked.txt" 2>/dev/null)" \
+      "isolated copy includes an untracked file that is not ignored"
+    assert_no_file "$COPY_DEST/deleted.txt" \
+      "isolated copy skips a tracked file deleted in the working tree"
+    if [ -x "$COPY_DEST/tool.sh" ]; then
+      pass "isolated copy keeps the executable bit"
+    else
+      fail "isolated copy keeps the executable bit"
+    fi
+    assert_eq 'tool.sh' "$(readlink "$COPY_DEST/tool-link" 2>/dev/null)" \
+      "isolated copy keeps a tracked symlink as a symlink"
+    assert_no_file "$COPY_DEST/nested repo" \
+      "isolated copy skips an untracked nested repository"
+    assert_no_file "$COPY_DEST/.git" "isolated copy does not carry the git directory"
+    chmod 644 "$COPY_SOURCE/private/unreadable.txt"
+  else
+    fail "could not create the synthetic work tree for the isolated copy cases"
+  fi
+
+  # Outside a git work tree the helper copies the whole directory.
+  PLAIN_SOURCE="$TEST_TMP_ROOT/isolated plain source"
+  PLAIN_DEST="$TEST_TMP_ROOT/isolated plain dest"
+  mkdir -p -- "$PLAIN_SOURCE/sub"
+  printf '%s\n' 'plain' > "$PLAIN_SOURCE/sub/file.txt"
+  PLAIN_STATUS=0
+  copy_isolated_repo "$PLAIN_SOURCE" "$PLAIN_DEST" >/dev/null 2>&1 || PLAIN_STATUS=$?
+  assert_eq 0 "$PLAIN_STATUS" "isolated copy of a directory outside git succeeds"
+  assert_eq 'plain' "$(cat "$PLAIN_DEST/sub/file.txt" 2>/dev/null)" \
+    "isolated copy of a directory outside git copies the whole tree"
+
   # 黑箱驗證 recursive parity：在隔離 repo 的 generator-owned expected skill
   # 目錄塞入 inventory／manifest 都沒列的額外檔案。內層 parity 必須非零且點名
   # 該路徑；只比 inventory 的舊實作會錯誤回報全綠。
   RECURSIVE_REPO="$TEST_TMP_ROOT/recursive parity repo"
-  mkdir -p -- "$RECURSIVE_REPO"
-  if cp -R "$REPO_ROOT/." "$RECURSIVE_REPO/"; then
+  if copy_isolated_repo "$REPO_ROOT" "$RECURSIVE_REPO"; then
     EXTRA_OWNED_PATH="skills/$SYMLINK_SKILL/unexpected-owned.txt"
     printf '%s\n' 'must-be-detected-by-recursive-parity' > \
       "$RECURSIVE_REPO/$EXTRA_OWNED_PATH"
@@ -1110,8 +1331,7 @@ PY
   # source 產生可觀察的新輸出，再破壞第二個（repo-root）inventory；若 generator
   # 先 apply .codex 才驗 root，第一份 snapshot 就會被改掉。
   DEFAULT_REPO="$TEST_TMP_ROOT/default validation repo"
-  mkdir -p -- "$DEFAULT_REPO"
-  if cp -R "$REPO_ROOT/." "$DEFAULT_REPO/"; then
+  if copy_isolated_repo "$REPO_ROOT" "$DEFAULT_REPO"; then
     DEFAULT_MARKER='<!-- isolated default validation source mutation -->'
     printf '\n%s\n' "$DEFAULT_MARKER" >> \
       "$DEFAULT_REPO/plugins/codex-pro/skills/$SYMLINK_SKILL/SKILL.md"
@@ -1160,8 +1380,7 @@ PY
   # discovered while both destinations are still in prepare/validation. Mutate
   # the source first so an incorrectly early apply to .codex is observable.
   DEFAULT_SUBTREE_REPO="$TEST_TMP_ROOT/default managed subtree repo"
-  mkdir -p -- "$DEFAULT_SUBTREE_REPO"
-  if cp -R "$REPO_ROOT/." "$DEFAULT_SUBTREE_REPO/"; then
+  if copy_isolated_repo "$REPO_ROOT" "$DEFAULT_SUBTREE_REPO"; then
     DEFAULT_SUBTREE_MARKER='<!-- isolated managed subtree source mutation -->'
     printf '\n%s\n' "$DEFAULT_SUBTREE_MARKER" >> \
       "$DEFAULT_SUBTREE_REPO/plugins/codex-pro/skills/$SYMLINK_SKILL/SKILL.md"

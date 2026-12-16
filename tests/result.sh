@@ -314,9 +314,9 @@ fi
 rm -rf "$TMP_MISS"
 
 # ── (v) --latest visual-xval (#23) ───────────────────────────────
-for token in 'review|rescue|adversarial-review|visual-xval|"")' \
-             'must be one of: review | rescue | adversarial-review | visual-xval' \
-             '`review` / `rescue` / `adversarial-review` / `visual-xval`'; do
+for token in 'review|rescue|adversarial-review|visual-xval|verified|"")' \
+             'must be one of: review | rescue | adversarial-review | visual-xval | verified' \
+             '`review` / `rescue` / `adversarial-review` / `visual-xval` / `verified`'; do
   if grep -qF -- "$token" "$RESULT_SKILL"; then
     pass "SKILL.md accepts visual-xval: $token"
   else

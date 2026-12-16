@@ -1,7 +1,7 @@
 ---
 name: codex-setup
 description: |
-  驗證 codex-pro 環境是否就緒 — 檢查 Codex OAuth token、bundled producer runtime，並分別回報 consumer skills。
+  驗證 codex-pro 環境是否就緒 — 檢查 Codex OAuth token、bundled producer runtime，並分別回報 consumer skills 與 visual-xval 的前置需求。
   Use when: 使用者輸入 $codex-setup、第一次使用 codex-pro、診斷其他 $codex-* command 失敗時。
   輸出 4 欄 markdown readiness report（Check / Status / Detail / Remediation）。純 read-only — 不修改任何環境或設定。
   Trigger keywords: verify codex-pro environment, check codex setup, codex-pro readiness, codex 環境檢查
@@ -25,7 +25,7 @@ allowed-tools:
 
 ## 執行流程
 
-按順序執行以下兩項檢查、收集每項結果，最後依「Readiness Report 輸出」一節組裝成 4 欄 markdown 表格回傳給使用者。任何一項檢查腳本都嚴格僅讀取資訊、不修改任何狀態。
+按順序執行以下四項檢查、收集每項結果，最後依「Readiness Report 輸出」一節組裝成 4 欄 markdown 表格回傳給使用者。任何一項檢查腳本都嚴格僅讀取資訊、不修改任何狀態。
 
 ### Check 1: OAuth token
 
@@ -104,9 +104,95 @@ fi
 > Tools Swift；consumer（`$codex-status`、`$codex-result`、`$codex-config`、
 > `$codex-cancel`）只讀本機檔案，在 producer unavailable 時仍可使用。
 
+### Check 3: visual-xval 前置需求
+
+`$codex-visual-xval` 比其他 producer 多幾項需求。這一項**不影響其他檢查的總結**：其他 skill 不需要它們，
+缺項只表示 visual-xval 不能用。執行以下純 read-only Bash（只印版本、只查檔案是否存在，不載入 SAM 模型）：
+
+```bash
+if py_version=$(python3 -I -B -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null); then
+  case "$py_version" in
+    2.*|3.[0-9]) echo "python old version=$py_version" ;;
+    *) echo "python ok version=$py_version" ;;
+  esac
+else
+  echo "python missing"
+fi
+
+if ! command -v sips >/dev/null 2>&1; then
+  echo "sips missing"
+elif [ ! -r "/System/Library/ColorSync/Profiles/sRGB Profile.icc" ]; then
+  echo "sips no_srgb_profile"
+else
+  echo "sips ok"
+fi
+
+if [ -x "$HOME/.codex-pro/sam-env/bin/python" ]; then
+  echo "sam installed"
+else
+  echo "sam not_installed"
+fi
+```
+
+`--image`（送圖）依 Check 2 的輸出判定，不另外執行 bundled runtime：
+
+- Check 2 是 `bundled ...`：自帶的快照支援 `--image`，完整性檢查通過就涵蓋這一項，記為 `image ok`。
+- Check 2 是 `legacy PATH fallback path=<path>`：PATH 上的版本不一定支援，執行以下指令問程式自己：
+
+  ```bash
+  image_help=$(codex-call --help 2>&1) || true
+  case "$image_help" in
+    *--image*) echo "image ok" ;;
+    *) echo "image unsupported" ;;
+  esac
+  ```
+
+- Check 2 是其他結果：記為 `image unavailable`（producer runtime 本身不可用）。
+
+缺項的說法：
+
+| 輸出 | 缺項說明 |
+|------|----------|
+| `python old version=<v>` | `python3` 是 <v>，需要 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9）；安裝 3.10 以上並放在 PATH 前面 |
+| `python missing` | PATH 上沒有 `python3` |
+| `sips missing` | 沒有 `sips`（macOS 內建工具） |
+| `sips no_srgb_profile` | 找不到系統的 sRGB 色彩描述檔 |
+| `image unsupported` | PATH 上的 `codex-call` 不支援 `--image`；更新或重新安裝 codex-pro 原生 plugin 以使用自帶的 runtime |
+| `image unavailable` | producer runtime 不可用（見 Producer runtime 一列） |
+
+SAM 2.1 是選用的，`sam not_installed` **不算缺項**。
+
+### Check 4: 登入方式（#35）
+
+codex-pro 支援兩種登入方式：ChatGPT 登入（預設，Check 1 檢查的就是它的 token 檔）與 OpenAI API key（由 global
+profile 的 `auth: api-key` 或 producer 的 `--auth api-key` 明確選擇）。本檢查只回報目前選的是哪一種，**不讀、不印
+任何 key，也不執行 `api_key_helper`**。`SKILL_DIR` 與 Check 2 相同。
+
+```bash
+ROUTE_STATUS=0
+ROUTE_LINES=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format lines 2>&1) || ROUTE_STATUS=$?
+if [ "$ROUTE_STATUS" -eq 0 ]; then
+  printf 'route=%s\n' "$(printf '%s\n' "$ROUTE_LINES" | sed -n 5p)"
+else
+  printf 'route=unresolved\n%s\n' "$ROUTE_LINES"
+fi
+if [ -n "${OPENAI_API_KEY:-}" ] || [ -n "${CODEX_API_KEY:-}" ]; then
+  echo "api_key_env=set"
+else
+  echo "api_key_env=unset"
+fi
+```
+
+| 輸出 | 報告裡的那一行 |
+|---|---|
+| `route=chatgpt` | `Sign-in: ChatGPT（預設；狀態見 OAuth token 一列）. API key: 未選用.` |
+| `route=api-key` | `Sign-in: API key（global profile 選用）. 這一版自帶的 codex-call 還沒有 API key 傳輸，producer skills 會以 auth_unsupported 停下、不會改用 ChatGPT 登入；把 ~/.codex-pro/profile.yaml 的 auth 改回 chatgpt 即可.` |
+| `route=unresolved` | `Sign-in: 無法判定 — profile 無法解析（<第二行的 error=profile_invalid … 原樣>）；producer skills 會以 profile_invalid 停下.` |
+| `api_key_env=set` 而且 route 是 `chatgpt` | 多一行 `環境裡有 OPENAI_API_KEY 或 CODEX_API_KEY；它不會讓 codex-pro 改走 API key，要用得明確選擇.` |
+
 ## Readiness Report 輸出
 
-兩項檢查完成後，把 OAuth、producer runtime 與 consumer availability 組裝成 4 欄
+四項檢查完成後，把 OAuth、producer runtime 與 consumer availability 組裝成 4 欄
 markdown 表格直接回傳給使用者：
 
 ```
@@ -123,12 +209,21 @@ markdown 表格直接回傳給使用者：
 - Producer runtime 為 ✗ 或 ⚠ → 明確回報 producer unavailable 或 degraded，並再次列出仍可使用的四個 consumer skills。
 - OAuth 為 ✗ 或 ⚠ → 只回報 remediation，不執行 `codex login` 或變更權限。
 
+再空一行，另外輸出 visual-xval 的兩行。它們不改變上面的總結句：
+
+- Check 3 沒有缺項 → `visual-xval: available.`
+- 有缺項 → `visual-xval: unavailable — <每一個缺項的說明，以「；」分隔>.`（其他 skill 不受影響）
+- `sam installed` → `SAM 2.1: installed.`
+- `sam not_installed` → `SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。`
+
+最後輸出 Check 4（登入方式）的那一行（或兩行）。它們同樣不改變總結句。
+
 ## 結束時的約束
 
 不論結果如何，**絕對不要**：
 
 - 替使用者執行 `codex login`、`chmod`、`npm install` 或任何修復步驟
-- 寫入、修改、刪除任何檔案（含 `~/.codex/`、`PATH`、plugin 內檔）
-- 嘗試重新安裝任何相依 plugin
+- 寫入、修改、刪除任何檔案（含 `~/.codex/`、`~/.codex-pro/`、`PATH`、plugin 內檔）
+- 嘗試重新安裝 plugin、安裝 Python 或 SAM
 
 使用者讀完 readiness report 後自行決定下一步。

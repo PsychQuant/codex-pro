@@ -43,9 +43,9 @@ checks = {
         and "AskUserQuestion" in re.search(r"## Step 2: 送出前的隱私提醒\n(.*?)\n## Step 3", body, re.DOTALL).group(1)
         and "confirm-privacy" in re.search(r"## Step 2: 送出前的隱私提醒\n(.*?)\n## Step 3", body, re.DOTALL).group(1),
     "seal_before_send": pos("xval.py\" seal --run") < pos("### Step 4.2: codex-call invocation"),
-    "runtime_files": bool(step4) and 'CODEX_CALL="$(command -v codex-call)"' in step4.group(1)
-        and "runtime_error.txt" in step4.group(1) and "runtime.txt" in step4.group(1),
-    "one_runtime_line": body.count('CODEX_CALL="$(command -v codex-call)"') == 1,
+    # #27: xval resolves the runtime itself; the skill writes no runtime file and names no program to run
+    "no_runtime_files": "runtime.txt" not in body and "runtime_error.txt" not in body and "command -v codex-call" not in body,
+    "runtime_self_resolved": bool(step4) and "安裝位置" in step4.group(1) and "不改用 PATH" in step4.group(1),
     "no_bare_invocation": "codex-call \\\n" not in body,
     "no_codex_cli": re.search(r"(^|\s)codex exec", body) is None,
     "foreground": "前景同步執行" in body and "run_in_background" in body,
@@ -98,7 +98,7 @@ checks = {
     "already_done_by_ledger": "移開再放回不會讓一步重來" in body and "`hires/`" in body.split("紀錄是 xval 各步驟以固定名字寫下的檔")[1][:300],
     "fifth_source": "外來文字只有這六種" in body and "Claude 答案裡的文字" in body and "Codex 的回覆" in body,   # round 11
     "derived_records": "推導出來的紀錄要連來源一起核對過才呈現" in body,
-    "runtime_before_login": bool(re.search(r"`runtime_error.txt` 記有錯誤就以那個錯誤停下（在登入檢查之前", body)),
+    "runtime_before_login": bool(re.search(r"解析 runtime，失敗就以那個錯誤停下（在登入檢查之前", body)),
     "path_filter_risk": "接受的風險" in body,
     # round 11 (E1, F8, F5, F11): only what a step wrote; the two refusal kinds; positions; the harness limit
     "only_what_it_wrote": "每一步只登記它這一步剛寫出的檔" in body and "清除錯誤之前先核對" in body,
@@ -894,6 +894,31 @@ done
 exit "${MOCK_STATUS:-0}"
 STUB
 chmod +x "$WORK/stubbin/codex-call"
+# The test hook (#27): xval finds codex-call from where its own script is installed, so the tests run a copy of
+# the scripts inside a fixture package whose wrapper hands over to the stub. Nothing in the product reads a
+# test setting. `runtime_state` makes the wrapper's own check pass or fail.
+BUNDLE="$WORK/bundle"
+mkdir -p "$BUNDLE/runtime" "$BUNDLE/skills/codex-visual-xval" "$BUNDLE/.claude-plugin"
+printf '{}\n' > "$BUNDLE/.claude-plugin/plugin.json"
+cp -R "$SCRIPTS" "$BUNDLE/skills/codex-visual-xval/scripts"
+cat > "$BUNDLE/runtime/codex-pro-call" <<STUB
+#!/bin/sh
+if [ "\${1:-}" = "--check" ]; then
+  if [ -s "$BUNDLE/runtime/check_error" ]; then cat "$BUNDLE/runtime/check_error" >&2; exit 2; fi
+  echo "ok runtime=stub"; exit 0
+fi
+exec "$WORK/stubbin/codex-call" "\$@"
+STUB
+chmod +x "$BUNDLE/runtime/codex-pro-call"
+SOURCE_SCRIPTS="$SCRIPTS"
+SCRIPTS="$BUNDLE/skills/codex-visual-xval/scripts"
+runtime_state() {   # runtime_state ok|corrupt|unavailable
+  case "$1" in
+    ok) rm -f "$BUNDLE/runtime/check_error" ;;
+    corrupt) printf 'error=hash_mismatch expected=abc actual=def\n' > "$BUNDLE/runtime/check_error" ;;
+    unavailable) printf 'error=swift_missing\n' > "$BUNDLE/runtime/check_error" ;;
+  esac
+}
 
 # Twelve neutral test images (200x120 PNG) made with sips — macOS, like the producer itself.
 mkdir -p "$WORK/imgs"
@@ -951,8 +976,6 @@ new_run() {   # new_run <dir> — init a run on the twelve images and seal Claud
   xval confirm-privacy --run "$1"
   profile_in "$1"
   cp "$WORK/claude_marked.json" "$1/claude.json"
-  printf '%s\n' "$WORK/stubbin/codex-call" > "$1/runtime.txt"
-  : > "$1/runtime_error.txt"
   xval seal --run "$1"
 }
 
@@ -1451,7 +1474,6 @@ esac
 rm -rf "$WORK/run0" "$WORK/mock.log"
 xval init --run "$WORK/run0" --vocab "$WORK/vocab.json" "$WORK"/imgs/*.png
 cp "$WORK/claude_marked.json" "$WORK/run0/claude.json"
-printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/run0/runtime.txt"; : > "$WORK/run0/runtime_error.txt"
 xval seal --run "$WORK/run0"
 xval ask --run "$WORK/run0" --round 1 --model m --effort e --max-time 30
 assert_contains "$RUN_OUT" '"error": "target_invalid"' "no request without a recorded privacy confirmation"
@@ -1461,7 +1483,6 @@ rm -rf "$WORK/run0"
 xval init --run "$WORK/run0" --vocab "$WORK/vocab.json" "$WORK"/imgs/*.png
 xval confirm-privacy --run "$WORK/run0"
 cp "$WORK/claude_marked.json" "$WORK/run0/claude.json"
-printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/run0/runtime.txt"; : > "$WORK/run0/runtime_error.txt"
 xval ask --run "$WORK/run0" --round 1 --model m --effort e --max-time 30
 assert_contains "$RUN_OUT" '"error": "target_invalid"' "no request before Claude's answers are sealed"
 assert_no_file "$WORK/mock.log" "nothing is sent before the seal"
@@ -1493,13 +1514,13 @@ PY
 )
 mkdir -p "$WORK/p41/home/.codex-pro" "$WORK/p41/project/run"
 printf 'model: gpt-global\neffort: low\n' > "$WORK/p41/home/.codex-pro/profile.yaml"
-( cd "$WORK/p41/project" && HOME="$WORK/p41/home" RUN=run bash -c "$step41" ) >/dev/null 2>&1
+( cd "$WORK/p41/project" && HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >/dev/null 2>&1
 assert_eq "gpt-global low 600 global" \
   "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["model"], d["effort"], d["max_time"], d["profile_source"])' "$WORK/p41/project/run/profile.json" 2>/dev/null)" \
   "Step 4.1 records the resolved profile in the run directory"
 mkdir -p "$WORK/p41b/home/.codex-pro" "$WORK/p41b/project/run"
 printf 'max_time: abc\n' > "$WORK/p41b/home/.codex-pro/profile.yaml"
-p41b_out=$( cd "$WORK/p41b/project" && HOME="$WORK/p41b/home" RUN=run bash -c "$step41" 2>&1 )
+p41b_out=$( cd "$WORK/p41b/project" && HOME="$WORK/p41b/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" 2>&1 )
 assert_contains "$p41b_out" "max_time" "Step 4.1 says which profile field is invalid"
 case "$(cat "$WORK/p41b/project/run/profile.json" 2>/dev/null)" in
   *600*) fail "an invalid max_time is not replaced by the default in silence (#23 verify round 2, S12)" ;;
@@ -1507,8 +1528,28 @@ case "$(cat "$WORK/p41b/project/run/profile.json" 2>/dev/null)" in
 esac
 new_run "$WORK/run4m"; cp "$WORK/p41b/project/run/profile.json" "$WORK/run4m/profile.json"
 xval ask --run "$WORK/run4m" --round 1
-assert_contains "$RUN_OUT" "max_time" "ask names the invalid max_time"
-assert_contains "$(cat "$WORK/run4m/error.json" 2>/dev/null)" "max_time" "the invalid max_time is the run's error, so the result file shows it (L6)"
+assert_contains "$RUN_OUT" "global profile, line 1" "ask names where the profile is invalid (#18)"
+case "$RUN_OUT" in
+  *abc*) fail "ask does not repeat the user's value" ;;
+  *) pass "ask does not repeat the user's value" ;;
+esac
+assert_contains "$(cat "$WORK/run4m/error.json" 2>/dev/null)" "global profile, line 1" "the invalid profile is the run's error, so the result file shows it (L6)"
+# #19: the project profile is found from a subdirectory of the repository
+mkdir -p "$WORK/p41c/home" "$WORK/p41c/project/.git" "$WORK/p41c/project/.codex-pro" "$WORK/p41c/project/sub/run"
+printf 'effort: medium\n' > "$WORK/p41c/project/.codex-pro/profile.yaml"
+( cd "$WORK/p41c/project/sub" && HOME="$WORK/p41c/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >/dev/null 2>&1
+assert_eq "medium project" \
+  "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["effort"], d["profile_source"])' "$WORK/p41c/project/sub/run/profile.json" 2>/dev/null)" \
+  "Step 4.1 finds the project profile from a subdirectory (#19)"
+# #35: the API-key route has no transport; nothing falls back to the ChatGPT sign-in
+mkdir -p "$WORK/p41d/home/.codex-pro" "$WORK/p41d/project/run"
+printf 'auth: api-key\n' > "$WORK/p41d/home/.codex-pro/profile.yaml"
+p41d_out=$( cd "$WORK/p41d/project" && HOME="$WORK/p41d/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" 2>&1 )
+assert_contains "$p41d_out" '"error": "target_invalid"' "Step 4.1 stops when the API-key route is selected (#35)"
+new_run "$WORK/run4q"; cp "$WORK/p41d/project/run/profile.json" "$WORK/run4q/profile.json"
+xval ask --run "$WORK/run4q" --round 1
+assert_contains "$RUN_OUT" "auth setting" "ask names the auth setting"
+assert_no_file "$WORK/mock.log" "nothing is sent on the API-key route"
 assert_no_file "$WORK/mock.log" "nothing is sent with an invalid max_time"
 new_run "$WORK/run4n"; printf '{"model": "", "effort": "high", "max_time": 30, "profile_source": "default"}\n' > "$WORK/run4n/profile.json"
 xval ask --run "$WORK/run4n" --round 1
@@ -1526,14 +1567,16 @@ xval ask --run "$WORK/run4w"
 assert_no_file "$WORK/run4w/error.json" "a mistyped or missing --round is refused without becoming the run's error (M1)"
 rm -rf "$WORK/run0p" "$WORK/p41" "$WORK/p41b" "$WORK/mock.log"
 
-# A runtime path that is missing is runtime_unavailable, not a crash.
-: > "$WORK/run1/runtime.txt"
+# A runtime whose own check says it cannot run is runtime_unavailable, not a crash.
+runtime_state unavailable
 xval ask --run "$WORK/run1" --round 1 --model m --effort e --max-time 30
-assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "no runtime on PATH is runtime_unavailable"
-printf 'package_corruption\nerror=hash_mismatch expected=abc\n' > "$WORK/run1/runtime_error.txt"
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a bundled runtime that cannot run is runtime_unavailable"
+assert_no_file "$WORK/mock.log" "and the codex-call on PATH is not used instead"
+runtime_state corrupt
 xval ask --run "$WORK/run1" --round 1 --model m --effort e --max-time 30
 assert_contains "$RUN_OUT" '"error": "package_corruption"' "a native preflight error is carried through unchanged"
 assert_no_file "$WORK/mock.log" "a native preflight error sends nothing"
+runtime_state ok
 
 # Blind Codex judgment: images by --image, neutral names, no Claude claims in the prompt.
 new_run "$WORK/run2"
@@ -1916,7 +1959,6 @@ rm -rf "$WORK/run5v"
 xval init --run "$WORK/run5v" --vocab "$WORK/vocab_notip.json" --first-side claude-test --sequence "$WORK"/imgs/*.png
 xval confirm-privacy --run "$WORK/run5v"; profile_in "$WORK/run5v"
 cp "$WORK/claude_marked.json" "$WORK/run5v/claude.json"
-printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/run5v/runtime.txt"; : > "$WORK/run5v/runtime_error.txt"
 xval seal --run "$WORK/run5v"
 ask_with "$WORK/codex_reply.md" "$WORK/run5v" 1
 xval compare --run "$WORK/run5v"
@@ -2117,7 +2159,6 @@ run_files.enter(run, "frames.json")   # the ledger redone too: only the location
 PY
 xval confirm-privacy --run "$WORK/run6h"; profile_in "$WORK/run6h"
 cp "$WORK/claude_marked.json" "$WORK/run6h/claude.json"
-printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/run6h/runtime.txt"; : > "$WORK/run6h/runtime_error.txt"
 xval seal --run "$WORK/run6h"
 ask_with "$WORK/codex_reply.md" "$WORK/run6h" 1
 xval compare --run "$WORK/run6h"
@@ -2531,14 +2572,13 @@ PY
 done
 # C5: the runtime check comes before the login check, and a skipped ask still leaves its class in the result.
 rm -rf "$WORK/r10h"; SEQ= new_run "$WORK/r10h"
-printf 'package_corruption\nerror=hash_mismatch\n' > "$WORK/r10h/runtime_error.txt"
+runtime_state corrupt
 mkdir -p "$WORK/nologin"
 RUN_OUT=$(CFFIXED_USER_HOME="$WORK/nologin" HOME="$WORK/nologin" PATH="$WORK/stubbin:$PATH" python3 "$SCRIPTS/xval.py" ask --run "$WORK/r10h" --round 1 2>&1)
 assert_contains "$RUN_OUT" '"error": "package_corruption"' "a failed native preflight is reported before the login check (C5)"
 rm -rf "$WORK/r10j"; SEQ= new_run "$WORK/r10j"
-printf 'package_corruption\nerror=hash_mismatch\n' > "$WORK/r10j/runtime_error.txt"
-xval adjudicate --run "$WORK/r10j"; result9 "$WORK/r10j"
-assert_eq "package_corruption" "$(fm "$WORK/r10j_result.md" error)" "a native preflight failure reaches the result file without ask (C5)"
+xval ask --run "$WORK/r10j" --round 1; runtime_state ok; result9 "$WORK/r10j"
+assert_eq "package_corruption" "$(fm "$WORK/r10j_result.md" error)" "a runtime preflight failure reaches the result file (C5)"
 refute_contains "$(cat "$WORK/r10j_result.md")" "hash_mismatch" "with its class only"
 
 # Round 11 (E1): xval does not erase a difference the ledger found.
@@ -2567,10 +2607,10 @@ assert_no_file "$WORK/r11l/ledger.json" "a step that stops on a missing ledger d
 xval adjudicate --run "$WORK/r11l"
 assert_contains "$RUN_OUT" "ledger (ledger.json) is missing" "so the next step still says the ledger is missing (F3)"
 # F6: the profile becomes a record when the first request is recorded.
-rm -rf "$WORK/r11p"; SEQ= new_run "$WORK/r11p"; printf '%s\n' "$WORK/no-such-codex-call" > "$WORK/r11p/runtime.txt"
+rm -rf "$WORK/r11p"; SEQ= new_run "$WORK/r11p"; runtime_state unavailable
 ask_with "$WORK/codex_reply.md" "$WORK/r11p" 1
 assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a run stops before sending when codex-call is missing"
-edit_json "$WORK/r11p/profile.json" 'd["model"] = "gpt-other"'; printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/r11p/runtime.txt"
+edit_json "$WORK/r11p/profile.json" 'd["model"] = "gpt-other"'; runtime_state ok
 ask_with "$WORK/codex_reply.md" "$WORK/r11p" 1
 assert_eq "0" "$RUN_STATUS" "after nothing was sent, a changed profile is used on the next try (F6)"
 rm -rf "$WORK/r11b"; SEQ= new_run "$WORK/r11b"; result9 "$WORK/r11b"
@@ -2826,7 +2866,7 @@ assert_eq "0" "$RUN_STATUS" "init then runs (F7)"
 # Round 12 (H3–H8): the residue.
 rm -rf "$WORK/r12q"; SEQ= new_run "$WORK/r12q"; ask_with "$WORK/codex_reply.md" "$WORK/r12q" 1; xval compare --run "$WORK/r12q"
 xval adjudicate --run "$WORK/r12q"; printf 'package_corruption\nerror=x\n' > "$WORK/r12q/runtime_error.txt"; result9 "$WORK/r12q"
-assert_eq "" "$(fm "$WORK/r12q_result.md" error)" "a runtime error is not taken for a run that made its request (H3)"
+assert_eq "" "$(fm "$WORK/r12q_result.md" error)" "a file named runtime_error.txt in the run is read by no step (H3; #27)"
 rm -rf "$WORK/r12r"; cp -R "$WORK/run6w" "$WORK/r12r"; rm -f "$WORK/r12r/error.json"; xval crops --run "$WORK/r12r"
 printf '{}' > "$WORK/r12r/zoom_plan.json"; python3 -B - "$WORK/r12r" "$SCRIPTS" <<'PY'
 import sys; sys.path.insert(0, sys.argv[2]); import run_files; run_files.enter(sys.argv[1], "zoom_plan.json")
@@ -2841,6 +2881,7 @@ import sys
 run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
 import xval
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 def cannot_start(*a, **k):
     raise OSError(8, "Exec format error")
 xval.subprocess.Popen = cannot_start
@@ -2913,6 +2954,7 @@ def start(*a, **k):
     seen["profile"] = "profile.json" in run_files.ledger(run)
     return Proc()
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:   # main() prints its own answer first; the last line is this probe's
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -2950,9 +2992,9 @@ assert_contains "$(ledger_changed "$WORK/r13e")" "privacy.json" "so a removed co
 
 # Round 13 (J5): a request record that does not match is not read as "no request".
 rm -rf "$WORK/r13f"; SEQ= new_run "$WORK/r13f"; ask_with "$WORK/codex_reply.md" "$WORK/r13f" 1
-edit_json "$WORK/r13f/requests.json" 'd["note"] = 1'; printf 'package_corruption\nerror=x\n' > "$WORK/r13f/runtime_error.txt"
+edit_json "$WORK/r13f/requests.json" 'd["note"] = 1'
 result9 "$WORK/r13f"
-assert_eq "target_invalid" "$(fm "$WORK/r13f_result.md" error)" "an unverified request record does not let the runtime error in (J5)"
+assert_eq "target_invalid" "$(fm "$WORK/r13f_result.md" error)" "an unverified request record is target_invalid (J5)"
 
 # Round 13 (J9): a zoom round already dropped is refused as done before anything else is checked.
 rm -rf "$WORK/r13i"; cp -R "$WORK/run6w" "$WORK/r13i"; rm -f "$WORK/r13i/zoom_claude.json"
@@ -3032,6 +3074,7 @@ def start(*a, **k):
     seen["held"] = signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, [])
     return Proc()
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3126,6 +3169,7 @@ def start(*a, **k):   # an interrupt arrives while the start fails
     os.kill(os.getpid(), signal.SIGINT)
     raise OSError(8, "Exec format error")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3146,6 +3190,7 @@ import xval
 def start(*a, **k):   # what Popen raises when preexec_fn fails in the child, before anything is executed
     raise xval.subprocess.SubprocessError("Exception occurred in preexec_fn.")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3177,6 +3222,7 @@ class Proc:
     def wait(self):
         seen.append("waited")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = lambda *a, **k: Proc()
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3199,6 +3245,7 @@ import sys
 run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
 import xval
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
 except SystemExit:
@@ -3502,6 +3549,7 @@ import xval
 def retire(*a, **k):   # a failure after the request is recorded and before codex-call starts
     raise OSError(5, "Input/output error")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.retire_error = retire
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3522,6 +3570,7 @@ def start(*a, **k):
     os.kill(os.getpid(), signal.SIGINT)
     raise xval.subprocess.SubprocessError("Exception occurred in preexec_fn.")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3538,6 +3587,7 @@ import xval
 def start(*a, **k):
     raise xval.subprocess.SubprocessError("Exception occurred in preexec_fn.")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -3600,6 +3650,7 @@ def start(*a, **k):
 def withdraw(*a, **k):   # the withdrawal itself fails
     raise OSError(28, "No space left on device")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 xval.withdraw_request = withdraw
 buf = io.StringIO(); real = sys.stdout
@@ -3619,6 +3670,7 @@ import json, os, sys
 run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
 import xval, run_files
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 original = run_files.enter
 calls = []
 def enter(*a, **k):   # the ledger cannot take the request's commit once, then works again
@@ -3706,6 +3758,7 @@ def start(*a, **k):
 def release(self, name):   # the request is withdrawn, but taking the profile entry back fails
     raise OSError(28, "No space left on device")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 run_files.Step.release = release
 try:
@@ -3727,6 +3780,7 @@ def retire(*a, **k):   # an unexpected failure before codex-call starts
 def withdraw(*a, **k):   # and the withdrawal fails too
     raise OSError(28, "No space left on device")
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.retire_error = retire
 xval.withdraw_request = withdraw
 try:
@@ -3764,15 +3818,26 @@ else
   skip "and keeps its own error in the history" "no Python older than 3.10 at $OLDPY"
 fi
 
-# Round 18 (T3, T6): a profile entered and then removed is said as removed; a FIFO at runtime.txt is no runtime, not a stall.
+# Round 18 (T3, T6): a profile entered and then removed is said as removed; a file at runtime.txt is not read (#27).
 rm -rf "$WORK/r18d"; cp -R "$WORK/run6w" "$WORK/r18d"; xval crops --run "$WORK/r18d"
 printf '{"answers": {"z01.png": {"value": false}}}\n' > "$WORK/r18d/zoom_claude.json"; xval seal --run "$WORK/r18d" --zoom
 rm -f "$WORK/r18d/profile.json"; rm -f "$WORK/mock.log"; ask_with "$WORK/zoom_reply.md" "$WORK/r18d" zoom
 assert_contains "$RUN_OUT" "profile.json was removed" "a profile entered and then removed is named as removed (T3)"
 assert_no_file "$WORK/mock.log" "and nothing is sent (T3)"
-rm -rf "$WORK/r18e"; SEQ= new_run "$WORK/r18e"; rm -f "$WORK/r18e/runtime.txt"; mkfifo "$WORK/r18e/runtime.txt"
-xval_t python3 ask --run "$WORK/r18e" --round 1
-assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a FIFO at runtime.txt is no runtime: ask answers instead of waiting on it (T6)"
+rm -rf "$WORK/r18e"; SEQ= new_run "$WORK/r18e"; mkfifo "$WORK/r18e/runtime.txt"
+ask_with "$WORK/codex_reply.md" "$WORK/r18e" 1
+assert_eq "0" "$RUN_STATUS" "a FIFO at runtime.txt is not opened: ask goes on instead of waiting on it (T6; #27)"
+# #27 (A1): a program named by a file in the run directory is never run.
+rm -rf "$WORK/r27a"; SEQ= new_run "$WORK/r27a"
+printf '#!/bin/sh\n: > "%s"\nexit 0\n' "$WORK/r27a.canary" > "$WORK/r27a.planted"; chmod +x "$WORK/r27a.planted"
+printf '%s\n' "$WORK/r27a.planted" > "$WORK/r27a/runtime.txt"; : > "$WORK/r27a/runtime_error.txt"
+rm -f "$WORK/mock.log"; ask_with "$WORK/codex_reply.md" "$WORK/r27a" 1
+assert_eq "0" "$RUN_STATUS" "ask completes with a planted runtime.txt in the run (#27)"
+assert_no_file "$WORK/r27a.canary" "the program runtime.txt names is not run, for the probe or for the request (#27)"
+assert_file "$WORK/mock.log" "the request went through the runtime found from the script's own location (#27)"
+printf 'package_corruption\nplanted\n' > "$WORK/r27a/runtime_error.txt"; rm -rf "$WORK/r27b"; SEQ= new_run "$WORK/r27b"
+printf 'package_corruption\nplanted\n' > "$WORK/r27b/runtime_error.txt"; ask_with "$WORK/codex_reply.md" "$WORK/r27b" 1
+assert_eq "0" "$RUN_STATUS" "a planted runtime_error.txt stops nothing (#27)"
 
 # Round 19 (B1): under Python 3.9 the orchestrator holds SIGINT and SIGTERM from its start until it exits, so a signal that
 # arrives as the result file is written does not stop it partway: the file is written, the answer is its path, no temporary
@@ -3817,6 +3882,8 @@ PY
     "an old Python's fixed-text result file names the zoom subagent's limitation"
   assert_contains "$(cat "$WORK/r18g_result.md")" "compared by count only" \
     "and the count-only limitation, which is true of any run"
+  assert_contains "$(cat "$WORK/r18g_result.md")" "If the vocabulary has relations, a SAM distance settles a relation both ways only when" \
+    "the Python 3.9 result file carries the relations limitation too (#28, E7)"
   assert_contains "$(cat "$WORK/r18g_result.md")" "if it was not a Claude model" \
     "and the first-side limitation, said as a condition: this path does not read who the first side was"
 else
@@ -3831,6 +3898,8 @@ fi
 assert_contains "$(cat "$WORK/run9x_result.md")" "whether it was started fresh" \
   "the last-resort result file names the zoom subagent's limitation"
 assert_contains "$(cat "$WORK/run9x_result.md")" "compared by count only" "and the count-only limitation"
+assert_contains "$(cat "$WORK/run9x_result.md")" "If the vocabulary has relations, a SAM distance settles a relation both ways only when" \
+  "and the relations limitation, as a condition true of any run (#28, E7)"
 assert_contains "$(cat "$WORK/run9x_result.md")" "if it was not a Claude model" "and the first-side limitation, said as a condition"
 
 # Round 19 (B1): the main path installs its handlers inside the outer net, so a SIGTERM right after the SIGTERM handler is
@@ -3902,6 +3971,7 @@ def start(*a, **k):
     raise OSError(8, "Exec format error")
 run_files.dump = dump
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
@@ -4006,11 +4076,11 @@ assert_contains "$(cat "$WORK/r19e_result.md")" "if it was not a Claude model" \
 assert_contains "$(cat "$WORK/r19e_result.md")" "compared by count only" "and the count-only limitation (L7)"
 refute_contains "$(cat "$WORK/r19e_result.md")" "was not recorded" "and does not say the model was not recorded (L7)"
 
-# Round 19 (L6): in the native mirror the generated rows are rows of the Step 5 table, and the error enum names each class once.
+# Round 19 (L6): in the native mirror the preflight rows are rows of the Step 5 table, and the error enum names each class once.
 assert_eq "in-table unique" "$(python3 - "$REPO_ROOT/.codex/skills/codex-visual-xval/SKILL.md" <<'PY'
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
-i = next(k for k, l in enumerate(lines) if "`package_corruption`" in l and l.startswith("| native preflight"))
+i = next(k for k, l in enumerate(lines) if "`package_corruption`" in l and l.startswith("| runtime preflight"))
 enum = next(l for l in lines if l.startswith("error: <"))
 names = [x.strip() for x in enum[len("error: <"):enum.index(">")].split("|")]
 print("in-table" if lines[i - 1].startswith("|") else "outside", "unique" if len(names) == len(set(names)) else "repeated")
@@ -4019,6 +4089,7 @@ PY
 
 # Round 20 (C1): a request record that does not match the ledger makes an error used up only when this step recorded the
 # round's request; a pre-send check that finds it changed answers "nothing was sent" and its error can be cleared later.
+# (r20a and r20e below are regression guards written after the behaviour they pin, not tests seen to fail first: #28, E10)
 rm -rf "$WORK/r20a"; cp -R "$WORK/run6w" "$WORK/r20a"; printf ' ' >> "$WORK/r20a/requests.json"
 RUN_OUT=$(cd "$WORK" && HOME="$WORK/home" PATH="$WORK/stubbin:$PATH" python3 "$SCRIPTS/xval.py" ask --run "$WORK/r20a" --round zoom 2>&1)
 assert_contains "$RUN_OUT" "nothing was sent" "a pre-send check that finds the request record changed says nothing was sent (C1)"
@@ -4037,6 +4108,7 @@ def record(run_, rnd, **fields):   # an unexpected failure once codex-call has r
     return real(run_, rnd, **fields)
 xval.record_request = record
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
 except SystemExit:
@@ -4057,6 +4129,7 @@ class Late(subprocess.Popen):
         raise KeyboardInterrupt
 xval.subprocess.Popen = Late
 xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
 try:
     xval.main(["ask", "--run", run, "--round", "1"])
 except SystemExit:
@@ -4065,6 +4138,111 @@ PY
 )
 assert_contains "$RUN_OUT" "had ended when the interrupt was handled" "an interrupt handled after codex-call ended says so (C2)"
 refute_contains "$RUN_OUT" "codex-call was stopped" "and not that it was stopped (C2)"
+# #28 (E3, E10): codex-call that had ended on a signal when the interrupt is handled is said in those words; the line is
+# about where the handler ran, not when the interrupt came. A regression guard: the branch had no assertion before.
+rm -rf "$WORK/r28b"; SEQ= new_run "$WORK/r28b"
+RUN_OUT=$(HOME="$WORK/home" MOCK_REPLY="$WORK/codex_reply.md" MOCK_LOG="$WORK/mock.log" MOCK_PROMPTS="$WORK/prompts.txt" \
+  PATH="$WORK/stubbin:$PATH" python3 -B - "$WORK/r28b" "$SCRIPTS" "$WORK/stubbin/codex-call" 2>&1 <<'PY'
+import subprocess, sys
+run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval
+class Signalled(subprocess.Popen):
+    def communicate(self, *a, **k):   # it ended on a signal, then the interrupt is handled
+        super().communicate(*a, **k)
+        self.returncode = -2
+        raise KeyboardInterrupt
+xval.subprocess.Popen = Signalled
+xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
+try:
+    xval.main(["ask", "--run", run, "--round", "1"])
+except SystemExit:
+    pass
+PY
+)
+assert_contains "$RUN_OUT" "codex-call had ended on a signal when the interrupt was handled" \
+  "codex-call that ended on a signal is said by its state when the interrupt was handled (#28, E3)"
+assert_contains "$RUN_OUT" '"error": "backend_error"' "and the round counts as sent (#28, E10)"
+# #28 (E1): the answer about the request and the error's used_up are decided from one entry of what the step wrote.
+rm -rf "$WORK/r28a"; SEQ= new_run "$WORK/r28a"
+assert_eq "one-entry agree" "$(printf '%s\n' "$(HOME="$WORK/home" python3 -B - "$WORK/r28a" "$SCRIPTS" "$WORK/stubbin/codex-call" <<'PY' 2>/dev/null
+import json, os, sys
+run, scripts, stub = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval, run_files
+commits, seen, failed = [], [], []
+real_commit, real_uses_up, real_dump = xval.Step.commit, xval.uses_up, run_files.dump
+def commit(self):
+    commits.append(1)
+    return real_commit(self)
+def uses_up(*a, **k):
+    seen.append(len(commits))
+    return real_uses_up(*a, **k)
+def dump(path, data):   # the ledger cannot be written once, right after the failed start, and can again after that
+    if armed and not failed and os.path.basename(path) == "ledger.json":
+        failed.append(1)
+        raise OSError(28, "No space left on device")
+    return real_dump(path, data)
+armed = []
+def start(*a, **k):
+    armed.append(1)
+    raise OSError(8, "Exec format error")
+xval.Step.commit, xval.uses_up, run_files.dump = commit, uses_up, dump
+xval.runtime = lambda r: stub
+xval.resolve_runtime = lambda: stub
+xval.subprocess.Popen = start
+try:
+    xval.main(["ask", "--run", run, "--round", "1"])
+except SystemExit:
+    pass
+history = [json.loads(l) for l in open(f"{run}/errors.jsonl")]
+last = history[-1]
+said_used = "used up" in last.get("detail", "")
+print("one-entry" if len(set(seen)) == 1 and seen else f"entries-differ:{seen}",
+      "agree" if said_used == bool(last.get("used_up")) or last.get("kept_run_error") else "disagree")
+PY
+)" | tail -1)" "the request's answer and used_up are decided after one entry, so they cannot disagree (#28, E1)"
+# #28 (E6): result can be interrupted while it reads the run, and holds both signals only around the final replace.
+rm -rf "$WORK/r28c" "$WORK/r28c_out"; cp -R "$WORK/r12q" "$WORK/r28c"; mkdir -p "$WORK/r28c_out"
+RUN_OUT=$(HOME="$WORK/home" python3 -B - "$WORK/r28c" "$SCRIPTS" "$WORK/r28c_out/result.md" 2>&1 <<'PY'
+import signal, sys
+run, scripts, out = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval, result_file
+real_render, real_write = result_file.render, result_file.write_bytes
+held = lambda: sorted(s for s in (signal.SIGINT, signal.SIGTERM) if s in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+def render(*a, **k):
+    print("reading-held" if held() else "reading-open")
+    return real_render(*a, **k)
+def write_bytes(*a, **k):
+    print("replace-held" if len(held()) == 2 else "replace-open")
+    return real_write(*a, **k)
+result_file.render, result_file.write_bytes = render, write_bytes
+try:
+    xval.main(["result", "--run", run, "--out", out])
+except SystemExit:
+    pass
+PY
+)
+assert_contains "$RUN_OUT" "reading-open" "result does not hold interrupts while it reads the run's records (#28, E6)"
+assert_contains "$RUN_OUT" "replace-held" "and holds SIGINT and SIGTERM around the replace that puts its file in place (#28, E6)"
+assert_file "$WORK/r28c_out/result.md" "the result file is written"
+rm -rf "$WORK/r28d" "$WORK/r28d_out"; cp -R "$WORK/r12q" "$WORK/r28d"; mkdir -p "$WORK/r28d_out"
+RUN_OUT=$(HOME="$WORK/home" python3 -B - "$WORK/r28d" "$SCRIPTS" "$WORK/r28d_out/result.md" 2>&1 <<'PY'
+import os, signal, sys
+run, scripts, out = sys.argv[1:4]; sys.path.insert(0, scripts)
+import xval, result_file
+def render(*a, **k):   # an interrupt arrives while the records are read
+    os.kill(os.getpid(), signal.SIGINT)
+    raise AssertionError("the interrupt was not delivered while reading")
+result_file.render = render
+try:
+    xval.main(["result", "--run", run, "--out", out])
+except SystemExit as e:
+    print("exit", e.code)
+PY
+)
+assert_contains "$RUN_OUT" '"error": "internal_error"' "an interrupt while result reads the run stops it with a structured answer (#28, E6)"
+assert_eq "0" "$(ls -A "$WORK/r28d_out" | wc -l | tr -d ' ')" "and leaves no result file and no temporary file in the --out folder (#28, E6)"
+assert_no_file "$WORK/r28d/error.json" "result's own stop does not become the run's error"
 
 # Round 20 audit: a Ctrl-C reaches codex-call too; the answer says what state codex-call was in, never that the interrupt
 # came after it ended.
@@ -4462,7 +4640,6 @@ xval init --run "$WORK/run9c" --vocab "$WORK/vocab.json" "$WORK"/imgs/*.png
 xval confirm-privacy --run "$WORK/run9c"
 profile_in "$WORK/run9c"
 cp "$WORK/claude_counts.json" "$WORK/run9c/claude.json"
-printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/run9c/runtime.txt"; : > "$WORK/run9c/runtime_error.txt"
 xval seal --run "$WORK/run9c"
 ask_with "$WORK/codex_counts_reply.md" "$WORK/run9c" 1
 xval compare --run "$WORK/run9c"
@@ -4498,7 +4675,6 @@ def claim(frame, together):
 json.dump({"claims": [claim("f01.png", True), claim("f02.png", False)]}, open(f"{w}/runbig/claude.json", "w"))
 open(f"{w}/big_reply.md", "w").write("```json\n" + json.dumps({"claims": [claim("f01.png", False), claim("f02.png", False)]}) + "\n```\n")
 PY
-printf '%s\n' "$WORK/stubbin/codex-call" > "$WORK/runbig/runtime.txt"; : > "$WORK/runbig/runtime_error.txt"
 xval seal --run "$WORK/runbig"
 ask_with "$WORK/big_reply.md" "$WORK/runbig" 1
 xval compare --run "$WORK/runbig"
@@ -4625,8 +4801,9 @@ assert_contains "$(cat "$fail_file")" "recomputed when the result was written" \
   "a seal the comparison never checked is recomputed for the result, not reported as checked"
 
 new_run "$WORK/run7"
-printf 'package_corruption\nerror=hash_mismatch\texpected=abc\rline\n' > "$WORK/run7/runtime_error.txt"
+printf 'error=hash_mismatch\texpected=abc\rline\n' > "$BUNDLE/runtime/check_error"
 xval ask --run "$WORK/run7" --round 1 --model m --effort e --max-time 30
+runtime_state ok
 sleep 1
 result_in "$WORK/run7"
 native_file=$(ls -t "$WORK"/project/.codex-pro/visual-xval-*.md | head -1)
@@ -4671,76 +4848,132 @@ codex_file=$(ls -t "$WORK"/project/.codex-pro/visual-xval-*.md | head -1)
 assert_contains "$(cat "$codex_file")" "codex.json changed after the step that wrote it" \
   "the result file says Codex's recorded answer was changed"
 
-# ── Native Codex bundle: resolver writes the runtime files in its own shell (task 4.4) ──
+# ── The run directory is the user's own (#27 B): owner and permission checks where each step starts ──
+as_other_account() {   # as_other_account <args...> — xval with the effective user id reading as another account's
+  RUN_STATUS=0
+  RUN_OUT=$(HOME="$WORK/home" PATH="$WORK/stubbin:$PATH" python3 -B - "$SCRIPTS" "$@" 2>&1 <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+real = os.geteuid()
+os.geteuid = lambda: real + 4242   # never root, never the owner
+import xval
+xval.main(sys.argv[2:])
+PY
+  ) || RUN_STATUS=$?
+}
+rm -rf "$WORK/r27p"; mkdir -p "$WORK/r27p"
+printf '# copies of the images given to /codex-pro:codex-visual-xval\n*\n' > "$WORK/r27p/.gitignore"
+as_other_account init --run "$WORK/r27p" --vocab "$WORK/vocab.json" --first-side claude-test "$WORK"/imgs/*.png
+assert_contains "$RUN_OUT" "belongs to another account" "a run directory made beforehand by another account is not taken over, marked or not (#27 B)"
+assert_eq "1" "$(ls -A "$WORK/r27p" | wc -l | tr -d ' ')" "and nothing is written into it"
+as_other_account confirm-privacy --run "$WORK/r27p"
+assert_contains "$RUN_OUT" "belongs to another account" "confirm-privacy does not adopt it either (#27 B)"
+assert_no_file "$WORK/r27p/privacy.json" "and records nothing there"
+as_other_account result --run "$WORK/r27p" --out "$WORK/r27p_result.md"
+assert_contains "$RUN_OUT" "belongs to another account" "nor does the result step read it"
+
+rm -rf "$WORK/r27q"; SEQ= new_run "$WORK/r27q"; chmod 777 "$WORK/r27q"; rm -f "$WORK/mock.log"
+ask_with "$WORK/codex_reply.md" "$WORK/r27q" 1
+assert_contains "$RUN_OUT" "the --run directory can be written by other accounts" "a run directory others can write is refused (#27 B)"
+assert_contains "$RUN_OUT" "chmod go-w" "and the message says how to fix it"
+assert_no_file "$WORK/mock.log" "nothing is sent from it"
+assert_no_file "$WORK/r27q/errors.jsonl" "and nothing is written into it, the error history included"
+chmod 700 "$WORK/r27q"; ask_with "$WORK/codex_reply.md" "$WORK/r27q" 1
+assert_eq "0" "$RUN_STATUS" "once the permission is removed the same run goes on"
+
+rm -rf "$WORK/open27"; mkdir -p "$WORK/open27"; chmod 777 "$WORK/open27"
+xval init --run "$WORK/open27/run" --vocab "$WORK/vocab.json" --first-side claude-test "$WORK"/imgs/*.png
+assert_contains "$RUN_OUT" "folder that holds the --run directory can be written by other accounts" \
+  "a run inside a folder others can write is refused (#27 B)"
+assert_no_file "$WORK/open27/run/ledger.json" "and no run is started there"
+rm -rf "$WORK/open27/run" "$WORK/proj27"; mkdir -p "$WORK/proj27"; ln -s "$WORK/open27" "$WORK/proj27/.codex-pro"
+xval init --run "$WORK/proj27/.codex-pro/run" --vocab "$WORK/vocab.json" --first-side claude-test "$WORK"/imgs/*.png
+assert_contains "$RUN_OUT" "folder that holds the --run directory can be written by other accounts" \
+  "a .codex-pro that links into a folder others can write is judged by its target (#27 B)"
+rm -rf "$WORK/open27/run"; chmod 1777 "$WORK/open27"
+xval init --run "$WORK/open27/run" --vocab "$WORK/vocab.json" --first-side claude-test "$WORK"/imgs/*.png
+assert_eq "0" "$RUN_STATUS" "a sticky folder, like the system's temporary one, is accepted"
+rm -rf "$WORK/own27"; mkdir -p "$WORK/own27"; rm -rf "$WORK/proj27"; mkdir -p "$WORK/proj27"; ln -s "$WORK/own27" "$WORK/proj27/.codex-pro"
+xval init --run "$WORK/proj27/.codex-pro/run" --vocab "$WORK/vocab.json" --first-side claude-test "$WORK"/imgs/*.png
+assert_eq "0" "$RUN_STATUS" "a .codex-pro that links to the user's own folder is accepted"
+mode_of() { python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o7777))' "$1"; }
+rm -rf "$WORK/um27"
+( umask 002; HOME="$WORK/home" python3 "$SCRIPTS/xval.py" init --run "$WORK/um27/.codex-pro/run" --vocab "$WORK/vocab.json" \
+    --first-side claude-test "$WORK"/imgs/*.png >/dev/null 2>&1 )
+assert_eq "0o700" "$(mode_of "$WORK/um27/.codex-pro/run")" "a new run directory is the user's alone, whatever the umask (#27 B)"
+assert_eq "0o755" "$(mode_of "$WORK/um27/.codex-pro")" "and a folder made on the way is not writable by others"
+xval confirm-privacy --run "$WORK/um27/.codex-pro/run"
+assert_eq "0" "$RUN_STATUS" "so the next step accepts what init made under a group-writable umask"
+
+# ── Runtime resolution from the script's own location (#27 A1), in both package layouts ──
 for native in "$REPO_ROOT/.codex/skills/codex-visual-xval/SKILL.md" "$REPO_ROOT/skills/codex-visual-xval/SKILL.md"; do
   assert_file "$native" "native visual-xval skill exists: ${native#"$REPO_ROOT"/}"
+  native_text=$(cat "$native")
+  refute_contains "$native_text" "runtime.txt" "the native skill writes no runtime path into the run: ${native#"$REPO_ROOT"/}"
+  refute_contains "$native_text" "runtime_error.txt" "nor a runtime error file: ${native#"$REPO_ROOT"/}"
+  refute_contains "$native_text" "command -v codex-call" "and looks up no codex-call itself: ${native#"$REPO_ROOT"/}"
+  assert_contains "$native_text" "Runtime preflight detail:" "the native skill keeps the preflight detail contract: ${native#"$REPO_ROOT"/}"
+  assert_contains "$native_text" '| `package_corruption` |' "and the package_corruption row: ${native#"$REPO_ROOT"/}"
 done
-NATIVE="$REPO_ROOT/.codex/skills/codex-visual-xval/SKILL.md"
-python3 - "$NATIVE" "$WORK/native_resolver.sh" > "$WORK/native_check.txt" <<'PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-sec = re.search(r"### Step 4\.2: Resolve bundled Codex runtime\n(.*?)\n### Step 4\.3", text, re.DOTALL)
-block = re.findall(r"```bash\n(.*?)\n```", sec.group(1), re.DOTALL)[0] if sec else ""
-open(sys.argv[2], "w").write(block + "\n")
-def guarded(b):
-    m = re.search(r'if \[ -z "\$CODEX_RUNTIME_ERROR" \]; then\n  printf \'%s\\n\' "\$CODEX_CALL" > "\$RUN/runtime\.txt"\nfi\s*$', b)
-    return m is not None and b.count('"$RUN/runtime.txt"') == 1
-mutated = block.replace('if [ -z "$CODEX_RUNTIME_ERROR" ]; then\n  printf', 'if true; then\n  printf')
-step5 = text[text.find("## Step 5: Handle exit code"):]
-checks = {
-    "resolver": "BUNDLE_ROOT" in block and "bin/codex-pro-call" in block and 'CODEX_RUNTIME_ERROR=""' in block,
-    "error_file_in_resolver": '> "$RUN/runtime_error.txt"' in block,
-    "runtime_file_guarded": guarded(block),
-    "guard_mutation_rejected": not guarded(mutated),
-    "no_source_path_lookup": 'CODEX_CALL="$(command -v codex-call)"' not in text,
-    "failure_rows": "runtime_unavailable" in step5 and "package_corruption" in step5,
-    "error_enum": bool(re.search(r"error: <[^>]*runtime_unavailable[^>]*package_corruption[^>]*>", text)),
-    "detail_contract": "Runtime preflight detail:" in text,
-    "detail_not_shown": "<sanitized detail>" not in text and "只留在 run 目錄" in text,   # round 9
-    "class_without_ask": "從\n`runtime_error.txt` 的第一行取錯誤類別" in text or "從 `runtime_error.txt` 的第一行取錯誤類別" in text.replace("\n", " "),   # round 10
+fixture_pkg() {   # fixture_pkg <dir> <runtime-folder> <marker-path|none> — a package holding a copy of the scripts
+  rm -rf "$1"; mkdir -p "$1/$2" "$1/skills/codex-visual-xval"
+  cp -R "$SOURCE_SCRIPTS" "$1/skills/codex-visual-xval/scripts"
+  if [ "$3" != "none" ]; then mkdir -p "$(dirname "$1/$3")"; printf '{}\n' > "$1/$3"; fi
 }
-print(" ".join(f"{k}={'ok' if v else 'MISSING'}" for k, v in checks.items()))
-PY
-native_check=$(cat "$WORK/native_check.txt")
-case "$native_check" in
-  *MISSING*) fail "native visual-xval resolver contract: $native_check" ;;
-  *) pass "native visual-xval resolver contract ($native_check)" ;;
-esac
-
-# Run the generated resolver against a fixture bundle whose wrapper reports an
-# unsupported platform: the error lands in the run directory, no runtime path is
-# written, and xval.py then stops before invoking anything.
+ask_in() {   # ask_in <package> <run> — round 1 through that package's scripts; the stub is on PATH
+  RUN_STATUS=0
+  RUN_OUT=$(HOME="$WORK/home" MOCK_REPLY="$WORK/codex_reply.md" MOCK_LOG="$WORK/mock.log" MOCK_PROMPTS="$WORK/prompts.txt" \
+    PATH="$WORK/stubbin:$PATH" python3 "$1/skills/codex-visual-xval/scripts/xval.py" ask --run "$2" --round 1 2>&1) || RUN_STATUS=$?
+}
 FIX="$WORK/native_bundle"
-mkdir -p "$FIX/bin" "$FIX/skills/codex-visual-xval" "$FIX/.codex-plugin"
-printf '{}\n' > "$FIX/.codex-plugin/plugin.json"
-printf '#!/bin/sh\necho "error=unsupported_platform os=Linux"\nexit 1\n' > "$FIX/bin/codex-pro-call"
+fixture_pkg "$FIX" bin .codex-plugin/plugin.json
+printf '#!/bin/sh\necho "error=unsupported_platform actual=Linux expected=Darwin" >&2\nexit 2\n' > "$FIX/bin/codex-pro-call"
 chmod +x "$FIX/bin/codex-pro-call"
-new_run "$WORK/run9"
-rm -f "$WORK/run9/runtime.txt" "$WORK/run9/runtime_error.txt" "$WORK/mock.log"
-( SKILL_DIR="$FIX/skills/codex-visual-xval" RUN="$WORK/run9" PATH="$WORK/stubbin:$PATH" bash "$WORK/native_resolver.sh" ) 2>/dev/null
-assert_eq "runtime_unavailable" "$(head -1 "$WORK/run9/runtime_error.txt" 2>/dev/null)" \
-  "an unsupported platform is recorded as runtime_unavailable by the native resolver"
-assert_no_file "$WORK/run9/runtime.txt" "no runtime path is written when the resolver fails"
-xval ask --run "$WORK/run9" --round 1 --model m --effort e --max-time 30
-assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "xval.py stops on the native preflight error"
-assert_no_file "$WORK/mock.log" "nothing is sent after a native preflight failure (no PATH fallback in a native bundle)"
+SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"
+ask_in "$FIX" "$WORK/run9"
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "an unsupported platform stops ask as runtime_unavailable"
+assert_no_file "$WORK/mock.log" "nothing is sent after a runtime preflight failure (no PATH fallback in a package)"
 
-# A native bundle (it has a plugin manifest) whose wrapper is gone is package corruption;
-# the codex-call on PATH must not be used instead.
-mv "$FIX/bin/codex-pro-call" "$FIX/bin/codex-pro-call.moved"
-rm -f "$WORK/run9/runtime.txt" "$WORK/run9/runtime_error.txt" "$WORK/mock.log"
-( SKILL_DIR="$FIX/skills/codex-visual-xval" RUN="$WORK/run9" PATH="$WORK/stubbin:$PATH" bash "$WORK/native_resolver.sh" ) 2>/dev/null
-assert_eq "package_corruption" "$(head -1 "$WORK/run9/runtime_error.txt" 2>/dev/null)" \
-  "a native bundle without its wrapper is package_corruption"
-assert_no_file "$WORK/run9/runtime.txt" "a corrupt native bundle does not fall back to the codex-call on PATH"
-mv "$FIX/bin/codex-pro-call.moved" "$FIX/bin/codex-pro-call"
+# A package (it has a marker) whose wrapper is gone is package corruption; the codex-call on PATH is not used.
+for marker in .codex-plugin/plugin.json .codex-bundle-files .claude-plugin/plugin.json; do
+  fixture_pkg "$FIX" bin "$marker"
+  SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"
+  ask_in "$FIX" "$WORK/run9"
+  assert_contains "$RUN_OUT" '"error": "package_corruption"' "a package marked by $marker without its wrapper is package_corruption"
+  assert_no_file "$WORK/mock.log" "and it does not fall back to the codex-call on PATH ($marker)"
+done
+# A wrapper that is a symbolic link, or sits in a linked directory, is not a wrapper.
+fixture_pkg "$FIX" bin .codex-plugin/plugin.json
+ln -s "$WORK/stubbin/codex-call" "$FIX/bin/codex-pro-call"
+SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"; ask_in "$FIX" "$WORK/run9"
+assert_contains "$RUN_OUT" '"error": "package_corruption"' "a wrapper that is a symbolic link is refused"
+assert_no_file "$WORK/mock.log" "and what it points at is not run"
+fixture_pkg "$FIX" other .codex-plugin/plugin.json; ln -s "$WORK/stubbin" "$FIX/bin"
+cp "$WORK/stubbin/codex-call" "$WORK/stubbin/codex-pro-call"
+SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"; ask_in "$FIX" "$WORK/run9"
+rm -f "$WORK/stubbin/codex-pro-call"
+assert_contains "$RUN_OUT" '"error": "package_corruption"' "a runtime directory that is a symbolic link is refused"
+assert_no_file "$WORK/mock.log" "and nothing in it is run"
 
-printf '#!/bin/sh\necho "ok runtime=x sha256=y swift=z"\n' > "$FIX/bin/codex-pro-call"
-rm -f "$WORK/run9/runtime.txt" "$WORK/run9/runtime_error.txt"
-( SKILL_DIR="$FIX/skills/codex-visual-xval" RUN="$WORK/run9" bash "$WORK/native_resolver.sh" ) 2>/dev/null
-assert_eq "$(cd "$FIX/bin" && pwd -P)/codex-pro-call" "$(cat "$WORK/run9/runtime.txt" 2>/dev/null)" \
-  "a healthy bundle records its own wrapper as the runtime"
-assert_eq "" "$(head -1 "$WORK/run9/runtime_error.txt" 2>/dev/null)" "a healthy bundle records no runtime error"
+# A healthy wrapper is used in either layout, and it is the wrapper that receives the request.
+for folder in bin runtime; do
+  fixture_pkg "$FIX" "$folder" .codex-plugin/plugin.json
+  printf '#!/bin/sh\nif [ "${1:-}" = "--check" ]; then echo ok; exit 0; fi\n: > "%s"\nexec "%s" "$@"\n' \
+    "$WORK/wrapper.used" "$WORK/stubbin/codex-call" > "$FIX/$folder/codex-pro-call"
+  chmod +x "$FIX/$folder/codex-pro-call"
+  SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log" "$WORK/wrapper.used"; ask_in "$FIX" "$WORK/run9"
+  assert_eq "0" "$RUN_STATUS" "a healthy package sends through its own wrapper in $folder/"
+  assert_file "$WORK/wrapper.used" "the bundled wrapper in $folder/ is what ran"
+done
+# Only a tree with no marker uses the codex-call on PATH; with none there, it is runtime_unavailable.
+fixture_pkg "$FIX" other none
+SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"; ask_in "$FIX" "$WORK/run9"
+assert_eq "0" "$RUN_STATUS" "a tree with no package marker falls back to the codex-call on PATH"
+assert_file "$WORK/mock.log" "and the request is sent through it"
+SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"
+RUN_OUT=$(HOME="$WORK/home" PATH="/usr/bin:/bin" python3 "$FIX/skills/codex-visual-xval/scripts/xval.py" ask --run "$WORK/run9" --round 1 2>&1)
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "no bundled runtime and none on PATH is runtime_unavailable"
+assert_contains "$RUN_OUT" "nothing was sent" "and it says nothing was sent"
 
 else
   skip "xval.py orchestrator, result file, input-handling and native-bundle cases" "they need macOS sips (found $(uname -s))"

@@ -28,7 +28,8 @@ allowed-tools:
 ## 行為原則
 
 - **Design constraint #1**：所有對 Codex 的請求只經 `codex-call`（HTTPS direct），不 spawn `codex` CLI。
-  本 skill 的請求全部由 `scripts/xval.py ask` 發出，它從 run 目錄的 `runtime.txt` 讀 runtime 路徑。
+  本 skill 的請求全部由 `scripts/xval.py ask` 發出，它自己從安裝位置找 runtime（Step 4.2），
+  不執行 run 目錄裡任何檔指定的程式。
 - **Design constraint #2**：`codex-call` 以 profile 的 `--max-time` 為 hard timeout，前景同步執行。
 - **Design constraint #3／#4**：fail-fast、不 retry，每次 run 都寫結構化結果檔（`result` 自己失敗時，照訊息修好後再寫）。
 - **盲答**：給 Codex 的請求只含圖片（中性檔名 `f01.png`…）、詞彙表與 schema，不含 Claude 的任何答案。
@@ -42,9 +43,9 @@ allowed-tools:
 2. `target_invalid`：沒有圖片、圖片讀不到、詞彙表的關係詞沒有量化門檻、Claude 的答案不合 schema
 3. `runtime_unsupported`：`codex-call --help` 沒有列出 `--image`（舊版會把不認得的旗標當成 prompt 吞掉）
 4. `parse_failed`：Codex 的回覆不是符合 schema 的 JSON
-5. `runtime_unavailable`：找不到 `codex-call`、`python3` 比 3.10 舊、`codex-call` 根本沒能啟動，或寫不進 prompt 檔
+5. `runtime_unavailable`：找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`python3` 比 3.10 舊、`codex-call` 根本沒能啟動，或寫不進 prompt 檔
 6. `internal_error`：腳本內部的意外例外。照樣寫結果檔；例外的文字只留在 run 目錄的 `error.json`，結果檔只說它在那裡。
-   步驟被 SIGINT 或 SIGTERM 中斷時也是這一類（它已寫出的檔照樣登記；`result` 不登記任何東西，而且在兩個直譯器都擋住中斷到結束、不會被打斷；3.9 的路徑從它的第一個敘述起擋住中斷；Python 啟動時到的訊號則在寫任何東西之前結束程序，那個訊號在啟動時就被忽略的除外），只有 `ask` 在 codex-call 執行中被中斷是 `backend_error`
+   步驟被 SIGINT 或 SIGTERM 中斷時也是這一類（它已寫出的檔照樣登記；`result` 不登記任何東西；主路徑（Python 3.10 以上）的 `result` 讀紀錄時可以被中斷，那是它自己的失敗，只從把結果檔換上去的那一步起擋住中斷到結束，所以結果檔與印出的路徑要嘛完整、要嘛沒有，也不留暫存檔；3.9 的路徑從它的第一個敘述起擋住中斷；Python 啟動時到的訊號則在寫任何東西之前結束程序，那個訊號在啟動時就被忽略的除外），只有 `ask` 在 codex-call 執行中被中斷是 `backend_error`
 7. `backend_error`：`codex-call` 啟動之後失敗、沒有更具體的類別：後端回錯誤（例如 HTTP 500）、連線中斷、
    沒說明原因（`HTTP 0`），或它自己的本機問題（讀不到 prompt、鎖檔權限）；`ask` 在 codex-call 執行中被 SIGINT 或 SIGTERM 中斷時也是這一類
    （codex-call 跟著終止，它已寫出的回覆照樣登記）。
@@ -54,7 +55,7 @@ allowed-tools:
    家目錄，設了 `CFFIXED_USER_HOME` 時改在那裡，與 `HOME` 無關）、影格與題目是否就緒；沒過就不呼叫 `codex-call`，訊息會寫 nothing was sent。
    檢查不到的是 refresh token 已失效（久未使用）：檢查會通過，`codex-call` 在 refresh 時失敗，這一輪用掉，
    但圖片沒有送出。請使用者重新登入，再另開一個 run
-8. `package_corruption`：只在 Codex 原生 bundle 出現：它的 preflight 發現 codex-pro 的 runtime 套件損毀（記在 `runtime_error.txt`）；在登入檢查之前停下，沒有送出。原生 bundle 的 SKILL 在 Step 5 的表裡有這一列
+8. `package_corruption`：codex-pro 套件自帶的 runtime 缺檔、不可執行或雜湊不符（wrapper 自己的檢查發現），或套件帶有標記檔卻沒有可用的 wrapper。不改用 PATH 上的 `codex-call`；在登入檢查之前停下，沒有送出
 
 ## Step 1: Parse arguments
 
@@ -139,11 +140,11 @@ symlink、硬連結或 FIFO 會被換掉，不會被寫穿到 run 外；run 目�
 不寫進去（`--out` 是使用者自己的路徑：那裡是 symlink 或 FIFO 時改為拒絕，它的上層目錄由使用者決定；結果檔不寫進 run 目錄，
 `result` 也不登記任何東西，結果檔是否落在 run 裡以目錄本身判斷，預設位置也一樣；路徑照作業系統的方式解析，先跟隨
 symlink 再處理後面的 `..`，作業系統到不了的目錄不算目錄，判斷與寫入都用這一個結果，回報的也是它；`--run` 指的目錄不論是不是 run 都不寫進去）。
-`--run` 在每一步開始時只定一次（兩個直譯器同一條規則）：含 `..` 的名字直接拒絕，結尾的 `/`、`/.` 去掉之後是 symlink 也直接拒絕；
-這兩種拒絕在任何事之前，什麼都不寫（連錯誤歷史也不記），所以 run 目錄是 symlink 時不論怎麼寫、哪一步（包括先寫子目錄的
+`--run` 在每一步開始時只定一次（兩個直譯器同一條規則）：含 `..` 的名字直接拒絕，結尾的 `/`、`/.` 去掉之後是 symlink 也直接拒絕；run 目錄必須是使用者自己的（#27）：已存在的 run 目錄不屬於目前帳號、或 group／others 可寫，就拒絕（別的帳號預先建好的目錄不接管，不論裡面有沒有標記檔）；放 run 目錄的那一層目錄（照系統實際到達的位置判斷，所以指到別處的 `.codex-pro` symlink 看的是目標）不屬於目前帳號或 root、或 others 可寫又沒有 sticky bit，也拒絕，訊息會說怎麼處理（`chmod go-w`，或換一個自己的目錄）。init 新建的 run 目錄是 0700，途中建的上層目錄是 0755，不受 umask 影響；
+這幾種拒絕在任何事之前，什麼都不寫（連錯誤歷史也不記），所以 run 目錄是 symlink 時不論怎麼寫、哪一步（包括先寫子目錄的
 `crops`、以及 `result`）都不寫進去。紀錄是帳本追蹤的固定名字，不論是誰寫的（xval、Claude、Step 4.1、codex-call 或 SAM）：詞彙表、影格清單與設定、init 的嘗試、隱私確認、profile、run 的錯誤、兩輪的 Claude 答案與封存、請求紀錄、兩輪的 prompt、Codex 的原始回覆與整理過的答案、比對結果、放大輪的計畫與題目檔、沒有放大題的分歧、不採用的紀錄、SAM 的紀錄與裁決，
 以及 `frames/`、`hires/`、`crops/` 直接底下、名字不以點開頭的檔；run 目錄裡其他東西都不是紀錄。xval 與 skill 寫在那裡卻不是紀錄的是：`ledger.json` 本身、`.gitignore`、`errors.jsonl`、
-`claude_source.json`、`runtime.txt`、`runtime_error.txt` 與 xval 自己的暫存檔；其他的（Finder 的 `.DS_Store`、放進去的別的檔或子目錄）沒有步驟讀，也不核對。「已經做過」的判斷只有三種，不讀帳本沒核對過的內容：封存過、放大輪答案被拒過、隱私確認過，以帳本條目為準（那裡有
+`claude_source.json` 與 xval 自己的暫存檔（run 目錄裡沒有任何檔決定要執行哪個程式）；其他的（Finder 的 `.DS_Store`、放進去的別的檔或子目錄）沒有步驟讀，也不核對。「已經做過」的判斷只有三種，不讀帳本沒核對過的內容：封存過、放大輪答案被拒過、隱私確認過，以帳本條目為準（那裡有
 一般檔或指向一般檔的 symlink 卻沒有條目時，停在 `target_invalid`，訊息說它不在帳本上（is not in the run's ledger），不當成做過、
 也不換掉；FIFO、dangling symlink、指向目錄的 symlink 或目錄不是紀錄，不算做過：要寫這個名字的步驟遇到目錄本身停在 `target_invalid`，其餘的換掉；只檢查名字的步驟把它當成那裡沒有東西）；這一輪送過，以核對過的請求紀錄為準；init 嘗試過，那些名字上有任何
 東西或條目就算，不讀內容，所以 run 不會被 init 兩次。把檔案移開再放回不會讓一步重來。帳本也在 run 目錄裡：它防的是誤改與事後的手動修改，
@@ -153,53 +154,46 @@ symlink 再處理後面的 `..`，作業系統到不了的目錄不算目錄，�
 
 ### Step 4.1: Resolve profile
 
-讀 `~/.codex-pro/profile.yaml`（global）與 `.codex-pro/profile.yaml`（project，優先），缺的欄位用
-hardcoded default（`gpt-5.6-sol` / `xhigh` / `600`，鏡像 [`references/defaults.json`](../../references/defaults.json)），
-結果寫進 `$RUN/profile.json`；值不合法時照原樣寫進去並附上原因，不換成預設值，`ask` 會以 `target_invalid` 停下。原因與使用者的原值留在 `profile.json`；`ask` 的訊息與結果檔只寫是哪個欄位，不帶原值。之後的步驟都從這個檔案讀，不靠 shell 變數：每次 Bash 呼叫都是新的 shell，
-變數到下一步就不見了，原本 `ask` 會因此安靜地改用預設值。
+profile 由五個 skill 共用的解析器 `references/resolve_profile.py` 解析（#18）：global 是 `~/.codex-pro/profile.yaml`，
+project（優先）是從目前工作目錄往上到 repo 根之間最近的 `.codex-pro/profile.yaml`（#19），缺的欄位用
+[`references/defaults.json`](../../references/defaults.json) 的值（`gpt-5.6-sol` / `xhigh` / `600`）。解析是嚴格的：引號、值後面的註解、
+不認得的 key、不合格式的值都會讓解析停下。
+結果寫進 `$RUN/profile.json`；profile 檔無法解析，或登入方式是 `api-key`（這一版沒有 API key 傳輸，而且不會自動改用
+ChatGPT 登入，#35）時，不寫任何 model，改寫原因（`invalid`）與位置（`invalid_at`），不換成預設值，`ask` 會以 `target_invalid` 停下。
+原因留在 `profile.json`；`ask` 的訊息與結果檔只寫是哪一層 profile 的第幾行，不帶使用者的原值。之後的步驟都從這個檔案讀，不靠 shell 變數：每次
+Bash 呼叫都是新的 shell，
+變數到下一步就不見了，原本 `ask` 會因此安靜地改用預設值。`SKILL_DIR` 是本 skill 的 base directory。
 
 ```bash
-python3 - "$RUN" <<'PY'
+PROFILE_STATUS=0
+PROFILE_JSON=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
+PROFILE_STATUS="$PROFILE_STATUS" PROFILE_JSON="$PROFILE_JSON" python3 - "$RUN" <<'PY'
 import json, os, re, sys
-DEFAULTS = {"model": "gpt-5.6-sol", "effort": "xhigh", "max_time": 600}
-def parse(path):
-    if not os.path.exists(path):
-        return {}
-    out = {}
-    for line in open(path).read().splitlines():
-        m = re.match(r'^(\w+):\s*(.*)$', line)
-        if m:
-            v = m.group(2).strip()
-            out[m.group(1)] = v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v
-    return out
-g = parse(os.path.expanduser("~/.codex-pro/profile.yaml"))
-p = parse(".codex-pro/profile.yaml")
-resolved, sources, invalid = {}, set(), ""
-for f, d in DEFAULTS.items():
-    v, s = (p[f], "project") if f in p else ((g[f], "global") if f in g else (d, "default"))
-    if f == "max_time":
-        try: v = int(v)
-        except (ValueError, TypeError): pass
-        if not isinstance(v, int) or v <= 0:   # kept as given, not replaced by the default; `ask` refuses it
-            invalid = f"profile max_time is not a positive integer ({v!r}, {s} profile)"
-    resolved[f] = v; sources.add(s)
-ps = "mixed" if {"project", "global"} <= sources else ("project" if "project" in sources else ("global" if "global" in sources else "default"))
-out = {**resolved, "profile_source": ps, **({"invalid": invalid} if invalid else {})}
+status, text = os.environ["PROFILE_STATUS"], os.environ["PROFILE_JSON"]
+if status == "0":
+    got = json.loads(text)
+    out = {k: got[k] for k in ("model", "effort", "max_time", "profile_source")}
+    if got["auth"] != "chatgpt":
+        out = {"profile_source": got["profile_source"], "invalid_at": "auth setting",
+               "invalid": "auth is api-key, and this version has no API-key transport; nothing falls back to the ChatGPT sign-in"}
+    notice = got.get("notice") or ""
+else:
+    where = re.search(r"layer=(global|project)(?: file=\S+)?(?: line=(\d+))?", text)
+    at = ("%s profile%s" % (where.group(1), ", line " + where.group(2) if where.group(2) else "")) if where else "profile"
+    out, notice = {"invalid_at": at, "invalid": text.strip()[:500]}, ""
 with open(os.path.join(sys.argv[1], "profile.json"), "w") as fh:
     json.dump(out, fh)
-print(json.dumps({"error": "target_invalid", "detail": invalid} if invalid else out))
+print(json.dumps({"error": "target_invalid", "detail": out["invalid"]} if "invalid" in out else {**out, "notice": notice}))
 PY
 ```
 
 ### Step 4.2: codex-call invocation
 
-解析 runtime 並寫進 run 目錄，然後送出第一輪（全部圖片，用 `--image` 逐張帶入）：
-
-```bash
-printf '%s\n' "${CODEX_RUNTIME_ERROR:-}" "${CODEX_RUNTIME_DETAIL:-}" > "$RUN/runtime_error.txt"
-CODEX_CALL="$(command -v codex-call)"
-printf '%s\n' "$CODEX_CALL" > "$RUN/runtime.txt"
-```
+送出第一輪（全部圖片，用 `--image` 逐張帶入）。runtime 由 `xval.py ask` 自己解析，依它所在的安裝位置往上三層
+找套件根目錄：套件自帶的 wrapper `codex-pro-call` 存在（所在目錄與它本身都不是 symlink、可執行）就先跑它的 `--check`，
+通過才使用；檢查回報缺檔、不可執行或雜湊不符是 `package_corruption`，回報平台不支援或缺 Swift 是 `runtime_unavailable`。
+套件帶有標記檔（plugin manifest 或 bundle 檔案清單）卻沒有可用的 wrapper 也是 `package_corruption`，不改用 PATH；
+只有沒有標記檔的舊式鏡像才用 PATH 上的 `codex-call`。run 目錄裡的檔不參與這個決定：
 
 ```bash
 python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
@@ -209,20 +203,20 @@ python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
 init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外在沒有比對結果、沒有計畫或計畫裡沒有題目時拒絕；
 確認隱私確認已記錄（記錄過卻不見時照實說不見）、Claude 的答案已封存；接著以帳本核對答案、封存、隱私確認與請求紀錄，
 第一輪另外核對詞彙表、影格與 run 的設定，放大輪另外核對計畫、題目檔、裁切圖與比對結果，兩輪都核對回覆檔不在那裡
-（不是 codex-call 寫的回覆會擋下請求）；`runtime_error.txt` 記有錯誤就以那個錯誤停下（在登入檢查之前，原生 bundle
-的 preflight 失敗時不讀 OAuth）；確認 Codex 已登入（`oauth_invalid`）；第一輪確認影格都在 run 的 frames 目錄內，
+（不是 codex-call 寫的回覆會擋下請求）；解析 runtime，失敗就以那個錯誤停下（在登入檢查之前，自帶 runtime
+的檢查失敗時不讀 OAuth）；確認 Codex 已登入（`oauth_invalid`）；第一輪確認影格都在 run 的 frames 目錄內，
 放大輪確認裁切圖都在 run 的 crops 目錄內；`$RUN/profile.json` 有效（第一次請求之後還要與帳本相符）。任一不符就停下，
-**不送任何請求**；訊息寫 nothing was sent，但這一輪已經送過的拒絕、init 的拒絕與停下、帳本不見或讀不到時的停下，以及 `runtime_error.txt` 記下的錯誤（訊息是 runtime 檢查自己的字句）除外。接著確認 runtime 存在、確認 `codex-call --help` 列出 `--image`（沒有就
+**不送任何請求**；訊息寫 nothing was sent，但這一輪已經送過的拒絕、init 的拒絕與停下、帳本不見或讀不到時的停下，以及 runtime 檢查自己回報的錯誤（訊息是它自己的字句）除外。接著確認 `codex-call --help` 列出 `--image`（沒有就
 `runtime_unsupported`）；寫好 prompt 檔，記下請求時間（這一步先前在送出前停下的錯誤，此時清除）後送出、
 驗證回覆、記下回覆的 SHA-256。從記下請求之前到 codex-call 啟動之間擋住中斷：這段期間收到的中斷要等到啟動之後才處理，
 啟動成功時這一輪就算已送出。這段期間因為其他原因停下（codex-call 沒能啟動、登記失敗、意外例外）時，在擋住的狀態下撤回
-請求；訊息在這一步寫出的檔登記之後才決定，與錯誤的 `used_up` 用同一個判斷：請求不在紀錄上寫 nothing was sent，還在紀錄上（撤回失敗）說這一輪已用掉，請求紀錄與帳本不符（登記不進去）時說判斷不了、這一輪算用掉；codex-call 啟動之後的意外失敗說已經送出。送出前的檢查發現請求紀錄被改過而停下時，這一步沒有記下請求，所以寫 nothing was sent，錯誤也不算用掉。一步停下或完成之後，記錄期間的中斷一律忽略。它只印出狀態，Codex 的答案寫在 `$RUN/codex.json`。
+請求；訊息在這一步寫出的檔登記之後才決定，與錯誤的 `used_up` 用同一個判斷：三種說法有優先序：(1) 判斷為沒用掉（請求不在紀錄上，或這一步還沒記下請求就停下）寫 nothing was sent；(2) 否則 codex-call 只要啟動過，一律說已經送出，不論請求紀錄此時與帳本符不符；(3) 否則請求紀錄與帳本不符（登記不進去）時說判斷不了、這一輪算用掉；以上都不是，就是請求還在紀錄上（撤回失敗），說這一輪已用掉。這一步寫出的檔只登記一次，說法與 `used_up` 都在那一次登記之後判定。送出前的檢查發現請求紀錄被改過而停下時，這一步沒有記下請求，所以寫 nothing was sent，錯誤也不算用掉。一步停下或完成之後，記錄期間的中斷一律忽略。它只印出狀態，Codex 的答案寫在 `$RUN/codex.json`。
 
 **每一輪只送一次**：同一輪再跑一次 `ask` 會被拒絕，已記錄的答案不會被取代。這是「不 retry」與
 「不用重問來湊一致」的程式保證。
 
 **codex-call MUST 前景同步執行（foreground, synchronous）**：嚴禁 `run_in_background`、`&`、nohup。
-已知限制（PsychQuant/codex-pro#26 追蹤）：在 Claude Code 裡呼叫 `ask` 時，Bash 工具的 timeout 要設成 600000
+已知限制（PsychQuant/codex-pro#26）：review、rescue、adversarial-review 已改為 `codex-call --detach` 加輪詢，本 skill 不能照做，因為 codex-call 的背景模式不帶圖片（`--image` 只限同步模式；worker 重建請求時沒有圖），而且 `ask` 的請求紀錄與中斷規則以「codex-call 是它的子程序」為前提。所以 `ask` 仍是一次同步呼叫：在 Claude Code 裡呼叫 `ask` 時，Bash 工具的 timeout 要設成 600000
 （不設時 120 秒就被結束）。即使如此，它的上限 600 秒等於預設的 `max_time`；`max_time` 為預設值或更大時，harness 會比 codex-call 先到期，
 `timeout` 這個類別出不來（`max_time` 加上送出前的檢查時間明顯小於 600 時 codex-call 先逾時：回應標頭已到時記為 `timeout`，還沒到就逾時時它印 `HTTP 0`，記為 `backend_error`，見 PsychQuant/parallel-ai-agents#89）：harness 以 SIGTERM 結束時記成 `backend_error`；以 SIGKILL 結束時什麼都來不及記，但請求
 已經記下，結果檔仍會顯示這一輪失敗：沒有其他紀錄不符時從請求紀錄推出 `backend_error`，否則（例如 codex-call 之後
@@ -246,8 +240,8 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
   不記；其餘的拒絕（含 run 目錄上未知的 `--round`）記一行在 `errors.jsonl`。
 - **這一步跑不起來或寫不出檔，但 run 沒有停**：`python3` 比 3.10 舊時，`result` 以外的每一步都停在 `runtime_unavailable`
   （`--run` 含 `..` 或是 symlink 時例外，屬於上面的第四組；沒給 `--run`、`--run` 後面沒有值或給空字串時，兩個直譯器都只印用法、exit 64，什麼都不寫；run 照原樣，改用 3.10 以上重跑那一步）；以及 `result` 自己的失敗（`target_invalid`：位置會落在 `--run` 指的目錄裡、
-  路徑沒有指名檔案（含空的 `--out`）或它的目錄不存在、`--out` 是 symlink 或不是一般檔、寫不出去；被中斷或意外失敗時是
-  `internal_error`（`result` 擋住中斷到結束，只有意外失敗）；`--run` 含 `..` 或是 symlink 時屬於上面的第四組，什麼都不寫）。
+  路徑沒有指名檔案（含空的 `--out`）或它的目錄不存在、`--out` 是 symlink 或不是一般檔、寫不出去；意外失敗，或主路徑在換上結果檔之前被中斷時是
+  `internal_error`（3.9 的路徑全程擋住中斷，只有意外失敗）；`--run` 含 `..` 或是 symlink 時屬於上面的第四組，什麼都不寫）。
   `$RUN/error.json` 不會改變；照訊息修好（換 Python、給 `--out` 一個 run 外的路徑）之後重跑同一步。
 - **run 停止**：`$RUN/error.json` 記下錯誤（run 已有一個與帳本不符或永遠解不開的錯誤，或帳本不見、讀不到時，這次只記進歷史，
   原本的錯誤留著；error.json 寫不出去時也只剩歷史）。`ask` 在記下請求之後、codex-call 啟動之前停下時（啟動失敗、
@@ -268,12 +262,17 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
 | `xval.py` 送出前的登入檢查，或 `codex-call` 回報 401／unauthorized／refresh 失敗 | `oauth_invalid` | 「Codex 沒有登入或登入已失效。跑 /codex-pro:codex-setup。訊息寫 nothing was sent 時，登入後在同一個 run 重跑；否則這一輪已經用掉（refresh token 失效時圖片沒有送出，但 `codex-call` 的失敗一律當成已送出），要另開一個 run。」 |
 | `codex-call` 逾時 | `timeout` | 「超過 hard timeout。減少圖片張數，或檢查 Codex tier。」 |
 | 輸入檢查（多半在送出前；`compare`、`crops`、`sam`、`adjudicate` 發現詞彙表、影格、run 的設定或答案檔被改過時，第一輪已經送出） | `target_invalid` | 「輸入不合格：<detail>。」 |
-| `codex-call --help` 沒有 `--image` | `runtime_unsupported` | 「codex-call 不支援 --image。更新 parallel-ai-agents 到 2.24.0 以上。沒有送出請求。」 |
+| `codex-call --help` 沒有 `--image` | `runtime_unsupported` | 「codex-call 不支援 --image（需要 2.24.0 以上）。重新安裝 codex-pro；用的是 PATH 上的 codex-call 時更新它。沒有送出請求。」 |
 | Codex 回覆不合 schema | `parse_failed` | 「Codex 的回覆不是符合 schema 的 JSON。**不會自動 retry**。」 |
-| 找不到 `codex-call`、`python3` 比 3.10 舊、`codex-call` 沒能啟動，或寫不進 prompt 檔 | `runtime_unavailable` | 「執行環境不足：<detail>。訊息說這一輪已用掉時，要另開一個 run；否則沒有送出請求，修好後在同一個 run 重跑。」 |
+| 找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`python3` 比 3.10 舊、`codex-call` 沒能啟動，或寫不進 prompt 檔 | `runtime_unavailable` | 「執行環境不足：<detail>。訊息說這一輪已用掉時，要另開一個 run；否則沒有送出請求，修好後在同一個 run 重跑。」 |
 | 步驟被 SIGINT 或 SIGTERM 中斷（`ask` 在 codex-call 執行中除外） | `internal_error` | 「這一步被中斷：<detail>。它已寫出的檔照樣登記（`result` 不登記）；`ask` 的訊息寫 nothing was sent 時可以在同一個 run 重跑，說這一輪已用掉時要另開一個 run。」 |
 | 腳本內部的意外例外（不是中斷） | `internal_error` | 「skill 的腳本發生意外錯誤：<detail>。這是 skill 的問題，請回報。」 |
 | `codex-call` 啟動之後失敗：後端出錯、連線中斷、沒說明原因（`HTTP 0`），或它自己的本機問題 | `backend_error` | 「codex-call 失敗：<detail>。`codex-call` 的失敗一律當成已送出，這一輪不會重送；本機問題（例如鎖檔權限）修好之後，另開一個 run。」 |
+| runtime preflight：套件缺檔、不可執行、雜湊不符，或有標記檔卻沒有 wrapper | `package_corruption` | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
+
+runtime preflight 失敗（`package_corruption`，或自帶 runtime 的檢查回報的 `runtime_unavailable`）時，結果檔另寫一行
+`Runtime preflight detail:`，但不帶 detail 本身：那是 runtime 檢查自己的文字，只留在 run 目錄的 `error.json`，
+這一行只說它保存在哪裡；它也不放進 YAML frontmatter。
 
 **所有 failure 都不 retry**；除了 `result` 自己的失敗（上面第二種情況：照訊息修好後重跑 `result`），每個 failure 之後都要寫 result file。
 
@@ -374,7 +373,7 @@ run 停在 Step 5 時也要跑這兩步：沒有比對結果時 `adjudicate` 照
 錯誤會被清除，歷史留在 `$RUN/errors.jsonl`。被拒絕的指令（見 Step 5 的四組）不會取代這個 run 原本的錯誤：
 `--run` 含 `..`、是 symlink 或不是 run 目錄時什麼都不記，其餘在 `errors.jsonl` 記一行。用掉的 run 或一輪的錯誤（init 嘗試記下之後的 init 錯誤、請求記下之後那一輪的錯誤）
 永遠解不開：之後別的步驟停下只記進歷史，不會取代它，也不會被清除；萬一它不見了，結果檔也會從紀錄推出這個失敗。用掉與否在
-寫下錯誤的當下判定、記在錯誤裡（`used_up`），所以送出前停下的錯誤，修好後重跑那一輪成功時照常清除。回報使用者結果檔路徑、一致率與各裁決的數量。
+寫下錯誤的當下判定、記在錯誤裡（`used_up`），所以送出前停下、判定為沒用掉的錯誤，修好後重跑那一步成功時照常清除（已經問過的那一輪不會再完成：那種錯誤留到別的步驟的錯誤取代它為止）。回報使用者結果檔路徑、一致率與各裁決的數量。
 
 ## Result file structure（完整契約）
 
@@ -418,6 +417,5 @@ runtime 檢查的 detail、Python 例外的文字、Claude 答案裡的文字（
 來源）、SAM 的輸出（在 `sam.json`），以及 Codex 的回覆（在 `codex_round1.md`、`codex_zoom.md`；只有通過 schema 的
 數值進入紀錄）。它們只留在 run 目錄，結果檔寫出錯誤類別並說明保存在哪裡；詞彙表裡的名稱是使用者自己的輸入，照常
 出現。使用者給的圖以位置稱呼（第幾張），`--run`、`--vocab`、`--out` 以角色稱呼，不照抄使用者的檔名或目錄名。推導出來的紀錄要連來源一起核對過才呈現：比對結果的來源是輸入與兩邊答案，裁決
-的來源是所有紀錄。檔名只印 xval 自己的格式，其他寫成「不在預期之內的檔」。run 沒有自己的錯誤、沒有送過請求（請求紀錄
-沒通過核對時不算沒送過），而 runtime 解析記下了錯誤時（原生 bundle 跳過 `ask` 的情況），結果檔帶上那個錯誤類別。核對過的紀錄若仍無法呈現，結果檔只寫固定
+的來源是所有紀錄。檔名只印 xval 自己的格式，其他寫成「不在預期之內的檔」。核對過的紀錄若仍無法呈現，結果檔只寫固定
 內容與 run 自己的錯誤類別。路徑過濾只是後備，它在反引號、全形標點等邊界上的殘留是接受的風險。

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # tests/setup.sh — Layer 2: behavioral simulation of the setup skill's
-# three checks (OAuth token / codex-call PATH / plugin manifest self-check)
-# in isolated environments, plus the read-only discipline verification.
+# checks (OAuth token / bundled producer runtime / plugin manifest self-check /
+# visual-xval prerequisites) in isolated environments, plus the read-only
+# discipline verification. The runtime and visual-xval checks run the code
+# blocks of the skill itself, taken from SKILL.md, not a copy of them.
 
 set -uo pipefail
 
@@ -70,18 +72,27 @@ oauth_check() {
   fi
 }
 
-# ── Check 2: codex-call wrapper discovery ────────────────────────
-codex_call_check() {
-  if cc_path=$(command -v codex-call 2>/dev/null); then
-    echo "found path=$cc_path"
-  else
-    echo "missing"
-  fi
+# skill_block <SKILL.md> <heading> <n> — the n-th fenced bash block (1-based)
+# under the given heading line, up to the next heading of the same or a higher level.
+skill_block() {
+  python3 -I - "$1" "$2" "$3" <<'PY_BLOCK'
+import re
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+heading, index = sys.argv[2], int(sys.argv[3])
+start = text.index("\n" + heading + "\n") + 1
+level = len(heading) - len(heading.lstrip("#"))
+end = len(text)
+for match in re.finditer(r"^(#{1,%d}) " % level, text[start + len(heading):], flags=re.M):
+    end = start + len(heading) + match.start()
+    break
+blocks = re.findall(r"^[ ]*```bash\n(.*?)^[ ]*```$", text[start:end], flags=re.M | re.S)
+sys.stdout.write(blocks[index - 1])
+PY_BLOCK
 }
 
 # ── Codex-only runtime resolver check ───────────────────────────
-# Mirrors the generated $codex-setup behavior. The Claude source skill keeps
-# using codex_call_check and its existing PATH contract.
+# Mirrors the generated $codex-setup behavior.
 codex_runtime_check() {
   local skill_dir="$1"
   local bundle_root wrapper output status=0
@@ -146,7 +157,7 @@ PY
 }
 
 # Export functions so they survive into subshell wrappers
-export -f oauth_check codex_call_check codex_runtime_check manifest_self_check
+export -f oauth_check codex_runtime_check manifest_self_check
 
 # ── Tests ────────────────────────────────────────────────────────
 
@@ -162,20 +173,130 @@ chmod 600 "$fake_home/.codex/auth.json"
 out=$(HOME="$fake_home" bash -c 'oauth_check')
 assert_contains "$out" "readable mode=600" "OAuth check reports readable mode=600 for fake token"
 
-# codex-call PATH stripped → "missing"
-out=$(with_path_stripped bash -c 'codex_call_check')
-assert_eq "missing" "$out" "codex-call check reports 'missing' under stripped PATH"
-
-# codex-call present via fake stub
-stub_dir="$SETUP_TEST_ROOT/path-stub"
-mkdir -p "$stub_dir"
-cat > "$stub_dir/codex-call" <<'STUB'
+# ── Check 2 of the Claude Code skill: the bundled runtime (#15) ──
+# The block is taken from the source SKILL.md and run against fixture plugins.
+source_setup="$REPO_ROOT/plugins/codex-pro/skills/codex-setup/SKILL.md"
+claude_block="$SETUP_TEST_ROOT/claude-check2.sh"
+skill_block "$source_setup" "### Check 2: Codex producer runtime" 1 >"$claude_block"
+if [ -s "$claude_block" ] && bash -n "$claude_block" 2>/dev/null; then
+  pass "source setup Check 2 holds one runnable bash block"
+else
+  fail "source setup Check 2 holds one runnable bash block"
+fi
+claude_root="$SETUP_TEST_ROOT/claude plugin"
+mkdir -p "$claude_root/skills/codex-setup" "$claude_root/runtime" "$claude_root/.claude-plugin" "$SETUP_TEST_ROOT/claude-path"
+claude_root=$(cd "$claude_root" && pwd -P)
+printf '{"name":"codex-pro"}\n' >"$claude_root/.claude-plugin/plugin.json"
+cat >"$SETUP_TEST_ROOT/claude-path/codex-call" <<'STUB'
 #!/usr/bin/env bash
-exit 0
+printf invoked >"$PATH_STUB_MARKER"
 STUB
-chmod +x "$stub_dir/codex-call"
-out=$(PATH="$stub_dir:/usr/bin:/bin" bash -c 'codex_call_check')
-assert_contains "$out" "found path=$stub_dir/codex-call" "codex-call check reports found path for stub"
+chmod +x "$SETUP_TEST_ROOT/claude-path/codex-call"
+claude_marker="$SETUP_TEST_ROOT/claude-path-invoked"
+run_claude_check2() {
+  SKILL_DIR="$claude_root/skills/codex-setup" PATH_STUB_MARKER="$claude_marker" \
+    PATH="$SETUP_TEST_ROOT/claude-path:/usr/bin:/bin" bash "$claude_block" 2>&1
+}
+cat >"$claude_root/runtime/codex-pro-call" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--check" ]; then
+  printf 'ok runtime=%s sha256=fixture swift=fixture\n' "$0"
+  exit 0
+fi
+exit 99
+STUB
+chmod +x "$claude_root/runtime/codex-pro-call"
+out=$(run_claude_check2)
+assert_contains "$out" "bundled path=$claude_root/runtime/codex-pro-call ok runtime=" "Claude setup uses the plugin's own runtime/codex-pro-call"
+assert_no_file "$claude_marker" "Claude setup does not run a codex-call from PATH when the bundled runtime is present"
+
+printf '#!/usr/bin/env bash\nprintf "error=hash_mismatch expected=a actual=b\\n"\nexit 2\n' >"$claude_root/runtime/codex-pro-call"
+out=$(run_claude_check2)
+assert_contains "$out" "package corruption source=bundled error=hash_mismatch" "Claude setup reports a hash mismatch as package corruption"
+
+printf '#!/usr/bin/env bash\nprintf "error=swift_missing\\n"\nexit 2\n' >"$claude_root/runtime/codex-pro-call"
+out=$(run_claude_check2)
+assert_contains "$out" "unavailable source=bundled error=swift_missing" "Claude setup reports missing Swift as producer unavailable"
+
+rm -f "$claude_root/runtime/codex-pro-call"
+out=$(run_claude_check2)
+assert_contains "$out" "package corruption path=$claude_root/runtime/codex-pro-call error=wrapper_missing_or_not_executable" \
+  "a Claude plugin with a manifest and no wrapper fails closed"
+assert_no_file "$claude_marker" "a corrupt Claude plugin does not fall back to a codex-call on PATH"
+
+ln -s "$SETUP_TEST_ROOT/claude-path/codex-call" "$claude_root/runtime/codex-pro-call"
+out=$(run_claude_check2)
+assert_contains "$out" "package corruption" "a wrapper that is a symbolic link is not accepted"
+assert_no_file "$claude_marker" "a symbolic-link wrapper is not run"
+rm -f "$claude_root/runtime/codex-pro-call"
+
+rm -f "$claude_root/.claude-plugin/plugin.json"
+out=$(run_claude_check2)
+assert_contains "$out" "legacy PATH fallback path=$SETUP_TEST_ROOT/claude-path/codex-call" \
+  "only a copy without a plugin manifest may use a codex-call from PATH"
+out=$(SKILL_DIR="$claude_root/skills/codex-setup" PATH="/usr/bin:/bin" bash "$claude_block" 2>&1)
+assert_contains "$out" "unavailable error=runtime_unavailable" "no bundled runtime and nothing on PATH is unavailable"
+
+# ── Check 4: visual-xval prerequisites (#25) ────────────────────
+vx_block="$SETUP_TEST_ROOT/vx-check.sh"
+vx_image_block="$SETUP_TEST_ROOT/vx-image.sh"
+skill_block "$source_setup" "### Check 4: visual-xval 前置需求" 1 >"$vx_block"
+skill_block "$source_setup" "### Check 4: visual-xval 前置需求" 2 >"$vx_image_block"
+if [ -s "$vx_block" ] && bash -n "$vx_block" 2>/dev/null && [ -s "$vx_image_block" ] && bash -n "$vx_image_block" 2>/dev/null; then
+  pass "source setup Check 4 holds two runnable bash blocks"
+else
+  fail "source setup Check 4 holds two runnable bash blocks"
+fi
+vx_bin="$SETUP_TEST_ROOT/vx-bin"
+vx_home="$SETUP_TEST_ROOT/vx-home"
+mkdir -p "$vx_bin" "$vx_home"
+# fake_python <version> — a python3 that prints the version the block asks for.
+fake_python() {
+  printf '#!/bin/sh\necho "%s"\n' "$1" >"$vx_bin/python3"
+  chmod +x "$vx_bin/python3"
+}
+run_vx() { HOME="$vx_home" PATH="$vx_bin" /bin/bash "$vx_block" 2>&1; }
+
+fake_python 3.9
+out=$(run_vx)
+assert_contains "$out" "python old version=3.9" "python3 3.9 is reported as too old for visual-xval"
+assert_contains "$out" "sips missing" "a PATH without sips is reported"
+assert_contains "$out" "sam not_installed" "a home without the SAM environment reports it as not installed"
+fake_python 3.10
+out=$(run_vx)
+assert_contains "$out" "python ok version=3.10" "python3 3.10 is accepted (not read as 3.1)"
+fake_python 3.13
+out=$(run_vx)
+assert_contains "$out" "python ok version=3.13" "python3 3.13 is accepted"
+fake_python 2.7
+out=$(run_vx)
+assert_contains "$out" "python old version=2.7" "python 2.7 is reported as too old"
+rm -f "$vx_bin/python3"
+out=$(run_vx)
+assert_contains "$out" "python missing" "a PATH without python3 is reported"
+
+printf '#!/bin/sh\nexit 0\n' >"$vx_bin/sips"; chmod +x "$vx_bin/sips"
+out=$(run_vx)
+if [ -r "/System/Library/ColorSync/Profiles/sRGB Profile.icc" ]; then
+  assert_contains "$out" "sips ok" "sips with the system sRGB profile is ok"
+else
+  assert_contains "$out" "sips no_srgb_profile" "sips without the system sRGB profile is reported"
+fi
+
+mkdir -p "$vx_home/.codex-pro/sam-env/bin"
+printf '#!/bin/sh\nprintf loaded >"%s"\n' "$SETUP_TEST_ROOT/sam-loaded" >"$vx_home/.codex-pro/sam-env/bin/python"
+chmod +x "$vx_home/.codex-pro/sam-env/bin/python"
+out=$(run_vx)
+assert_contains "$out" "sam installed" "an existing SAM environment is reported as installed"
+assert_no_file "$SETUP_TEST_ROOT/sam-loaded" "the SAM check does not run the SAM interpreter"
+
+# --image is asked of the program itself, and only for a codex-call from PATH.
+printf '#!/bin/sh\necho "  --image FILE   attach an image"\n' >"$vx_bin/codex-call"; chmod +x "$vx_bin/codex-call"
+out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
+assert_eq "image ok" "$out" "a PATH codex-call whose help lists --image is ok"
+printf '#!/bin/sh\necho "usage: codex-call --output FILE"\nexit 1\n' >"$vx_bin/codex-call"
+out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
+assert_eq "image unsupported" "$out" "a PATH codex-call without --image is reported as unsupported"
 
 # Manifest self-check with valid manifest
 out=$(with_fake_plugin_root '
@@ -383,30 +504,181 @@ if [ -r "$generated_setup" ]; then
   done
 fi
 
-# The hand-maintained Claude skill deliberately retains its own PATH and
-# .claude-plugin checks; only generated Codex content changes resolution.
-source_setup="$REPO_ROOT/plugins/codex-pro/skills/codex-setup/SKILL.md"
+# The hand-maintained Claude skill resolves the plugin's own runtime (#15) and
+# keeps its .claude-plugin self-check; a codex-call from PATH appears only as
+# the fallback for a copy without a plugin manifest.
 source_body=$(<"$source_setup")
-assert_contains "$source_body" 'command -v codex-call' "Claude source setup retains PATH runtime lookup"
+assert_contains "$source_body" 'wrapper="$BUNDLE_ROOT/runtime/codex-pro-call"' "Claude source setup resolves runtime/codex-pro-call"
 assert_contains "$source_body" '.claude-plugin/plugin.json' "Claude source setup retains Claude manifest self-check"
+case "$source_body" in
+  *"cc_path=\$(command -v codex-call"*|*"codex-call wrapper PATH"*)
+    fail "Claude source setup no longer has the PATH check as its runtime check" ;;
+  *) pass "Claude source setup no longer has the PATH check as its runtime check" ;;
+esac
+path_lookups=$(grep -c 'command -v codex-call' "$source_setup")
+assert_eq "1" "$path_lookups" "the only PATH lookup left in the source setup is the legacy fallback"
+for vx_text in 'visual-xval: available.' 'visual-xval: unavailable' 'SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。' '不計入上面的 N'; do
+  assert_contains "$source_body" "$vx_text" "source setup report documents: $vx_text"
+done
+if [ -r "$generated_setup" ]; then
+  for vx_text in '### Check 3: visual-xval 前置需求' 'visual-xval: available.' 'python old version=' 'sips missing' 'sam not_installed' 'image unsupported'; do
+    assert_contains "$generated_body" "$vx_text" "generated setup carries the visual-xval check: $vx_text"
+  done
+  # The native setup must not run the bundled runtime beyond --check: the only
+  # --help probe is the PATH codex-call of an unmarked legacy mirror.
+  if grep -Eq '"\$wrapper" +--help|codex-pro-call +--help' "$generated_setup"; then
+    fail "generated setup does not run the bundled runtime to probe --image"
+  else
+    pass "generated setup does not run the bundled runtime to probe --image"
+  fi
+fi
 
 # ── Read-only discipline ─────────────────────────────────────────
-# Running all three checks against the real environment must leave
-# ~/.codex/ unchanged. This verifies "Setup performs no mutating actions".
-if [ -d "$HOME/.codex" ]; then
-  ls_before=$(ls -la "$HOME/.codex" 2>&1)
-  # Run real checks in the user's actual environment (no isolation)
-  oauth_check >/dev/null
-  codex_call_check >/dev/null
-  manifest_self_check >/dev/null
-  ls_after=$(ls -la "$HOME/.codex" 2>&1)
-  if [ "$ls_before" = "$ls_after" ]; then
-    pass "~/.codex/ listing unchanged after running all three setup checks (read-only discipline)"
-  else
-    fail "~/.codex/ listing changed after setup checks — mutation detected"
-  fi
+# The checks run with HOME pointed at a seeded temporary home, and that home is compared
+# before and after. Nothing else writes there, so any difference is a write by the checks
+# themselves, and the failure names the entry. This verifies "Setup performs no mutating actions".
+#
+# The real ~/.codex/ is not listed any more. Other Codex processes (a desktop app, an IDE
+# extension, a daemon) write to it at any time; a listing that changed during the window failed
+# this check although setup had written nothing (#41).
+
+# home_snapshot <dir> — one line per entry under <dir>, sorted by path:
+# path, type, permission bits, size, mtime in ns, and sha256 or link target. Access time is left
+# out (reading changes it); symlinks are not followed.
+home_snapshot() {
+  python3 - "$1" <<'PY'
+import hashlib, json, os, stat, sys
+
+root = sys.argv[1]
+entries = []
+for current, dirs, files in os.walk(root):
+    for name in dirs + files:
+        entries.append(os.path.join(current, name))
+for path in sorted(entries):
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
+        kind, detail = "link", os.readlink(path)
+    elif stat.S_ISDIR(info.st_mode):
+        kind, detail = "dir", ""
+    elif stat.S_ISREG(info.st_mode):
+        with open(path, "rb") as handle:
+            kind, detail = "file", hashlib.sha256(handle.read()).hexdigest()
+    else:
+        kind, detail = "other", ""
+    print(json.dumps([os.path.relpath(path, root), kind, oct(stat.S_IMODE(info.st_mode)),
+                      info.st_size, info.st_mtime_ns, detail]))
+PY
+}
+
+# home_snapshot_changes <before-file> <after-file> — one line per entry that was added, removed
+# or changed, with what changed. Prints nothing when the two snapshots are the same.
+home_snapshot_changes() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+
+def load(path):
+    with open(path, encoding="utf-8") as handle:
+        return {row[0]: row[1:] for row in map(json.loads, handle)}
+
+before, after = load(sys.argv[1]), load(sys.argv[2])
+fields = ("type", "mode", "size", "mtime", "content")
+for name in sorted(set(before) | set(after)):
+    if name not in before:
+        print("added: %s" % name)
+    elif name not in after:
+        print("removed: %s" % name)
+    elif before[name] != after[name]:
+        what = [field for field, old, new in zip(fields, before[name], after[name]) if old != new]
+        print("changed: %s (%s)" % (name, ", ".join(what)))
+PY
+}
+
+readonly_home="$SETUP_TEST_ROOT/readonly-home"
+readonly_before="$SETUP_TEST_ROOT/readonly-before.jsonl"
+readonly_after="$SETUP_TEST_ROOT/readonly-after.jsonl"
+mkdir -p "$readonly_home/.codex/sessions"
+printf '{"fake":"token"}\n' > "$readonly_home/.codex/auth.json"
+chmod 600 "$readonly_home/.codex/auth.json"
+printf 'fake = "config"\n' > "$readonly_home/.codex/config.toml"
+printf '{"fake":"session"}\n' > "$readonly_home/.codex/sessions/rollout.jsonl"
+mkdir -p "$readonly_home/.codex-pro/sam-env/bin"
+printf '#!/bin/sh\nexit 0\n' > "$readonly_home/.codex-pro/sam-env/bin/python"
+chmod +x "$readonly_home/.codex-pro/sam-env/bin/python"
+
+home_snapshot "$readonly_home" > "$readonly_before"
+readonly_oauth=$(HOME="$readonly_home" bash -c 'oauth_check')
+HOME="$readonly_home" bash -c 'manifest_self_check' >/dev/null
+# The runtime check and the visual-xval check are the skill's own blocks. The seeded home also
+# holds a SAM environment, so the "installed" branch is the one that runs.
+HOME="$readonly_home" SKILL_DIR="$claude_root/skills/codex-setup" bash "$claude_block" >/dev/null 2>&1
+HOME="$readonly_home" bash "$vx_block" >/dev/null 2>&1
+home_snapshot "$readonly_home" > "$readonly_after"
+readonly_changes=$(home_snapshot_changes "$readonly_before" "$readonly_after")
+
+case "$readonly_oauth" in
+  "readable mode="*) pass "the OAuth check read the token of the seeded home" ;;
+  *) fail "the OAuth check read the token of the seeded home (reported '$readonly_oauth')" ;;
+esac
+assert_eq 9 "$(wc -l < "$readonly_before" | tr -d '[:space:]')" \
+  "the snapshot of the seeded home lists its nine entries"
+if [ -z "$readonly_changes" ]; then
+  pass "seeded home unchanged after running all four setup checks (read-only discipline)"
 else
-  pass "~/.codex/ does not exist; read-only discipline vacuously satisfied"
+  fail "setup checks changed the seeded home — mutation detected: $(printf '%s' "$readonly_changes" | tr '\n' ';')"
+fi
+
+# The comparison itself: each kind of write is seen and named, so a failure above says which
+# entry changed.
+: > "$readonly_home/.codex/written-by-a-check"
+chmod 644 "$readonly_home/.codex/auth.json"
+printf '{"fake":"SESSION"}\n' > "$readonly_home/.codex/sessions/rollout.jsonl"
+rm -f -- "$readonly_home/.codex/config.toml"
+mkdir -p "$readonly_home/.codex-pro/created-by-a-check"
+home_snapshot "$readonly_home" > "$readonly_after"
+readonly_changes=$(home_snapshot_changes "$readonly_before" "$readonly_after")
+assert_contains "$readonly_changes" "added: .codex/written-by-a-check" \
+  "the read-only comparison names a file added under .codex/"
+assert_contains "$readonly_changes" "added: .codex-pro/created-by-a-check" \
+  "the read-only comparison names a directory created in the home"
+assert_contains "$readonly_changes" "removed: .codex/config.toml" \
+  "the read-only comparison names a removed file"
+assert_contains "$readonly_changes" "changed: .codex/auth.json (mode" \
+  "the read-only comparison names a file whose mode changed"
+assert_contains "$readonly_changes" "changed: .codex/sessions/rollout.jsonl (" \
+  "the read-only comparison names a file whose content changed"
+
+# ── Check 5: sign-in route (#35) ────────────────────────────────
+route_block="$SETUP_TEST_ROOT/route-check.sh"
+skill_block "$source_setup" "### Check 5: 登入方式（#35）" 1 >"$route_block"
+route_skill_dir="$REPO_ROOT/plugins/codex-pro/skills/codex-setup"
+route_home="$SETUP_TEST_ROOT/route-home"
+route_cwd="$SETUP_TEST_ROOT/route-cwd"
+mkdir -p "$route_home/.codex-pro" "$route_cwd"
+run_route() { ( cd "$route_cwd" && env -u OPENAI_API_KEY -u CODEX_API_KEY "$@" HOME="$route_home" SKILL_DIR="$route_skill_dir" bash "$route_block" 2>&1 ); }
+out=$(run_route)
+assert_contains "$out" "route=chatgpt" "sign-in route defaults to the ChatGPT sign-in"
+assert_contains "$out" "api_key_env=unset" "no exported key is reported as unset"
+out=$(run_route OPENAI_API_KEY=made-up-key-value)
+assert_contains "$out" "route=chatgpt" "an exported key does not select the API-key route"
+assert_contains "$out" "api_key_env=set" "an exported key is reported as set"
+case "$out" in
+  *made-up-key-value*) fail "the sign-in check never prints the key" ;;
+  *) pass "the sign-in check never prints the key" ;;
+esac
+printf 'auth: api-key\napi_key_helper: touch %s/helper-ran\n' "$SETUP_TEST_ROOT" >"$route_home/.codex-pro/profile.yaml"
+out=$(run_route)
+assert_contains "$out" "route=api-key" "auth: api-key in the global profile is reported"
+assert_no_file "$SETUP_TEST_ROOT/helper-ran" "the sign-in check does not run api_key_helper"
+printf 'auth: "api-key"\n' >"$route_home/.codex-pro/profile.yaml"
+out=$(run_route)
+assert_contains "$out" "route=unresolved" "a profile that cannot be parsed leaves the route unresolved"
+assert_contains "$out" "error=profile_invalid layer=global" "and the resolver's message is repeated"
+native_route="$SETUP_TEST_ROOT/native-route-check.sh"
+skill_block "$REPO_ROOT/skills/codex-setup/SKILL.md" "### Check 4: 登入方式（#35）" 1 >"$native_route"
+if cmp -s "$route_block" "$native_route"; then
+  pass "the native setup carries the same sign-in check"
+else
+  fail "the native setup carries the same sign-in check"
 fi
 
 report_summary "setup"

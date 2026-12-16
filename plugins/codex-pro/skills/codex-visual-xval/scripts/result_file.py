@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import tempfile
 from typing import Any
 
@@ -173,8 +174,7 @@ def error_detail(error: dict) -> str:
     if source == "xval" and isinstance(detail, str):
         return sanitize(detail)
     what = OUTSIDE.get(source, "its detail") if isinstance(source, str) else "its detail"
-    where = "runtime_error.txt" if error.get("kept") == "runtime_error.txt" else "error.json"
-    return f"kept in {where} in the run directory ({what}, which the result file does not show)."
+    return f"kept in error.json in the run directory ({what}, which the result file does not show)."
 
 
 def derived_failure(run: str, entries: dict, requests: dict) -> dict | None:
@@ -193,20 +193,6 @@ def derived_failure(run: str, entries: dict, requests: dict) -> dict | None:
                     "detail": "the request was sent and no answer is on record, so this round is used up (read from "
                               "the request record)"}
     return None
-
-
-def runtime_failure(run: str) -> dict | None:
-    """The error the runtime resolution recorded, when the run skipped `ask` (the native SKILL does): its class
-    only, from the first line of runtime_error.txt (round 10, C5)."""
-    path = os.path.join(run, "runtime_error.txt")
-    if not os.path.isfile(path):
-        return None
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            first = fh.readline().strip()
-    except OSError:
-        return None
-    return {"error": first, "step": "runtime resolution", "source": "runtime", "kept": "runtime_error.txt"} if first else None
 
 
 def result(run: str, argv: list[str]) -> None:
@@ -251,6 +237,10 @@ def emit(text: str, error: str | None, argv: list[str], run: str | None = None) 
             raise refused
         # through the write entry; --out is the user's own path, so a link or a FIFO there is refused, not replaced
         # (round 11, F1; round 12, H1)
+        # SIGINT and SIGTERM are held from here to the end of the process, where a held signal is dropped: the
+        # replace that puts the file in place and the line that names it are done whole or not at all. Before this
+        # the step can be interrupted like any other, and the write entry removes its temporary file (#28, E6)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         write_bytes(target, data, refuse_links=True)
     except (OSError, Stop) as exc:   # the result step's own error, kept out of the run's (round 8, K1)
         if exc is refused:
@@ -284,6 +274,9 @@ def last_resort(run: str) -> tuple[str, str]:
         "its answers were sealed before they were read, depend on the skill being followed.",   # true of any run: no record read (round 18 audit)
         "- Classes without a key point, if the vocabulary has any, are compared by count only, so count "
         "disagreements on them cannot be settled.",
+        "- If the vocabulary has relations, a SAM distance settles a relation both ways only when SAM measured as many "
+        "tips as both sides counted, which treats the agreed count as the true count; both sides can miss the same "
+        "object.",
         "- The model that gave the first side's answers is not shown here; if it was not a Claude model, both "
         "sides may come from one model family, whose errors are not independent."]
     return "\n".join(lines) + "\n", error
@@ -306,10 +299,6 @@ def render(run: str, stopped: dict | None) -> tuple[str, str | None]:
         error = None
     if not error and not stopped and not found:   # what can never be resolved shows without its error (round 12, G1);
         error = derived_failure(run, entries, requests)   # a record that does not match is target_invalid first
-    # a request record that does not match may hold a request: not read as "none" (round 13, J5)
-    asked = "requests.json" in bad or any(isinstance(r, dict) and r.get("requested_at") for r in requests.values())
-    if not error and not stopped and "error.json" not in bad and not asked:   # made no request (round 12, H3)
-        error = runtime_failure(run)
 
     compared_ok = not any(n == x or (x.endswith("/") and n.startswith(x)) for n in bad for x in COMPARED_FROM)
     comparison = (record("comparison.json", {}) or None) if compared_ok else None

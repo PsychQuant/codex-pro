@@ -197,7 +197,7 @@ func refreshIfNeeded(_ auth: inout [String: Any]) throws {
 
 // MARK: - SSE error message extraction
 
-/// The information-free fallback, named rather than inlined so #28 can key off it.
+/// The information-free fallback, named rather than inlined so the terminal-event work (#100) can key off it.
 let CODEX_FALLBACK_MESSAGE = "Codex error"
 
 /// Pull the human-readable message out of an SSE `error` / `response.failed` event.
@@ -213,10 +213,10 @@ let CODEX_FALLBACK_MESSAGE = "Codex error"
 /// making "retry now vs stop" undecidable. Order matters: the top-level path stays
 /// first so the new one cannot shadow it.
 ///
-/// KNOWN GAP (#28): each path accepts any String, including "" — an empty top-level
+/// KNOWN GAP (#100): each path accepts any String, including "" — an empty top-level
 /// `message` therefore shadows a real nested one. Fixing that needs an informativeness
 /// predicate rather than a presence check, which is tracked with the rest of the SSE
-/// terminal-event semantics in #28. Deliberately NOT fixed here: #25 is scoped to the
+/// terminal-event semantics in #100. Deliberately NOT fixed here: #25 is scoped to the
 /// missing path, which has a reproducible payload.
 func extractErrorMessage(_ json: [String: Any]) -> String {
     let raw = (json["message"] as? String)
@@ -252,7 +252,7 @@ func extractErrorMessage(_ json: [String: Any]) -> String {
 /// Remaining sanitization gaps — bidi overrides (U+202A–U+202E, U+2066–U+2069), the
 /// Unicode Tags block, U+FEFF, U+2028/U+2029, the two sibling `body.prefix(500)` sites
 /// that share the Character-counting flaw, and the forgeable in-band marker — are tracked
-/// in #28. They need one coherent pass over every backend-text sink, not a fourth
+/// in #101. They need one coherent pass over every backend-text sink, not a fourth
 /// piecemeal edit here.
 func sanitizeBackendText(_ raw: String) -> String {
     let stripped = String(String.UnicodeScalarView(raw.unicodeScalars.filter { s in
@@ -287,11 +287,15 @@ func clampToBudget(_ s: String, maxBytes: Int = 2000, maxLines: Int = 20) -> Str
 
 final class StreamCollector: NSObject, URLSessionDataDelegate {
     var accumulated = ""
-    var buffer = ""
+    var buffer = Data()   // raw bytes: events are cut on bytes, never on a decoded chunk (#28)
     var statusCode: Int = 0
     var streamError: Error?
     let done = DispatchSemaphore(value: 0)
     var firstBytes: Data?
+    // #92: recorded for --json-schema callers only. The default path does not act on them (that is #93).
+    var refusal = ""
+    var terminalStatus: String?
+    var incompleteReason: String?
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
                     didReceive response: URLResponse,
@@ -306,27 +310,73 @@ final class StreamCollector: NSObject, URLSessionDataDelegate {
             firstBytes = (firstBytes ?? Data()) + data
             return
         }
-        // KNOWN GAP (#28): `didReceive` delivers Data on TCP availability, with no
-        // alignment to UTF-8 codepoint boundaries. A cut mid-character makes this
-        // decode return nil and drops the WHOLE chunk — every complete event in it
-        // included — and the bytes are not retained for the next chunk. With this
-        // plugin defaulting to CJK output that is routine, not a corner case. Fixing
-        // it needs byte-level buffering; tracked in #28 with the rest of the framing.
-        guard let chunk = String(data: data, encoding: .utf8) else { return }
-        buffer += chunk
-        while let range = buffer.range(of: "\n\n") {
-            let event = String(buffer[buffer.startIndex..<range.lowerBound])
+        ingest(data)
+    }
+
+    // The one entry point for received bytes: a live stream's didReceive and the --_selftest-stream
+    // replay (#28) both come through here, so a replay cut at any byte offset exercises exactly the
+    // framing a live stream goes through.
+    //
+    // `didReceive` delivers Data on TCP availability, with no alignment to UTF-8 codepoint boundaries or
+    // to SSE event boundaries. Decoding each chunk on its own (the pre-#28 code) returned nil whenever a
+    // cut fell inside a character and dropped the whole chunk — every complete event in it included —
+    // which with CJK output is routine: a long structured answer lost its response.completed event and
+    // failed with "no completion event", and a lost delta could leave a shorter but still valid answer.
+    // So bytes are buffered as they arrive and only complete events are decoded.
+    func ingest(_ data: Data) {
+        buffer.append(data)
+        drain()
+    }
+
+    private static let eventSeparator = Data([0x0A, 0x0A])   // "\n\n"
+
+    // Split the buffered bytes into SSE events on the byte-level separator.
+    func drain() {
+        while let range = buffer.range(of: StreamCollector.eventSeparator) {
+            let event = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
             buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-            processEvent(event)
-            // KNOWN GAP (#28): this bail aborts the drain within a single callback,
-            // so sibling events already in `buffer` go unprocessed. Left as-is here
-            // deliberately — changing it only pays off together with the terminal-event
-            // policy, and that policy still lacks the backend trace it depends on.
+            // Lossy on purpose: the separator is ASCII, so a complete event is complete UTF-8 unless its
+            // bytes really are broken — and then the broken bytes cost U+FFFDs, not the whole event. Exactly two
+            // cases: a truncated prefix of a WELL-FORMED character (lead byte plus valid continuation bytes, e.g.
+            // E4 B8) costs ONE U+FFFD; every other invalid byte costs one each — 80 80 80 and E0 80 80 cost three. Do not read this as
+            // "no encoding errors can happen here".
+            processEvent(String(decoding: event, as: UTF8.self))
+            // KNOWN GAP (#100, not fixed by the framing change in #28): this bail aborts the drain within a
+            // single callback, so sibling events already in `buffer` go unprocessed. Left as-is
+            // deliberately — changing it only pays off together with the terminal-event policy, and
+            // that policy still lacks the backend trace it depends on. CRLF-separated events
+            // ("\r\n\r\n") are likewise still not recognised; no backend is known to send them.
             if streamError != nil { return }
         }
     }
 
+    // End of a successful stream: a last event the server closed without a trailing blank line is
+    // still an event. Only while no error is recorded — processing a trailing error/failed event after
+    // the bail would silently change which terminal event wins, which is the open policy question (#100).
+    //
+    // No drain() here, because it would never do anything: every ingest() already drained, drain() stops
+    // early only once an error is recorded, and streamError is never cleared once set. So past the guard
+    // the buffer holds no complete event — at most an unterminated last one.
+    func finishStream() {
+        guard streamError == nil else { return }
+        let rest = String(decoding: buffer, as: UTF8.self)
+        buffer.removeAll()
+        if !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { processEvent(rest) }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        complete(transportError: error)
+        done.signal()
+    }
+
+    // End-of-stream handling, shared by the delegate above and the --_selftest-stream replay so the
+    // replay exercises the same completion path a live stream takes (#28).
+    func complete(transportError error: Error?) {
+        // Flush the last event only for a clean 200 finish. With a transport error the call fails anyway,
+        // and processing a residual error event first would replace that error — losing, for example,
+        // the NSURLErrorTimedOut classification. `statusCode == 200` is defense in depth: a non-200 body goes
+        // to firstBytes and never into the buffer, so no test can tell this condition apart from its absence.
+        if statusCode == 200 && error == nil { finishStream() }
         if statusCode != 200 {
             let body = firstBytes.flatMap { String(data: $0, encoding: .utf8) } ?? "(no body)"
             streamError = NSError(domain: "codex-call", code: statusCode,
@@ -334,7 +384,6 @@ final class StreamCollector: NSObject, URLSessionDataDelegate {
         } else if let err = error, streamError == nil {
             streamError = err
         }
-        done.signal()
     }
 
     func processEvent(_ event: String) {
@@ -353,11 +402,18 @@ final class StreamCollector: NSObject, URLSessionDataDelegate {
         switch type {
         case "response.output_text.delta":
             if let delta = json["delta"] as? String { accumulated += delta }
+        case "response.refusal.delta":
+            if let delta = json["delta"] as? String { refusal += delta }
+        case "response.completed", "response.incomplete":
+            let r = json["response"] as? [String: Any]
+            // The event type already says which: a missing `status` falls back to it, for both types.
+            terminalStatus = (r?["status"] as? String) ?? (type == "response.incomplete" ? "incomplete" : "completed")
+            incompleteReason = (r?["incomplete_details"] as? [String: Any])?["reason"] as? String
         case "error", "response.failed":
             // Unconditional assignment — same as before #25. Which terminal event should
             // win when several arrive is a policy question that two attempts (#25 R1
             // first-wins latch, R2 informativeness bit) both got wrong, because nobody
-            // has yet observed how the backend actually tears down. Tracked in #28,
+            // has yet observed how the backend actually tears down. Tracked in #100,
             // where the trace comes first and the policy second. #25 only fixes the
             // missing extraction path, which has a reproducible payload.
             streamError = NSError(domain: "codex-call", code: -1,
@@ -426,9 +482,125 @@ func loadImageInput(_ path: String) -> [String: Any] {
     return ["type": "input_image", "image_url": "data:\(outMime);base64,\((out as Data).base64EncodedString())"]
 }
 
-// The request body. With no images the user message is exactly one input_text item, as before #87.
+// MARK: - Structured output (#92)
+
+// The schema goes into `text.format` as a strict json_schema, so the backend — not the caller — enforces
+// the shape. `name` is required by the API (a-z A-Z 0-9 _ -, at most 64) and means nothing to the caller,
+// so it is fixed; the codex CLI's `--output-schema` does the same. `strict` is always on: a non-strict
+// schema is only a hint, which is what callers already had by asking for JSON in the prompt.
+let JSON_SCHEMA_NAME = "codex_call_output"
+
+// The schema travels as its original TEXT, never as a parsed dictionary. Strict structured output fills
+// fields in the schema's property order, so order is part of what the caller asked for — a schema that
+// puts `reasoning` before `score` means it. Swift's Dictionary is randomly seeded per process, so
+// re-serialising a parsed schema shuffled that order on every call (and normalised numbers); verify
+// round 1 of #92. The text is spliced into the serialised request at this slot instead. The slot is
+// random per process, so nothing in a prompt can collide with it.
+let JSON_SCHEMA_SLOT = "codex-call-json-schema-slot-\(UUID().uuidString)"
+
+// Foundation's JSONSerialization accepts trailing commas (`{"a":1,}`, `[1,2,]`). Everything else it was
+// probed with is rejected as strict JSON requires (`01`, `.5`, `NaN`, single quotes, raw control
+// characters, comments — #92 verify round 2). Since the schema text is now sent as written, this one
+// leniency has to be closed here, or a malformed request body goes out. Commas inside strings, escaped
+// quotes included, are not trailing commas.
+func hasTrailingComma(_ text: String) -> Bool {
+    var inString = false, escaped = false, commaPending = false
+    for u in text.unicodeScalars {
+        if inString {
+            if escaped { escaped = false }
+            else if u == "\\" { escaped = true }
+            else if u == "\"" { inString = false }
+            continue
+        }
+        switch u {
+        case "\"": inString = true; commaPending = false
+        case ",": commaPending = true
+        case "}", "]": if commaPending { return true }
+        case " ", "\t", "\n", "\r": break
+        default: commaPending = false
+        }
+    }
+    return false
+}
+
+// The text of `data` if it is exactly one JSON object, else why not. A leading UTF-8 BOM and surrounding
+// whitespace lie outside the value and are dropped; everything else is kept byte for byte.
+func jsonObjectText(_ data: Data) -> (text: String?, why: String) {
+    var d = data
+    if d.starts(with: [0xEF, 0xBB, 0xBF]) { d = d.dropFirst(3) }
+    guard let s = String(data: d, encoding: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed])
+    else { return (nil, "not valid JSON") }
+    if hasTrailingComma(s) { return (nil, "not valid JSON (trailing comma)") }
+    guard obj is [String: Any] else {
+        return (nil, "the schema must be a JSON object (the top level is \(obj is [Any] ? "an array" : "a scalar"))")
+    }
+    return (s.trimmingCharacters(in: .whitespacesAndNewlines), "")
+}
+
+// Read and check the schema file before anything is sent (and before --detach creates a run). Only the
+// file's own shape is checked here; whether it satisfies strict mode is the backend's call, and its
+// error (`invalid_json_schema`, naming the rule) reaches the caller.
+func loadJsonSchema(_ path: String) -> String {
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue, fm.isReadableFile(atPath: path),
+          let data = fm.contents(atPath: path)
+    else { die("--json-schema \(path): cannot read schema (missing, unreadable, or a directory)") }
+    let (text, why) = jsonObjectText(data)
+    guard let schema = text else { die("--json-schema \(path): \(why)") }
+    return schema
+}
+
+// The request body as bytes, with the schema text (if any) spliced into its slot.
+func serializeRequestBody(_ body: [String: Any], jsonSchema: String?, sortedKeys: Bool = false) throws -> Data {
+    let data = try JSONSerialization.data(withJSONObject: body, options: sortedKeys ? [.sortedKeys] : [])
+    guard let schema = jsonSchema else { return data }
+    let slot = "\"\(JSON_SCHEMA_SLOT)\""
+    guard let parts = String(data: data, encoding: .utf8)?.components(separatedBy: slot), parts.count == 2 else {
+        throw NSError(domain: "codex-call", code: 74,
+                      userInfo: [NSLocalizedDescriptionKey: "internal: the schema slot is not exactly once in the request body"])
+    }
+    return Data((parts[0] + schema + parts[1]).utf8)
+}
+
+// Why a structured result must not be written, or nil when it may be. Backend text quoted in the message
+// goes through the same sanitizer as the background path's status line: it reaches the caller's terminal,
+// and agents read this stderr.
+func structuredOutputProblem(text: String, refusal: String, terminalStatus: String?, incompleteReason: String?) -> String? {
+    func shown(_ s: String, _ bytes: Int) -> String {
+        clampToBudget(stripInvisibleUnicode(sanitizeBackendText(s)), maxBytes: bytes, maxLines: 3)
+    }
+    let said = refusal.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !said.isEmpty { return "Codex refused to answer: \(shown(said, 500))" }
+    switch terminalStatus {
+    case "completed":
+        break
+    case "incomplete":
+        return "Codex response ended incomplete (reason: \(shown(incompleteReason ?? "not given", 80))) — the structured output is cut short; refusing to write it"
+    default:
+        // Only a completed response is accepted. Syntactically complete JSON does not prove the stream
+        // finished, and an event the stream never delivered can be the very one that would have said it did not.
+        return "Codex stream ended without a completion event (status: \(shown(terminalStatus ?? "none", 80))) — refusing to write a structured result that may be cut short"
+    }
+    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+    guard let data = text.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+          !hasTrailingComma(text)
+    else {
+        return "Codex output is not valid JSON despite --json-schema — refusing to write it (it begins: \(shown(String(text.prefix(200)), 200)))"
+    }
+    guard obj is [String: Any] else {
+        return "Codex output is valid JSON but not a JSON object despite --json-schema — refusing to write it"
+    }
+    return nil
+}
+
+// The request body. With no images the user message is exactly one input_text item, as before #87;
+// with no schema `text` is exactly {verbosity: medium}, as before #92.
 func buildRequestBody(prompt: String, model: String, effort: String, serviceTier: String,
-                      instructions: String, images: [[String: Any]]) -> [String: Any] {
+                      instructions: String, images: [[String: Any]],
+                      jsonSchema: String? = nil) -> [String: Any] {
     var body: [String: Any] = [
         "model": model,
         "store": false,
@@ -441,6 +613,10 @@ func buildRequestBody(prompt: String, model: String, effort: String, serviceTier
         "parallel_tool_calls": true,
         "reasoning": ["effort": effort, "summary": "auto"],
     ]
+    if jsonSchema != nil {   // the schema text itself is spliced in by serializeRequestBody()
+        body["text"] = ["verbosity": "medium",
+                        "format": ["type": "json_schema", "name": JSON_SCHEMA_NAME, "schema": JSON_SCHEMA_SLOT, "strict": true]]
+    }
     // Translate legacy/friendly names to backend wire values.
     // Mirrors codex-rs ServiceTier::request_value(): Fast→priority, Flex→flex.
     // Backend rejects "fast" with HTTP 400; codex CLI does this translation internally.
@@ -458,7 +634,7 @@ func buildRequestBody(prompt: String, model: String, effort: String, serviceTier
 
 func streamCodex(prompt: String, outputFile: String, model: String, effort: String,
                  serviceTier: String, maxTime: Int, instructions: String,
-                 images: [[String: Any]] = []) throws {
+                 images: [[String: Any]] = [], jsonSchema: String? = nil) throws {
     var auth = try loadAuthRaw()
     try refreshIfNeeded(&auth)
     guard let tokens = auth["tokens"] as? [String: Any],
@@ -468,7 +644,7 @@ func streamCodex(prompt: String, outputFile: String, model: String, effort: Stri
     let accountId = (tokens["account_id"] as? String) ?? ""
 
     let body = buildRequestBody(prompt: prompt, model: model, effort: effort, serviceTier: serviceTier,
-                                instructions: instructions, images: images)
+                                instructions: instructions, images: images, jsonSchema: jsonSchema)
 
     var req = URLRequest(url: CODEX_URL, timeoutInterval: TimeInterval(maxTime))
     req.httpMethod = "POST"
@@ -478,7 +654,7 @@ func streamCodex(prompt: String, outputFile: String, model: String, effort: Stri
     req.setValue("codex_cli_rs", forHTTPHeaderField: "originator")
     req.setValue(accountId, forHTTPHeaderField: "chatgpt-account-id")
     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-    req.httpBody = try JSONSerialization.data(withJSONObject: body)
+    req.httpBody = try serializeRequestBody(body, jsonSchema: jsonSchema)
 
     let collector = StreamCollector()
     let config = URLSessionConfiguration.default
@@ -495,6 +671,18 @@ func streamCodex(prompt: String, outputFile: String, model: String, effort: Stri
                       userInfo: [NSLocalizedDescriptionKey: "Hard timeout after \(maxTime)s"])
     }
     if let err = collector.streamError { throw err }
+    try finalizeOutput(collector, outputFile: outputFile, structured: jsonSchema != nil)
+}
+
+// What happens after the stream ends, shared by a live call and `--_selftest-stream` (#92).
+func finalizeOutput(_ collector: StreamCollector, outputFile: String, structured: Bool) throws {
+    // #92: a --json-schema caller is about to parse the file as JSON, so a refusal, a truncated
+    // response or text that does not parse must fail here instead of being written.
+    if structured, let why = structuredOutputProblem(text: collector.accumulated, refusal: collector.refusal,
+                                                     terminalStatus: collector.terminalStatus,
+                                                     incompleteReason: collector.incompleteReason) {
+        throw NSError(domain: "codex-call", code: 422, userInfo: [NSLocalizedDescriptionKey: why])
+    }
 
     // Fail-closed on empty output: a 200 stream with no text deltas (model emitted only reasoning,
     // an aborted stream before the first delta, etc.) would otherwise write an empty file and exit 0.
@@ -976,6 +1164,14 @@ func runWorker(id: String) -> Never {
         catch { log("worker: could not write status: \(error.localizedDescription)") }   // R4-3b
         exit(0)
     }
+    // #92: a schema the worker cannot read must not turn into a request without one — the caller would
+    // get free text back and parse it as JSON. Checked before the selftest branch so bats can reach it.
+    var jsonSchema: String? = nil
+    if let raw = meta["json_schema"] {
+        guard let s = raw as? String, jsonObjectText(Data(s.utf8)).text != nil
+        else { finish("1 meta.json json_schema is not a JSON object") }
+        jsonSchema = s
+    }
     if let s = meta["selftest_sleep"] as? Int {   // test hook: same path, no HTTP
         if meta["selftest_ignore_term"] as? Bool == true {
             // round 7 R7-M05 hook: outlive SIGTERM. Round 10 L9-1: instead of SIG_IGN, leave a
@@ -1006,7 +1202,8 @@ func runWorker(id: String) -> Never {
                         effort: meta["effort"] as? String ?? "xhigh",
                         serviceTier: meta["service_tier"] as? String ?? "",
                         maxTime: meta["max_time"] as? Int ?? 600,
-                        instructions: meta["instructions"] as? String ?? "")
+                        instructions: meta["instructions"] as? String ?? "",
+                        jsonSchema: jsonSchema)
         finish("0")
     } catch let e as NSError {
         finish(statusToken(for: e))   // R3-L3 / R4-L1: token by (domain, code), see statusToken
@@ -1276,7 +1473,7 @@ func gcStaleRuns(olderThan: TimeInterval = GC_AGE_SECONDS) {
     }
 }
 
-func doDetach(_ a: Args, prompt: String) -> Never {
+func doDetach(_ a: Args, prompt: String, jsonSchema: String? = nil) -> Never {
     let id = newRunId()
     let dir = runDir(id)
     do {
@@ -1294,6 +1491,9 @@ func doDetach(_ a: Args, prompt: String) -> Never {
             "model": a.model, "effort": a.effort, "service_tier": a.serviceTier,
             "instructions": a.instructions,
         ]
+        // #92: unlike images, the schema is small enough to travel in meta.json, so --detach supports it.
+        // It travels as TEXT, so the worker sends the same property order the caller wrote.
+        if let s = jsonSchema { meta["json_schema"] = s }
         if let s = a.selftestSleep {
             meta["selftest_sleep"] = s; meta["selftest_fail"] = a.selftestFail
             meta["selftest_ignore_term"] = a.selftestIgnoreTerm
@@ -1397,7 +1597,11 @@ struct Args {
     var promptFile: String?
     var prompt: String?
     var images: [String] = []             // --image FILE, repeatable (#87); synchronous mode only
+    var jsonSchema: String?               // --json-schema FILE (#92); synchronous or --detach
     var selftestPayload = false           // hidden test hook (#87): print the request body, send nothing
+    var selftestStream: String?           // hidden test hook (#92): replay an SSE capture, send nothing
+    var selftestCuts: String?             // hidden test hook (#28): split the replayed capture at byte offsets
+    var selftestEnd: String?              // hidden test hook (#28): how the replayed stream ends — clean | timeout
     var selftestErrorExtract: String?   // hidden test hook (#25); see --selftest-error-extract
     var selftestClassify: (String, Int)?  // hidden test hook (R4-L1): --_selftest-classify DOMAIN CODE
     var selftestPrelockSleep: Int?        // hidden test hook (Codex R4 #3): worker sleeps BEFORE locking
@@ -1424,9 +1628,24 @@ func parseArgs() -> Args {
         case "--instructions": a.instructions = next()
         case "--prompt-file": a.promptFile = next()
         case "--image": a.images.append(next())
+        case "--json-schema":
+            // Not repeatable: one response has one shape. Keeping the last one silently is the #80 kind of bug.
+            if a.jsonSchema != nil { die("--json-schema given more than once — give it once") }
+            a.jsonSchema = next()
         // Hidden test hook (#87): prints the request body that would be sent (sorted-key JSON) and
         // exits 0 — no auth read, no HTTP. Same reason as --selftest-error-extract below.
         case "--_selftest-payload": a.selftestPayload = true
+        // Hidden test hook (#92): replays an SSE capture through the same ingest() / finalizeOutput() as a
+        // live stream and exits — no auth read, no HTTP. The post-stream checks are otherwise unreachable
+        // from bats for the same reason as above.
+        case "--_selftest-stream": a.selftestStream = next()
+        // Hidden test hook (#28), only with --_selftest-stream: "N,N,..." splits the capture at those byte
+        // offsets before replaying it; "all" replays it once per possible single cut, in-process, and
+        // dies naming the first offset whose result differs from the uncut replay.
+        case "--_selftest-cuts": a.selftestCuts = next()
+        // Hidden test hook (#28), only with --_selftest-stream: "timeout" ends the replay with the same
+        // NSURLErrorTimedOut a live stream gets, so the "no flush on a transport error" rule is testable.
+        case "--_selftest-end": a.selftestEnd = next()
         // Hidden test hook (#25) — deliberately absent from --help. Feeds one SSE
         // event payload through extractErrorMessage and prints the result; sends no
         // HTTP. Exists because CODEX_URL is a hardcoded constant with no injection
@@ -1453,13 +1672,21 @@ func parseArgs() -> Args {
             Usage:
               codex-call --output FILE [--model gpt-5.6-sol] [--effort xhigh]
                          [--service-tier ""] [--max-time 600]
-                         [--instructions TEXT] [--image FILE]...
+                         [--instructions TEXT] [--image FILE]... [--json-schema FILE]
                          [--prompt-file FILE | PROMPT]
 
             --image FILE   attach an image (repeatable; synchronous mode only). PNG, JPEG, WebP
                            or GIF judged by the file header; over 20 MB is refused; a longer
                            side over 2048 px is downscaled to 2048. Any bad image fails the
                            whole call before anything is sent.
+
+            --json-schema FILE
+                           constrain the reply to this JSON Schema (strict structured output;
+                           also with --detach). The file must be a JSON object and is sent as
+                           written, property order included; the backend rejects schemas that
+                           break strict-mode rules. Only a completed reply that is a JSON object
+                           is written: a refusal, a truncated or unfinished reply, or anything
+                           else exits non-zero and writes nothing.
 
             Background mode (#37 — contract: references/codex-call-contract.md):
               codex-call --detach [--output FILE] [same flags] [--prompt-file FILE | PROMPT]
@@ -1523,7 +1750,14 @@ if modes > 1 { die("choose exactly one of --detach / --poll / --abort / --force-
 if !a.images.isEmpty && modes > 0 {
     die("--image is only supported in synchronous mode (not with --detach / --poll / --abort / --force-reap)")
 }
+// #92: a schema belongs to a request. --poll / --abort / --force-reap send none, so it would be ignored.
+if a.jsonSchema != nil && (a.workerId != nil || a.pollId != nil || a.abortId != nil || a.forceReapId != nil) {
+    die("--json-schema is only supported for a new request (synchronous or --detach), not with --poll / --abort / --force-reap")
+}
 if a.selftestPayload && modes > 0 { die("--_selftest-payload is only supported in synchronous mode") }
+if a.selftestStream != nil && modes > 0 { die("--_selftest-stream is only supported in synchronous mode") }
+if a.selftestCuts != nil && a.selftestStream == nil { die("--_selftest-cuts requires --_selftest-stream") }
+if a.selftestEnd != nil && a.selftestStream == nil { die("--_selftest-end requires --_selftest-stream") }
 if a.selftestSleep != nil && !a.detach { die("--_selftest-sleep requires --detach") }
 // R3-L9: the test-only grace override must not be reachable from a production detach.
 if a.selftestGrace != nil && a.selftestSleep == nil { die("--_selftest-grace requires --_selftest-sleep") }
@@ -1575,7 +1809,11 @@ if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
     die("empty prompt")
 }
 
-if a.detach { doDetach(a, prompt: prompt) }   // validated synchronously above; never returns
+// #92: read and check the schema here — before --detach creates a run and before auth is read — so a bad
+// file fails synchronously with nothing created and nothing sent.
+let jsonSchema = a.jsonSchema.map(loadJsonSchema)
+
+if a.detach { doDetach(a, prompt: prompt, jsonSchema: jsonSchema) }   // validated synchronously above; never returns
 
 let output = a.output!   // guaranteed above for the synchronous path
 
@@ -1584,18 +1822,74 @@ let imageInputs = a.images.map(loadImageInput)
 
 if a.selftestPayload {
     let body = buildRequestBody(prompt: prompt, model: a.model, effort: a.effort, serviceTier: a.serviceTier,
-                                instructions: a.instructions, images: imageInputs)
-    guard let json = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
+                                instructions: a.instructions, images: imageInputs, jsonSchema: jsonSchema)
+    guard let json = try? serializeRequestBody(body, jsonSchema: jsonSchema, sortedKeys: true) else {
         die("--_selftest-payload: cannot serialize the request body")
     }
     FileHandle.standardOutput.write(json + Data("\n".utf8))
     exit(0)
 }
 
+if let capture = a.selftestStream {
+    // Bytes, not a String: a String read rejects invalid UTF-8 outright, so the decode path a live
+    // stream takes on a broken byte would be untestable (#28).
+    guard let raw = FileManager.default.contents(atPath: capture) else {
+        die("--_selftest-stream: cannot read \(capture)")
+    }
+    // How the replayed 200 stream ends. "timeout" is the error URLSession hands a live stream when
+    // --max-time expires; anything else is refused rather than read as "clean".
+    let transportError: Error?
+    switch a.selftestEnd ?? "clean" {
+    case "clean": transportError = nil
+    case "timeout": transportError = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                                             userInfo: [NSLocalizedDescriptionKey: "The request timed out."])
+    case let other: die("--_selftest-end: '\(other)' is not one of clean, timeout")
+    }
+    func replay(_ cuts: [Int]) -> StreamCollector {
+        let c = StreamCollector()
+        c.statusCode = 200                       // a capture replays as a 200 stream
+        var start = 0
+        for end in cuts + [raw.count] { c.ingest(raw.subdata(in: start..<end)); start = end }
+        c.complete(transportError: transportError)   // ...ending through the live completion path
+        return c
+    }
+    // What a replay produced, for comparing a cut replay with the uncut one.
+    func outcome(_ c: StreamCollector) -> [String] {
+        [c.accumulated, c.refusal, c.terminalStatus ?? "-", c.incompleteReason ?? "-",
+         c.streamError?.localizedDescription ?? "-"]
+    }
+    var cuts: [Int] = []
+    if let spec = a.selftestCuts {
+        if spec == "all" {
+            let baseline = outcome(replay([]))
+            for off in stride(from: 1, to: raw.count, by: 1) where outcome(replay([off])) != baseline {
+                die("--_selftest-cuts all: a cut at byte \(off) changes the result")
+            }
+        } else {
+            // Refuse anything malformed instead of clamping it: a clamped cut lets a test pass vacuously.
+            for item in spec.split(separator: ",", omittingEmptySubsequences: false) {
+                guard !item.isEmpty, item.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(item) else {
+                    die("--_selftest-cuts: '\(item)' is not a byte offset (expected N,N,... or all)")
+                }
+                guard n >= 1 && n < raw.count else {
+                    die("--_selftest-cuts: \(n) is outside 1..<\(raw.count)")
+                }
+                guard n > (cuts.last ?? 0) else { die("--_selftest-cuts: offsets must be strictly increasing") }
+                cuts.append(n)
+            }
+        }
+    }
+    let collector = replay(cuts)
+    if let err = collector.streamError { die(err.localizedDescription) }
+    do { try finalizeOutput(collector, outputFile: output, structured: jsonSchema != nil) }
+    catch { die(error.localizedDescription) }
+    exit(0)
+}
+
 do {
     try streamCodex(prompt: prompt, outputFile: output, model: a.model, effort: a.effort,
                     serviceTier: a.serviceTier, maxTime: a.maxTime, instructions: a.instructions,
-                    images: imageInputs)
+                    images: imageInputs, jsonSchema: jsonSchema)
 } catch {
     die(error.localizedDescription)
 }

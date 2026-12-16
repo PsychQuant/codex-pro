@@ -1,12 +1,12 @@
 {
   "repository": "https://github.com/PsychQuant/parallel-ai-agents",
   "path": "plugins/parallel-ai-agents/bin/codex-call",
-  "commit": "19564c1567a6110f8ebbafe0ae404984c0ef8745",
-  "blob": "4be7c0428777e1afb139c818e37ec9f84132a30b",
-  "raw_url": "https://raw.githubusercontent.com/PsychQuant/parallel-ai-agents/19564c1567a6110f8ebbafe0ae404984c0ef8745/plugins/parallel-ai-agents/bin/codex-call",
-  "bytes": 93830,
+  "commit": "d6c6ceac3e8c56a98590a0683ec329868d711a64",
+  "blob": "b16b2ef6a378fb42daa6f691482123bca53022ec",
+  "raw_url": "https://raw.githubusercontent.com/PsychQuant/parallel-ai-agents/d6c6ceac3e8c56a98590a0683ec329868d711a64/plugins/parallel-ai-agents/bin/codex-call",
+  "bytes": 112476,
   "mode": "100755",
-  "sha256": "50ab7eb4296ca1b1cccf3b0707a0bd5f6ffe0acce14a9ef4bd31a0caf1a9098d",
+  "sha256": "5743095ff0d738e5023bcc61e17d4ece48610332714634e58554d0139beb6897",
   "license": "MIT",
-  "known_upstream_issues": [28, 35]
+  "known_upstream_issues": [35, 93, 94]
 }

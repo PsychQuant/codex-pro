@@ -63,7 +63,7 @@ rc=$(grep -c 'read-only consumer' "$CONFIG_SKILL")
   || fail "SKILL missing 'read-only consumer' category marker"
 
 # ── (d) v0.1 schema: 4 fields + 4 defaults ──────────────────────
-for field in model effort max_time focus_default; do
+for field in model effort max_time focus_default auth api_key_helper; do
   cnt=$(grep -c "$field" "$CONFIG_SKILL")
   [ "$cnt" -ge 1 ] && pass "schema field documented: $field (n=$cnt)" \
     || fail "schema field missing: $field"
@@ -98,42 +98,60 @@ done
 #  scanning the whole SKILL.md would false-positive.)
 
 # ══════════════════════════════════════════════════════════════════
-# Behavioral section — extract the real resolver from SKILL.md and run
-# it against 5 profile states using fake HOME + fake project cwd.
+# Behavioral section — run the SKILL's own Step 4 block (the shared
+# resolver, #18) against profile states using a fake HOME + fake cwd.
 # ══════════════════════════════════════════════════════════════════
 
-# Extract the inline python3 resolver block (the one wrapped in `python3 - <<'PY'`)
-RESOLVER=$(mktemp)
-python3 - "$CONFIG_SKILL" "$RESOLVER" <<'PY'
+RESOLVER_PY="$REPO_ROOT/plugins/codex-pro/references/resolve_profile.py"
+assert_file "$RESOLVER_PY" "shared profile resolver exists"
+STEP4=$(python3 - "$CONFIG_SKILL" <<'PY'
 import re, sys
 content = open(sys.argv[1]).read()
-m = re.search(r"python3 - <<'PY'\n(.*?)\nPY\n```", content, re.DOTALL)
-if not m:
-    sys.exit("RESOLVER_EXTRACT_FAIL")
-open(sys.argv[2], "w").write(m.group(1))
+sec = re.search(r"## Step 4: Run the shared resolver\n(.*?)\n## Step 5", content, re.DOTALL)
+blocks = re.findall(r"```bash\n(.*?)\n```", sec.group(1), re.DOTALL) if sec else []
+print(blocks[0] if len(blocks) == 1 else "")
 PY
-if [ -s "$RESOLVER" ]; then
-  pass "behavioral: extracted inline python3 resolver from SKILL.md"
+)
+if [ -n "$STEP4" ]; then
+  pass "behavioral: extracted the Step 4 block from SKILL.md"
 else
-  fail "behavioral: could not extract resolver block from SKILL.md"
+  fail "behavioral: could not extract the Step 4 block from SKILL.md"
 fi
+case "$STEP4" in
+  *resolve_profile.py*"--format table"*) pass "Step 4 runs the shared resolver and holds no parser of its own (#18)" ;;
+  *) fail "Step 4 runs the shared resolver and holds no parser of its own (#18)" ;;
+esac
 
-# Extracted resolver must NOT depend on PyYAML (python3 stdlib has no yaml)
-yz=$(grep -c 'yaml.safe_load\|import yaml' "$RESOLVER")
+yz=$(grep -c 'yaml.safe_load\|import yaml' "$RESOLVER_PY")
 assert_eq "0" "$yz" "resolver code does not depend on PyYAML (import yaml absent)"
+wz=$(grep -cE "open\([^)]*['\"][wa]b?['\"]|os\.(remove|unlink|mkdir|makedirs|rename|system)|subprocess" "$RESOLVER_PY")
+assert_eq "0" "$wz" "resolver writes no file and runs no command"
 
-# run_resolver <global_yaml_or_empty> <project_yaml_or_empty> -> sets RESOLVER_OUT
+# five skills call the one resolver; none carries the old inline parser
+for sk in codex-review codex-rescue codex-adversarial-review codex-visual-xval codex-config; do
+  f="$REPO_ROOT/plugins/codex-pro/skills/$sk/SKILL.md"
+  if grep -q 'references/resolve_profile.py' "$f" && ! grep -q 'def parse' "$f"; then
+    pass "$sk resolves the profile through the shared resolver"
+  else
+    fail "$sk resolves the profile through the shared resolver"
+  fi
+done
+
+# run_resolver <global_yaml_or_empty> <project_yaml_or_empty> [subdir] -> sets RESOLVER_OUT, RESOLVER_RC
+# The project fixture is a repository root (it holds .git); [subdir] runs from below it.
 run_resolver() {
-  local global_yaml="$1" project_yaml="$2"
+  local global_yaml="$1" project_yaml="$2" sub="${3:-}"
   local th tp
   th=$(mktemp -d); tp=$(mktemp -d)
+  mkdir -p "$tp/.git" "$tp/$sub"
   if [ -n "$global_yaml" ]; then
     mkdir -p "$th/.codex-pro"; printf '%s' "$global_yaml" > "$th/.codex-pro/profile.yaml"
   fi
   if [ -n "$project_yaml" ]; then
     mkdir -p "$tp/.codex-pro"; printf '%s' "$project_yaml" > "$tp/.codex-pro/profile.yaml"
   fi
-  RESOLVER_OUT=$(cd "$tp" && HOME="$th" python3 "$RESOLVER" 2>&1)
+  RESOLVER_RC=0
+  RESOLVER_OUT=$(cd "$tp/$sub" && HOME="$th" SKILL_DIR="$(dirname "$CONFIG_SKILL")" bash -c "$STEP4" 2>&1) || RESOLVER_RC=$?
   rm -rf "$th" "$tp"
 }
 
@@ -143,10 +161,12 @@ echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-5.6-sol +\| \(default\) +\|' 
   && pass "no-profile: model=gpt-5.6-sol (default)" || fail "no-profile: model row wrong: $RESOLVER_OUT"
 echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 600 +\| \(default\) +\|' \
   && pass "no-profile: max_time=600 (default)" || fail "no-profile: max_time row wrong"
+echo "$RESOLVER_OUT" | grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' \
+  && pass "no-profile: auth=chatgpt (default) (#35)" || fail "no-profile: auth row wrong"
 echo "$RESOLVER_OUT" | grep -q 'Global profile:  ~/.codex-pro/profile.yaml (does not exist)' \
   && pass "no-profile: global file reported as not existing" || fail "no-profile: global existence wrong"
-echo "$RESOLVER_OUT" | grep -q 'Project profile: .codex-pro/profile.yaml (does not exist)' \
-  && pass "no-profile: project file reported as not existing" || fail "no-profile: project existence wrong"
+echo "$RESOLVER_OUT" | grep -q 'Project profile: .codex-pro/profile.yaml (does not exist; looked from the working directory up to ' \
+  && pass "no-profile: project line says where it looked (#19)" || fail "no-profile: project existence wrong"
 
 # ── Scenario 2: global-only {model: gpt-5.0} → model=global, rest default ──
 run_resolver $'model: gpt-5.0\n' ""
@@ -173,22 +193,75 @@ echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 900 +\| project +\|' \
 run_resolver $'model: gpt-5.0\n' $'model: gpt-4.5\n'
 echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-4.5 +\| project +\|' \
   && pass "override: project model wins over global" || fail "override: model row wrong: $RESOLVER_OUT"
+rowcount=$(echo "$RESOLVER_OUT" | grep -cE '^\| (model|effort|max_time|focus_default|auth|api_key_helper) ')
+assert_eq "6" "$rowcount" "exactly 6 schema rows emitted"
 
-# ── Scenario 6 (robustness): malformed YAML + unknown field silently tolerated ──
-run_resolver "" $'this is not valid: : yaml\nfuture_field: foo\nmodel: gpt-5.0\n'
-# malformed lines ignored; model still parsed; unknown field not surfaced as a row
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-5.0 +\| project +\|' \
-  && pass "robustness: valid field parsed despite malformed/unknown lines" || fail "robustness: model row wrong: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -q 'future_field' \
-  && fail "robustness: unknown field leaked into output table" || pass "robustness: unknown field silently ignored"
-rowcount=$(echo "$RESOLVER_OUT" | grep -cE '^\| (model|effort|max_time|focus_default) ')
-assert_eq "4" "$rowcount" "robustness: exactly 4 schema rows emitted"
+# ── Scenario 6 (#19): the project profile is found from a subdirectory ──
+run_resolver "" $'max_time: 1200\n' "plugins/inner"
+echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 1200 +\| project +\|' \
+  && pass "subdirectory: the profile at the repository root applies (#19)" || fail "subdirectory: max_time row wrong: $RESOLVER_OUT"
+echo "$RESOLVER_OUT" | grep -q 'Project profile: ../../.codex-pro/profile.yaml (exists)' \
+  && pass "subdirectory: the file that was found is printed" || fail "subdirectory: found file not printed: $RESOLVER_OUT"
 
-# ── Scenario 7 (type coercion): max_time non-int → falls back to default ──
-run_resolver "" $'max_time: abc\n'
-echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 600 +\| \(default\) +\|' \
-  && pass "type-coercion: max_time=abc falls back to 600 (default)" || fail "type-coercion: max_time row wrong: $RESOLVER_OUT"
+# ── Scenario 7 (#18): strict parsing stops, names layer, file and line ──
+strict() {   # strict <label> <project yaml> <expected text>
+  run_resolver "" "$2"
+  if [ "$RESOLVER_RC" -eq 3 ] && printf '%s' "$RESOLVER_OUT" | grep -q 'error=profile_invalid layer=project file=.codex-pro/profile.yaml' \
+     && printf '%s' "$RESOLVER_OUT" | grep -qF -- "$3" && ! printf '%s' "$RESOLVER_OUT" | grep -q '^| model'; then
+    pass "strict: $1 is refused with file and line, and no table is printed"
+  else
+    fail "strict: $1 (rc=$RESOLVER_RC): $RESOLVER_OUT"
+  fi
+}
+strict "a quoted value" $'model: "fake-model-a"\n' "line=1"
+strict "a comment after a value" $'# ok\nmodel: fake-model-a # pinned\n' "line=2"
+strict "an unknown key" $'model: fake-model-a\nfuture_field: foo\n' "line=2"
+strict "a key set twice" $'model: fake-model-a\nmodel: fake-model-b\n' "line=2"
+strict "a non-integer max_time" $'max_time: abc\n' "line=1"
+strict "a zero max_time" $'max_time: 0\n' "line=1"
+strict "a value holding a separator" $'effort: high|low\n' "line=1"
+strict "an indented line" $'  model: fake-model-a\n' "line=1"
+strict "a line that is not key: value" $'this is not valid: : yaml\n' "line=1"
+strict "an unknown auth value" $'model: fake-model-a\nauth: apikey\n' "line=2"
+run_resolver $'max_time: abc\n' ""
+case "$RESOLVER_OUT" in
+  *"layer=global file=~/.codex-pro/profile.yaml line=1"*) pass "strict: a bad global profile is named as the global layer" ;;
+  *) fail "strict: a bad global profile is named as the global layer: $RESOLVER_OUT" ;;
+esac
+run_resolver "" $'\n# a comment\n\nmodel: fake-model-a\nfocus_default:\n'
+echo "$RESOLVER_OUT" | grep -qE '^\| model +\| fake-model-a +\| project +\|' \
+  && pass "strict: blank lines, whole-line comments and an empty focus_default are accepted" \
+  || fail "strict: valid file refused: $RESOLVER_OUT"
 
-rm -f "$RESOLVER"
+# ── Scenario 8 (#35): auth is global-only and never switches by itself ──
+run_resolver $'auth: api-key\napi_key_helper: print-my-key --quiet\n' ""
+echo "$RESOLVER_OUT" | grep -qE '^\| auth +\| api-key +\| global +\|' \
+  && pass "auth: api-key in the global profile is the route" || fail "auth: global route wrong: $RESOLVER_OUT"
+run_resolver "" $'auth: api-key\n'
+echo "$RESOLVER_OUT" | grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' \
+  && pass "auth: a project profile cannot select the route" || fail "auth: project route was used: $RESOLVER_OUT"
+echo "$RESOLVER_OUT" | grep -q '^Notice: `auth` in the project profile' \
+  && pass "auth: the ignored project setting is said in one line" || fail "auth: no notice: $RESOLVER_OUT"
+th=$(mktemp -d); tp=$(mktemp -d)
+env_out=$(cd "$tp" && HOME="$th" OPENAI_API_KEY=made-up-key-value CODEX_API_KEY=made-up-key-value python3 "$RESOLVER_PY" --format json 2>&1)
+rm -rf "$th" "$tp"
+case "$env_out" in
+  *made-up-key-value*) fail "auth: an exported key is never printed" ;;
+  *'"auth": "chatgpt"'*) pass "auth: an exported key neither selects the route nor is printed" ;;
+  *) fail "auth: unexpected output with an exported key: $env_out" ;;
+esac
+
+# ── Scenario 9: outside a repository only the working directory is looked at ──
+th=$(mktemp -d); tp=$(mktemp -d); mkdir -p "$tp/.codex-pro" "$tp/child"
+printf 'model: fake-model-a\n' > "$tp/.codex-pro/profile.yaml"
+out=$(cd "$tp/child" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1 | head -1)
+rm -rf "$th" "$tp"
+assert_eq "gpt-5.6-sol" "$out" "outside a repository a profile in a parent directory is not taken"
+
+# ── Scenario 10: the home directory as working directory is one layer, the global one ──
+th=$(mktemp -d); mkdir -p "$th/.codex-pro"; printf 'model: fake-model-a\n' > "$th/.codex-pro/profile.yaml"
+out=$(cd "$th" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1 | sed -n 6p)
+rm -rf "$th"
+assert_eq "global" "$out" "the global profile is not counted a second time as the project layer"
 
 report_summary "config"

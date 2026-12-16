@@ -49,16 +49,22 @@ The static layer at `tests/static.sh` SHALL verify the structural correctness of
 - **AND** the `name` field equals the immediate parent directory basename (e.g., `skills/codex-setup/SKILL.md` has `name: codex-setup`)
 - **AND** the `allowed-tools` field contains `Bash`
 
-#### Scenario: Batch template byte-identical preservation
+#### Scenario: Batch template pinned by hash
 
 - **WHEN** the static layer runs
 - **THEN** `shasum -a 256` on `plugins/codex-pro/skills/codex-batch/references/script-template.sh` produces the hardcoded reference hash
+- **AND** `tests/batch.sh` holds the same hash, so a change to the template has to be made in three places on purpose
 
 ##### Example: reference hash
 
-- **GIVEN** the hardcoded sha256 reference value `746157138caf13436711b92f82af6570843d31c964387aa0b0ccb80c9983c1b0` (recorded during add-batch-skill task 1.2)
+- **GIVEN** the hardcoded sha256 reference value `ecff509b2782686519054d37011e6f7e2f294b8d4eb6e426397693d04e047787` (recorded when the template stopped running user values as shell source, #11 and #38)
 - **WHEN** the static layer reads the bundled template at its current location
 - **THEN** the computed hash equals the reference value byte-for-byte
+
+#### Scenario: Batch scripts treat values as data
+
+- **WHEN** `tests/batch.sh` runs
+- **THEN** it fills the template the way the skill is told to, runs the result against a stand-in for `codex`, and checks that a prompt with `$x$`, backslashes, backticks and command substitutions arrives unchanged, that no command substitution in any value runs, and that an output pattern with a directory part, an invalid chunk id, an output file that is a symbolic link and a missing prompt file each stop the script
 
 #### Scenario: Namespace consistency holds across artifacts
 
@@ -66,6 +72,17 @@ The static layer at `tests/static.sh` SHALL verify the structural correctness of
 - **THEN** the obsolete namespace prefix `/codex-pro-setup` does NOT appear in CLAUDE.md, README.md, or main specs
 - **AND** the obsolete plugin name `codex-pro-setup` does NOT appear in `.claude-plugin/marketplace.json` or `plugins/codex-pro/.claude-plugin/plugin.json`
 - **AND** the canonical namespace `/codex-pro:` appears in CLAUDE.md, README.md, and main specs
+
+<!-- @trace
+source: idd-11-batch-values-as-data
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/skills/codex-batch/references/script-template.sh
+  - plugins/codex-pro/skills/codex-batch/SKILL.md
+  - tests/batch.sh
+  - tests/static.sh
+-->
+
 
 ---
 ### Requirement: Behavioral layer reproduces skill scenarios in isolated environments
@@ -110,7 +127,7 @@ The plugin SHALL ship a manual e2e checklist at `tests/e2e-checklist.md` contain
 ---
 ### Requirement: Native plugin static contract test
 
-The automated suite SHALL include `tests/codex-plugin.sh` in `tests/run.sh`. The test SHALL validate the native manifest with repository-local assertions, validate the self-hosted marketplace entry, compare all three published versions, verify all referenced package paths remain inside the plugin root and exist, verify that the Claude source plugin contributes no root `bin/codex-call` or `bin/codex-pro-call`, verify that the isolated Claude package carries the complete MIT license and vendored-runtime notice, and run the repository-local schema check `tests/lib/codex_plugin_schema.py` as a release gate. The schema check SHALL implement the field rules of the upstream `openai/skills` file `skills/.system/plugin-creator/references/plugin-json-spec.md` pinned at commit `e940b8a86138adf03972802b990a1dfc57fcbf09`, and SHALL record that repository, path, commit and the file's sha256 in its source. The schema check SHALL exit 0 when both manifests conform; 1 when any rule is violated, printing each violated field (a field name that is not a plain identifier printed JSON-escaped), including a manifest that is valid JSON but not an object; 2 when a manifest is missing, unreadable, or is not strict UTF-8 JSON (NaN, Infinity, a repeated key, or nesting deeper than the parser allows); 3 on an unexpected internal error; and 64 on a usage error. The test SHALL NOT consult the Codex plugin-creator validator, and SHALL fail rather than skip when the schema check file is missing or exits non-zero. The release gate SHALL add exactly one failure to the test's failure count when the check fails or is missing, and the test SHALL show that in-process. The test SHALL check that the case table in this requirement lists exactly the cases it runs.
+The automated suite SHALL include `tests/codex-plugin.sh` in `tests/run.sh`. The test SHALL validate the native manifest with repository-local assertions, validate the self-hosted marketplace entry, compare all three published versions, verify all referenced package paths remain inside the plugin root and exist, verify that the Claude source plugin contributes no root `bin/codex-call` or `bin/codex-pro-call`, verify that the isolated Claude package carries the complete MIT license and vendored-runtime notice, and run the repository-local schema check `tests/lib/codex_plugin_schema.py` as a release gate. The schema check SHALL implement the field rules of the upstream `openai/skills` file `skills/.system/plugin-creator/references/plugin-json-spec.md` pinned at commit `e940b8a86138adf03972802b990a1dfc57fcbf09`, and SHALL record that repository, path, commit and the file's sha256 in its source. The schema check SHALL exit 0 when both manifests conform; 1 when any rule is violated, printing each violated field (a field name that is not a plain identifier printed JSON-escaped), including a manifest that is valid JSON but not an object; 2 when a manifest is missing, unreadable, or is not strict UTF-8 JSON (NaN, Infinity, a repeated key, or nesting deeper than the parser allows); 3 on an unexpected internal error; and 64 on a usage error. The test SHALL NOT consult the Codex plugin-creator validator, and SHALL fail rather than skip when the schema check file is missing or exits non-zero. The release gate SHALL add exactly one failure to the test's failure count when the check fails or is missing, and the test SHALL show that in-process. The test SHALL check that the case table in this requirement lists exactly the cases it runs. The case table SHALL be read strictly: a row without outer pipes, a table split by a blank line, and a header or separator that does not have three cells SHALL each fail the check. The test SHALL check that the gate-accounting table in this requirement lists exactly the checkers it gives to the gate, SHALL show that the gate checks the repository root it is given by running the real check on a broken copy, SHALL generate one wrong-type case for every field of the check's field tables, and SHALL fail when a published manifest holds `[TODO` placeholder text. An empty repository-root argument is a usage error (exit 64).
 
 #### Scenario: Complete native package passes static validation
 
@@ -203,6 +220,9 @@ The automated suite SHALL include `tests/codex-plugin.sh` in `tests/run.sh`. The
 | `market-name-missing` | 1 | `marketplace.json name:` |
 | `market-plugins-missing` | 1 | `marketplace.json plugins:` |
 | `entry-not-object` | 1 | `marketplace.json plugins[0]: must be an object` |
+| `entry-name-missing` | 1 | `plugins[0].name: required` |
+| `entry-source-missing` | 1 | `plugins[0].source: required` |
+| `entry-policy-missing` | 1 | `plugins[0].policy: required` |
 | `plugin-duplicate-key` | 2 | `plugin.json: not JSON` |
 | `plugin-deep-nesting` | 2 | `plugin.json: not JSON` |
 | `plugin-infinity` | 2 | `plugin.json: not JSON` |
@@ -270,7 +290,6 @@ updated: 2026-11-21
 code:
   - tests/codex-plugin.sh
   - tests/lib/codex_plugin_schema.py
-  - tests/run.sh
 -->
 
 <!-- @trace
@@ -279,7 +298,6 @@ updated: 2026-11-22
 code:
   - tests/codex-plugin.sh
   - tests/lib/codex_plugin_schema.py
-  - tests/run.sh
 -->
 
 <!-- @trace
@@ -301,6 +319,14 @@ code:
 <!-- @trace
 source: idd-24-fix5
 updated: 2026-11-22
+code:
+  - tests/codex-plugin.sh
+  - tests/lib/codex_plugin_schema.py
+-->
+
+<!-- @trace
+source: idd-42-schema-check-lows
+updated: 2026-12-16
 code:
   - tests/codex-plugin.sh
   - tests/lib/codex_plugin_schema.py

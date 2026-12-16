@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/static.sh — Layer 1: structural invariants for codex-pro artifacts.
 # Verifies manifest schemas, SKILL.md frontmatter, shell syntax,
-# template byte-identical preservation, and namespace consistency.
+# template sha256 pin, and namespace consistency.
 
 set -uo pipefail
 
@@ -12,7 +12,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/lib/assert.sh"
 
 # Known-good invariants (locked by add-test-scenarios D5)
-BATCH_TEMPLATE_SHA256="f545501897697c9d914d77cda2f19d83a58863904e7fc8fc4055443fb1982b78"
+BATCH_TEMPLATE_SHA256="ecff509b2782686519054d37011e6f7e2f294b8d4eb6e426397693d04e047787"
 PLUGIN_NAME="codex-pro"
 NAMESPACE_PREFIX="/codex-pro:"
 OBSOLETE_NAMESPACE="/codex-pro-setup"
@@ -90,9 +90,126 @@ for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh \
   fi
 done
 
-# ── 4. Batch template byte-identical preservation ───────────────
+# ── 4. Batch template pinned by sha256 ──────────────────────────
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
+
+# ── Model names outside the role registry (#22) ─────────────────
+# roles.yaml is the one place that names a model. Every other name in a tracked file must be
+# on the allow-list (tests/model-literals.allow.json): either a copy of the default role's
+# model, or a frozen name tied to its line. tests/lib/model_literals.py states the rules.
+# This file holds no model name itself: the cases below put theirs together at run time.
+model_names_problems() {
+  # model_names_problems <root> -- prints "status <n>" and then one problem per line.
+  # The file list is git's when <root> is the root of a work tree, and every file otherwise.
+  local root="$1" listing status
+  listing="$(mktemp "${TMPDIR:-/tmp}/codex-pro-static-names.XXXXXX")" || return 1
+  if [ "$(git -C "$root" rev-parse --show-prefix 2>/dev/null; printf x)" = "$(printf '\nx')" ] \
+      && git -C "$root" ls-files -z >"$listing" 2>/dev/null; then
+    :
+  else
+    ( cd "$root" && find . -type f -print0 ) | python3 -c '
+import sys
+data = sys.stdin.buffer.read().split(b"\0")
+sys.stdout.buffer.write(b"\0".join(p[2:] for p in data if p.startswith(b"./")) + b"\0")
+' >"$listing"
+  fi
+  python3 "$SCRIPT_DIR/lib/model_literals.py" --root "$root" <"$listing"
+  status=$?
+  rm -f "$listing"
+  printf 'status %s\n' "$status"
+}
+
+model_names_out="$(model_names_problems "$REPO_ROOT")"
+if [ "$model_names_out" = "status 0" ]; then
+  pass "model names: every name outside roles.yaml is a current mirror or a frozen entry"
+else
+  fail "model names (allow-list: tests/model-literals.allow.json): $(printf '%s' "$model_names_out" | tr '\n' ';')"
+fi
+
+# The check itself, on a made-up tree: a registry whose default is <family>-7.1-test, one
+# listed file and one frozen entry.
+MODEL_NAMES_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-static-names.XXXXXX")"
+model_family="gpt"
+model_default="$model_family-7.1-test"
+model_old="$model_family-7.0"
+model_names_fixture() {
+  # model_names_fixture <name> -- a fresh tree under $MODEL_NAMES_ROOT/<name>; prints its path
+  local root="$MODEL_NAMES_ROOT/$1"
+  mkdir -p "$root/plugins/codex-pro/references" "$root/tests" "$root/docs"
+  printf 'default:\n  model: %s\n  effort: xhigh\n' "$model_default" \
+    >"$root/plugins/codex-pro/references/roles.yaml"
+  printf '{"mirror":[{"path":"docs/listed.md","reason":"case"}],"frozen":[{"path":"docs/listed.md","literal":"%s","anchor":"needed CLI","reason":"case"}]}\n' \
+    "$model_old" >"$root/tests/model-literals.allow.json"
+  printf 'The default is %s.\n| 400 | %s needed CLI 1.2 |\n' "$model_default" "$model_old" \
+    >"$root/docs/listed.md"
+  printf 'no model here\n' >"$root/docs/other.md"
+  printf '%s' "$root"
+}
+model_names_case() {
+  # model_names_case <root> <expected output> <message>
+  local out
+  out="$(model_names_problems "$1")"
+  if [ "$out" = "$2" ]; then
+    pass "$3"
+  else
+    fail "$3 (got: $(printf '%s' "$out" | tr '\n' ';'))"
+  fi
+}
+
+mn_root="$(model_names_fixture clean)"
+model_names_case "$mn_root" "status 0" \
+  "model names: a current mirror and a frozen name with its anchor pass"
+
+mn_root="$(model_names_fixture unlisted)"
+printf 'first line\nrun it on %s xhigh\n' "$(printf '%s' "$model_old" | tr '[:lower:]' '[:upper:]')" \
+  >"$mn_root/docs/other.md"
+model_names_case "$mn_root" \
+  "docs/other.md:2: $model_old is in a file the allow-list does not list
+status 1" \
+  "model names: an upper-case name in an unlisted file is reported with file and line"
+
+mn_root="$(model_names_fixture stale-mirror)"
+printf 'The default is %s.\n| 400 | %s needed CLI 1.2 |\n' "$model_family-6.9" "$model_old" \
+  >"$mn_root/docs/listed.md"
+model_names_case "$mn_root" \
+  "docs/listed.md:1: $model_family-6.9 differs from roles.default.model ($model_default) and no frozen entry matches the line
+status 1" \
+  "model names: a name in a listed file that is not the default is reported"
+
+mn_root="$(model_names_fixture no-anchor)"
+printf 'The default is %s.\n| 400 | %s needed CLI 1.2 |\ntry -m %s\n' \
+  "$model_default" "$model_old" "$model_old" >"$mn_root/docs/listed.md"
+model_names_case "$mn_root" \
+  "docs/listed.md:3: $model_old differs from roles.default.model ($model_default) and no frozen entry matches the line
+status 1" \
+  "model names: a frozen name on a line without its anchor is held to the default"
+
+mn_root="$(model_names_fixture history)"
+mkdir -p "$mn_root/changelog" "$mn_root/openspec/specs" "$mn_root/skills"
+printf 'moved from %s\n' "$model_old" >"$mn_root/CHANGELOG.md"
+printf 'moved from %s\n' "$model_old" >"$mn_root/changelog/0.1.md"
+printf 'moved from %s\n' "$model_old" >"$mn_root/openspec/specs/spec.md"
+printf 'generated copy naming %s\n' "$model_old" >"$mn_root/skills/copy.md"
+printf 'skills/copy.md\n' >"$mn_root/.codex-bundle-files"
+model_names_case "$mn_root" "status 0" \
+  "model names: history files and the generated files of the inventory are not scanned"
+
+mn_root="$(model_names_fixture no-registry)"
+rm -f "$mn_root/plugins/codex-pro/references/roles.yaml"
+model_names_case "$mn_root" \
+  "the role registry could not be read: FileNotFoundError
+status 2" \
+  "model names: a missing registry is an error, not a pass"
+
+mn_root="$(model_names_fixture bad-allow)"
+printf '{"mirror":[{"path":"docs/listed.md"}]}\n' >"$mn_root/tests/model-literals.allow.json"
+model_names_case "$mn_root" \
+  'a mirror entry needs a path and a reason: {"path": "docs/listed.md"}
+status 2' \
+  "model names: an allow-list entry without a reason is an error"
+
+rm -rf "$MODEL_NAMES_ROOT"
 
 # ── 5. Namespace consistency ────────────────────────────────────
 # Check no obsolete namespace appears in user-facing artifacts
@@ -175,8 +292,33 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
   fi
 done
 
+# ── IDD run paths (#33, #39): ignored by the tracked .gitignore, not only per clone ──
+# A throwaway repository that holds only this .gitignore stands for a fresh clone: it has no
+# .git/info/exclude entry, and `check-ignore -v` names the file whose rule matched.
+gitignore_probe=$(mktemp -d)
+if git init -q "$gitignore_probe" >/dev/null 2>&1 \
+    && cp "$REPO_ROOT/.gitignore" "$gitignore_probe/.gitignore"; then
+  for idd_path in \
+      .claude/.idd/local.json \
+      .claude/.idd/state/run.json \
+      .claude/.idd/tree-lock \
+      .claude/worktrees/run/file; do
+    gitignore_rule=$(git -C "$gitignore_probe" check-ignore -v -- "$idd_path" 2>/dev/null || true)
+    case "$gitignore_rule" in
+      .gitignore:*) pass ".gitignore ignores $idd_path" ;;
+      *) fail ".gitignore ignores $idd_path (no rule in the tracked .gitignore matched)" ;;
+    esac
+  done
+else
+  fail "could not build the throwaway repository for the .gitignore check"
+fi
+rm -rf -- "$gitignore_probe"
+
 # ── Role registry (#20): the one place that names a model per kind of request ──
-role_check=$(python3 - "$REPO_ROOT/plugins/codex-pro/references" <<'ROLES'
+# role_registry_check <references-dir> — prints one line per check: "ok", or what is wrong.
+# When the registry cannot be read at all it prints nothing.
+role_registry_check() {
+  python3 - "$1" <<'ROLES'
 import json, os, re, sys
 root = sys.argv[1]
 path = os.path.join(root, "roles.yaml")
@@ -189,8 +331,15 @@ for line in open(path, encoding="utf-8"):
     top = re.fullmatch(r"([a-z][a-z-]*):\s*", line.rstrip("\n"))
     field = re.fullmatch(r"  ([a-z_]+): (\S+)\s*", line.rstrip("\n"))
     if top:
-        current = roles.setdefault(top.group(1), {})
+        # A role name appears once, and a field appears once in a role (contract section 5, #34).
+        # A repeat is almost always an editing mistake, and readers disagree on which copy wins.
+        if top.group(1) in roles:
+            print("role %s appears twice" % top.group(1)); sys.exit(0)
+        role_name = top.group(1)
+        current = roles.setdefault(role_name, {})
     elif field and current is not None:
+        if field.group(1) in current:
+            print("%s.%s appears twice" % (role_name, field.group(1))); sys.exit(0)
         current[field.group(1)] = field.group(2)
     else:
         print("cannot read line: %r" % line); sys.exit(0)
@@ -205,32 +354,127 @@ for key in ("model", "effort", "service_tier"):
 print("; ".join(problems) or "ok")
 # Second line (#32): proof-hard-ultrafast is proof-hard on the Ultrafast tier — the same model
 # and effort, a different service_tier. When proof-hard moves to another model, this fails
-# until the fast variant moves with it.
-fast, base = roles.get("proof-hard-ultrafast", {}), roles.get("proof-hard", {})
-fast_problems = []
+# until this role moves with it.
+ultra, base = roles.get("proof-hard-ultrafast", {}), roles.get("proof-hard", {})
+ultra_problems = []
 for key in ("model", "effort", "service_tier"):
-    if not fast.get(key):
-        fast_problems.append("proof-hard-ultrafast has no %s" % key)
-if fast.get("service_tier") not in (None, "ultrafast"):
-    fast_problems.append("proof-hard-ultrafast.service_tier is %s, not ultrafast" % fast["service_tier"])
+    if not ultra.get(key):
+        ultra_problems.append("proof-hard-ultrafast has no %s" % key)
+if ultra.get("service_tier") not in (None, "ultrafast"):
+    ultra_problems.append("proof-hard-ultrafast.service_tier is %s, not ultrafast" % ultra["service_tier"])
 for key in ("model", "effort"):
-    if fast.get(key) and fast[key] != base.get(key):
-        fast_problems.append("proof-hard-ultrafast.%s differs from proof-hard" % key)
-print("; ".join(fast_problems) or "ok")
+    if ultra.get(key) and ultra[key] != base.get(key):
+        ultra_problems.append("proof-hard-ultrafast.%s differs from proof-hard" % key)
+print("; ".join(ultra_problems) or "ok")
 ROLES
-)
+}
+# The message of each check when it does not pass. An empty line means the Python block stopped
+# before printing it: the registry could not be read, or an earlier line already reported why.
+role_base_message() {
+  printf 'roles.yaml: %s' "${1:-the registry could not be read}"
+}
+# role_ultra_message <second line> <first line> — when the second line is empty, the first line
+# tells why: empty too when the registry could not be read, otherwise the first check found a
+# problem (such as a repeated role or field) and stopped before the second check.
+role_ultra_message() {
+  if [ -n "$1" ]; then
+    printf 'roles.yaml: %s' "$1"
+  elif [ -n "$2" ]; then
+    printf 'roles.yaml: %s' "proof-hard-ultrafast was not checked (the first check stopped early)"
+  else
+    printf 'roles.yaml: %s' "proof-hard-ultrafast was not checked (the registry could not be read)"
+  fi
+}
+role_check=$(role_registry_check "$REPO_ROOT/plugins/codex-pro/references")
 role_check_base=$(printf '%s\n' "$role_check" | sed -n '1p')
-role_check_fast=$(printf '%s\n' "$role_check" | sed -n '2p')
+role_check_ultra=$(printf '%s\n' "$role_check" | sed -n '2p')
 if [ "$role_check_base" = "ok" ]; then
   pass "roles.yaml: default equals defaults.json, proof-hard names model, effort and service_tier"
 else
-  fail "roles.yaml: $role_check_base"
+  fail "$(role_base_message "$role_check_base")"
 fi
-if [ "$role_check_fast" = "ok" ]; then
+if [ "$role_check_ultra" = "ok" ]; then
   pass "roles.yaml: proof-hard-ultrafast is proof-hard on the ultrafast tier (same model and effort)"
 else
-  fail "roles.yaml: ${role_check_fast:-proof-hard-ultrafast was not checked (the registry could not be read)}"
+  fail "$(role_ultra_message "$role_check_ultra" "$role_check_base")"
 fi
+
+# Rejections of the role check (#34). Each mutation is applied to a copy of the registry, the
+# first check is seen failing with its message, and the copy is discarded.
+role_fixture_root=$(mktemp -d)
+# role_mutation_message <name> [second] — copy the registry to a fresh directory, run the
+# function `mutate_registry` on the copy, and print the message the first check would fail with
+# ("passed" when it would pass). With `second`, print the second check's message instead.
+role_mutation_message() {
+  local dir="$role_fixture_root/$1" check first second
+  mkdir -p "$dir"
+  cp "$REPO_ROOT/plugins/codex-pro/references/roles.yaml" \
+    "$REPO_ROOT/plugins/codex-pro/references/defaults.json" "$dir/" || return 1
+  mutate_registry "$dir" || return 1
+  check=$(role_registry_check "$dir" 2>/dev/null)
+  first=$(printf '%s\n' "$check" | sed -n '1p')
+  second=$(printf '%s\n' "$check" | sed -n '2p')
+  if [ "${2:-}" = "second" ]; then
+    if [ "$second" = "ok" ]; then
+      printf 'passed'
+    else
+      role_ultra_message "$second" "$first"
+    fi
+  elif [ "$first" = "ok" ]; then
+    printf 'passed'
+  else
+    role_base_message "$first"
+  fi
+}
+
+mutate_registry() { :; }
+assert_eq "passed" "$(role_mutation_message unchanged)" \
+  "roles.yaml: an unchanged copy of the registry passes the first check"
+
+mutate_registry() {
+  printf '\nproof-hard:\n  model: other-model\n  effort: low\n  service_tier: fast\n' >> "$1/roles.yaml"
+}
+assert_eq "roles.yaml: role proof-hard appears twice" "$(role_mutation_message repeated-role)" \
+  "roles.yaml: a role name written a second time is rejected by name"
+assert_eq "roles.yaml: proof-hard-ultrafast was not checked (the first check stopped early)" \
+  "$(role_mutation_message repeated-role-second second)" \
+  "roles.yaml: after a repeated role the second check says the first check stopped early"
+
+mutate_registry() {
+  python3 - "$1/roles.yaml" <<'MUTATE'
+import sys
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().split("\n")
+at = lines.index("proof-hard:") + 1
+lines.insert(at + 1, "  model: other-model")
+open(path, "w", encoding="utf-8").write("\n".join(lines))
+MUTATE
+}
+assert_eq "roles.yaml: proof-hard.model appears twice" "$(role_mutation_message repeated-field)" \
+  "roles.yaml: a field written a second time in one role is rejected by name"
+
+mutate_registry() { rm -f -- "$1/roles.yaml" && mkdir "$1/roles.yaml"; }
+assert_eq "roles.yaml: the registry could not be read" "$(role_mutation_message not-a-file)" \
+  "roles.yaml: a registry that cannot be opened is reported as unreadable"
+assert_eq "roles.yaml: proof-hard-ultrafast was not checked (the registry could not be read)" \
+  "$(role_mutation_message not-a-file-second second)" \
+  "roles.yaml: after an unreadable registry the second check says the registry could not be read"
+
+mutate_registry() { rm -f -- "$1/defaults.json"; }
+assert_eq "roles.yaml: the registry could not be read" "$(role_mutation_message no-defaults)" \
+  "roles.yaml: a missing defaults.json is reported as unreadable"
+
+mutate_registry() { chmod 000 "$1/roles.yaml"; }
+if [ "$(id -u)" -eq 0 ]; then
+  skip "roles.yaml: a registry without read permission is reported as unreadable" \
+    "the superuser can read a file of mode 000"
+else
+  assert_eq "roles.yaml: the registry could not be read" "$(role_mutation_message no-permission)" \
+    "roles.yaml: a registry without read permission is reported as unreadable"
+fi
+unset -f mutate_registry
+chmod -R u+rwX "$role_fixture_root" 2>/dev/null
+rm -rf -- "$role_fixture_root"
 
 # ── Summary ─────────────────────────────────────────────────────
 report_summary "static"

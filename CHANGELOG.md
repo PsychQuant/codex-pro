@@ -6,6 +6,104 @@ Issue: [#24](https://github.com/PsychQuant/codex-pro/issues/24)
 
 - `tests/codex-plugin.sh` 不再呼叫 Codex 的 plugin-creator validator（Codex CLI 已不附帶，上游 `openai/skills` 的歷史裡也沒有這支腳本），改用 repo 自帶的 `tests/lib/codex_plugin_schema.py`。規則依上游 `skills/.system/plugin-creator/references/plugin-json-spec.md`，釘在 commit `e940b8a86138adf03972802b990a1dfc57fcbf09`，來源 commit 與檔案 sha256 記在檢查裡；文件沒描述的欄位一律失敗，檢查檔不存在時測試失敗、不跳過。67 個負向案例（58 個違規、9 個缺檔、讀不到或不是 JSON）與 2 個邊界正向案例（128 字的 prompt、含 prerelease 與 build 的版本）逐條釘住每一條規則；gate 的失敗是否計入結束碼由同一支測試直接檢查，spec 的案例表也由測試確認與案例清單一致。結束碼：0 通過、1 違規（非一般識別字的欄位名稱以 JSON 跳脫印出）、2 缺檔或不是嚴格的 UTF-8 JSON（含 NaN、Infinity、重複的 key、過深巢狀）、3 未預期的內部錯誤、64 用法錯誤。上游檔案所在的 skill 目錄是 Apache-2.0；這裡把規則寫成程式，不複製檔案。`openspec/specs/codex-native-plugin` 的 manifest requirement 也改成這個檢查，版本不再寫死。`bash tests/run.sh` 在乾淨的 `main` 上恢復全綠。
 
+Issue: [#14](https://github.com/PsychQuant/codex-pro/issues/14)
+
+- `scripts/generate-codex-skills.sh` 刪掉前一版 inventory 有、這一版沒有的檔案之後，會沿該檔的路徑往上收回因此變空的目錄。此前整個 skill 從 manifest 退休時，`skills/<退休的 skill>/` 會留成空目錄，之後每一次 parity 測試都因為 skill 目錄多出一個而失敗。只用 `rmdir`：目錄裡還有別的檔案（包含使用者自己放的）就保留；`skills/`、`references/`、`bin/` 本身不刪；路徑上有 symlink 就不動。
+
+Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
+
+- 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。
+- `tests/static.sh` 的角色表檢查遇到重複的角色或欄位會失敗並指名（`role <name> appears twice`、`<role>.<field> appears twice`）；讀不到角色表或 `defaults.json` 時印出 `roles.yaml: the registry could not be read`，不再是冒號後空白的訊息。第二項檢查（`proof-hard-ultrafast`）沒有跑到時，訊息分別寫明是讀不到角色表，或是第一項檢查已提早停下。
+
+Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
+
+- `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
+- 新增模型名稱檢查（`tests/lib/model_literals.py`，由 `tests/static.sh` 執行）：`roles.yaml` 以外，已追蹤檔案裡的每個模型名稱都要列在 `tests/model-literals.allow.json`。清單分兩類，各自一份：`mirror` 是可以出現模型名稱的檔案，裡面的名稱必須等於 `roles.default.model`；`frozen` 是不跟著預設值走的名稱（釘住來源的 runtime、測試裡虛構的值、過去執行的紀錄），每一筆要有同一行上的錨點文字與理由，沒有錨點的同名字串仍然照 `mirror` 檢查。比對不分大小寫。`CHANGELOG.md`、`changelog/`、`openspec/` 與兩份 inventory 列出的產生檔不掃。之後 `default` 換代時，這個檢查會失敗到每一處都更新為止。
+
+Issue: [#42](https://github.com/PsychQuant/codex-pro/issues/42)
+
+- 釘選 schema 檢查的九項低優先修正：案例表讀取器嚴格化（沒有外側 `|` 的列、被空行切開的表、欄數不對的表頭或分隔線都會失敗）；空的 repo-root 引數回 64；gate 計數表與測試的 stub 清單比對；gate 以真的檢查對壞掉的副本驗證它確實檢查收到的目錄；補上 marketplace entry 缺 `name`／`source`／`policy` 三個案例，並由檢查自己的欄位表為每個欄位產生一個型別錯誤案例（43 個）；兩份 manifest 不得含 `[TODO` placeholder（上游文件沒有這條規則，所以放在 `tests/codex-plugin.sh`，不放進 schema 檢查）；import 探測不再留下 `__pycache__`；重複 key 的訊息改用 JSON 跳脫。上一筆 #24 的「逐條釘住每一條規則」到這裡才成立。
+
+Issue: [#11](https://github.com/PsychQuant/codex-pro/issues/11)、[#38](https://github.com/PsychQuant/codex-pro/issues/38)
+
+- **安全性修正（`codex-batch`）**：產生出的 batch script 不再把使用者提供的值當成 shell 原始碼。此前輸出檔名 pattern 經 `eval echo` 展開、prompt 放在未加引號的 heredoc 裡，pattern 或 prompt 裡的 `$(...)` 會在執行 script 時被執行，pattern 也能把輸出寫到輸出目錄之外；LaTeX prompt 裡的 `$x$` 與反斜線則會被 shell 改寫後才送給 Codex。現在每個值都以單引號填入，prompt 改放在 script 旁的 `prompt-template.txt`，只有 `${ch}` 與 `${chunk_name}` 兩個字面 token 會被替換；輸出檔名必須是不含 `/` 的檔名，chunk id 只接受字母、數字、點、底線、連字號，兩者都在任何 chunk 開始前檢查。
+- **使用上的改變**：skill 現在在輸出目錄寫兩個檔（`generate.sh` 與 `prompt-template.txt`）。輸出檔名 pattern 不能再帶子目錄（要放子目錄就把輸出目錄設成那個子目錄）。舊版產生的 `generate.sh` 不受影響，但仍帶有上述問題，建議重新產生。
+- template 不再用 `declare -A`，產生出的 script 可以在 macOS 內建的 bash 3.2 執行。「與上游 byte-identical」的條文改寫為「由本 repo 維護、以 sha256 釘住」。
+
+Issue: [#29](https://github.com/PsychQuant/codex-pro/issues/29)
+
+- 自帶的 `codex-call` 換成上游 `PsychQuant/parallel-ai-agents` commit `d6c6ceac3e8c56a98590a0683ec329868d711a64`（2.25.1）的逐位元快照。新增 `--json-schema FILE`（回覆格式鎖在 API 層），並帶進 SSE 以位元組分幀、最後一個未結束的事件也會送出的修正（上游 #28，CJK 內容在 chunk 邊界被切壞的問題）。provenance、三份 wrapper 的 `EXPECTED_SHA256`、兩份 `THIRD_PARTY_NOTICES.md` 與 README 的已知限制一併更新：上游 #28 移除，新增 #93、#94（`--json-schema` 的拒答與 schema 大小限制），#35 保留。
+- `tests/codex-runtime.sh` 的已知問題清單改為 `35,93,94`，並檢查每一份快照的說明文字列出 `--json-schema FILE`、`--detach`、`--poll`、`--abort`。
+- 這次在 Linux 容器裡換檔，只做了靜態檢查（位元組數、Git blob、SHA-256 與上游 tree 相符）；`tests/codex-runtime.sh --smoke`（需要 macOS 與 Swift）沒有跑。
+
+Issue: [#15](https://github.com/PsychQuant/codex-pro/issues/15)、[#8](https://github.com/PsychQuant/codex-pro/issues/8)
+
+- **Claude Code 版不再需要 `parallel-ai-agents`**：`codex-review`、`codex-rescue`、`codex-adversarial-review` 改用 plugin 自帶的 `runtime/codex-pro-call`（先驗雜湊，再執行釘選的 `codex-call`），從 skill 自己的目錄往上找 plugin 根目錄。plugin 帶有 manifest 卻沒有可用的 wrapper 時回報 `package_corruption`，不退回 PATH；只有不帶 manifest 的舊式鏡像才用 PATH 上的 `codex-call`。三個 skill 的結果檔 `error` 多了 `runtime_unavailable`、`package_corruption` 兩類。
+- `/codex-pro:codex-setup` 的第二項檢查改為自帶 runtime 的 `--check`（平台、Swift、權限、雜湊；不連網、不讀 OAuth），不再要求安裝 `parallel-ai-agents`。
+- 原生 Codex 版的三個 producer skill 現在由來源檔的 resolver 改寫而成（只換宿主說明、runtime 目錄與套件標記三處），產生結果與上一版逐位元相同；產生後若還留有 Claude 套件的字樣，生成會失敗。
+- 契約第 4 節（`references/profile-contract.md`）寫明：`codex-call` 沒有穩定性保證（PsychQuant/parallel-ai-agents#35 追蹤），自己呼叫它的 external consumer 要釘選（commit 或 SHA-256）、啟動時先做不連網的 smoke check、失敗時分類並停下。codex-pro 不依賴 PATH 上的 `codex-call`，所以不宣告 `parallel-ai-agents` 的最低版本。
+- 這次在 Linux 容器裡實作：resolver 以 fixture 測過，自帶 runtime 的實際執行（需要 macOS 與 Swift）沒有跑。
+
+Issue: [#25](https://github.com/PsychQuant/codex-pro/issues/25)
+
+- `/codex-pro:codex-setup` 另外回報 visual-xval 的前置需求：`python3` 3.10 以上、`sips` 與 sRGB 色彩描述檔、runtime 是否支援 `--image`（自帶 runtime 已涵蓋，只有舊式 PATH 退路才探測 `--help`），以及 SAM 2.1 環境是否已安裝（只看檔案在不在，不執行）。這幾行不計入「N 項檢查」，也不改變總結句：缺項時只有 visual-xval 不可用，其他 skill 不受影響。
+
+Issue: [#27](https://github.com/PsychQuant/codex-pro/issues/27)
+
+- **安全性修正（`codex-visual-xval`）**：`ask` 不再執行 run 目錄裡 `runtime.txt` 指定的路徑。runtime 由 `xval.py` 從自己的安裝位置解析（自帶的 `codex-pro-call`，檢查通過才用；套件有標記檔卻沒有 wrapper 是 `package_corruption`；只有沒有標記檔的舊式鏡像才用 PATH，而且只看 PATH 裡的絕對路徑）。skill 不再寫 `runtime.txt`、`runtime_error.txt`，run 目錄裡沒有任何檔決定要執行哪個程式；原生 Codex 版因此不需要另外注入 resolver。
+- **run 目錄必須是使用者自己的**：已存在的 run 目錄不屬於目前帳號，或 group／others 可寫，每一步（含 `init`、`confirm-privacy`、`result`）都拒絕、什麼都不寫，所以別的帳號預先建好的目錄不會被接管。放 run 的那一層目錄以系統實際到達的位置判斷（指到別處的 `.codex-pro` symlink 看目標）：不屬於目前帳號或 root，或 others 可寫又沒有 sticky bit，也拒絕；訊息說明怎麼處理（`chmod go-w` 或換目錄）。`init` 新建的 run 目錄是 0700、途中建的上層目錄是 0755，不受 umask 影響。
+- **使用上的改變**：umask 是 002 時，先前由其他 skill 建出的 `.codex-pro`（775）會讓 visual-xval 拒絕，照訊息 `chmod go-w .codex-pro` 即可。結果檔不再有「跳過 `ask` 時從 `runtime_error.txt` 取錯誤類別」這條路徑：runtime 檢查失敗一律由 `ask` 回報並記在 `error.json`。
+- 測試不再經 `runtime.txt` 注入 stub，改為在 fixture 套件裡執行 scripts 的副本（wrapper 交給 stub）；產品程式沒有任何測試用的設定。這些 orchestrator 測試需要 macOS 的 `sips`，這次是在 Linux 上以本機替身跑過（955 項中 6 項因替身與真 `sips` 的差異未過，與修改前相同），沒有在 macOS 上跑。
+
+Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
+
+- 安裝文件的穩定通道改為版本 tag：README、`AGENTS.md` 與 `tests/e2e-checklist.md` 的穩定安裝指令寫 `--ref v<version>`，最新開發版寫 `--ref main`。e2e checklist 多了三步：確認 tag 已推、記下實際解析到的 ref 與 manifest 版本並核對、另外驗一次 `--ref main`。
+- `tests/codex-plugin.sh` 檢查這些文件裡的 `--ref v<version>` 都是這一版的版本號，所以發版時漏改會失敗。
+- `CLAUDE.md` 的開發流程加上「每次發版推 `v<version>` tag」。**這次沒有推任何 tag**（tag 是公開面，要維護者確認）：`v0.11.0` 目前還不存在，在它推上去之前，文件裡的穩定安裝指令會失敗，請先用 `--ref main`。
+
+Issue: [#28](https://github.com/PsychQuant/codex-pro/issues/28)
+
+- `codex-visual-xval` 的十項低優先修正。程式：一步停下時，它寫出的檔只登記一次，對請求的說法與錯誤的 `used_up` 都在那一次登記之後判定（此前登記兩次、判斷兩次，第一次失敗第二次成功時兩者可能不一致）；`uses_up()` 不再把參數重新指派成別的東西。
+- **行為改變**：主路徑（Python 3.10 以上）的 `result` 讀紀錄時可以被 SIGINT／SIGTERM 中斷（此前整段擋住，讀紀錄卡住時只能 SIGKILL），中斷時以 `internal_error` 回答、不留結果檔與暫存檔；只從把結果檔換上去的那一步起擋住中斷到結束。3.9 的路徑不變，全程擋住。
+- 訊息：codex-call 已因訊號結束時，說法改為 `codex-call had ended on a signal when the interrupt was handled`（界線是中斷在哪裡被處理，不是何時到）。
+- 兩份固定內容的結果檔（無法呈現紀錄時、Python 3.9 時）補上「詞彙表有關係時」那條 Limitations，寫成對任何 run 都成立的條件句。
+- spec 與 SKILL 的措辭與程式對齊：三種「是否已送出」說法的優先序、SIGINT 結束時父程序看到的是 return code -2（shell 顯示 130）、處理函式只在主路徑安裝、已問過的那一輪的錯誤留到別的步驟的錯誤取代它為止、`result` 自己的失敗清單。上一版在 0.11.0 段落裡「各步驟…裝好處理函式」那一句補上「主路徑」的限定。
+- 新測試是在行為改好之後補的回歸保護（`status < 0` 的訊息、一次登記、`result` 的遮罩範圍與中斷）；這些測試需要 macOS 的 `sips`，這次在 Linux 上以本機替身跑過，沒有在 macOS 上跑。
+
+Issue: [#26](https://github.com/PsychQuant/codex-pro/issues/26)
+
+- **`codex-review`、`codex-rescue`、`codex-adversarial-review` 不再讓一個前景指令等到 Codex 回完**。Step 4.3 改成兩段：先用 `codex-call --detach` 啟動（幾秒內回來，印出 run id），再用 `--poll <run id> --wait 100` 反覆查詢，每次查詢都在 harness 的 120 秒前景上限之內。`--max-time` 照舊由 worker 自己守，所以 xhigh 的長時間呼叫不會再被 harness 砍掉，也不會留下沒人看的呼叫。
+- 查詢結果逐一對應：`RUNNING` 繼續查；`DONE` 讀回覆檔；`FAILED <code>` 依 code 歸到既有的失敗類別；`TIMEOUT` 是 `codex_call_timeout`；沒有任何回答（exit 1、沒有狀態行）不當成成功，也不重送。查詢次數有上限（依 `--max-time` 算），超過就 `--abort` 並寫失敗結果檔。harness 自己結束某次查詢時，不重新啟動呼叫，只繼續查同一個 run id。
+- 只有沒有套件標記檔的舊式鏡像、而且 PATH 上的 `codex-call` 沒有 `--detach` 時，才退回原本的同步呼叫。
+- `codex-visual-xval` 維持同步：`--image` 只支援同步呼叫，SKILL 的限制一節寫明原因與影響。
+- `codex-cancel` 的說明改寫：現在有 run id 可以 abort，但那個 id 只在啟動它的那個 session 手上，`codex-cancel` 本身仍然不保存狀態、不殺任何行程。
+- `tests/codex-runtime.sh` 新增一節，從三份 SKILL 取出啟動與查詢兩段指令，對 stub 實際執行，檢查每一種查詢結果的輸出。沒有對真的 Codex 後端跑過。
+
+Issue: [#18](https://github.com/PsychQuant/codex-pro/issues/18)、[#19](https://github.com/PsychQuant/codex-pro/issues/19)、[#35](https://github.com/PsychQuant/codex-pro/issues/35)
+
+- **破壞性變更：profile 契約 2.0.0**（`references/defaults.json` 的 `contract_version`）。升級前請先看 `references/profile-contract.md` 第 6 節。
+- **一個解析器（#18）**：新增 `references/resolve_profile.py`，`codex-review`、`codex-rescue`、`codex-adversarial-review`、`codex-visual-xval`、`codex-config` 都呼叫它，五份各自的 inline 解析全部移除。解析是嚴格的：一行只能是空行、以 `#` 開頭的整行註解，或 `key: value`。值加引號、值後面接註解、不認得的 key、重複的 key、不合格式的值，都會停下並印出 `error=profile_invalid layer=… file=… line=… reason=…`，不修正、不改用預設值。producer 以新的失敗類別 `profile_invalid` 停下、不送出請求（visual-xval 是 `target_invalid`，訊息指出哪一層的第幾行）。**原本能用的 `focus_default: ""` 現在會被拒絕**，請改成 `focus_default:`；值後面的註解請移到自己的一行。解析結果每個值各印一行，值裡的 `|` 不再讓後面的欄位錯位。不支援 per-role 覆寫。
+- **project profile 往上找（#19）**：project 層是從目前工作目錄往上到 repo 根（第一個含 `.git` 的目錄）之間最近的 `.codex-pro/profile.yaml`，所以從子目錄執行不再安靜地掉回預設值。不在 repo 裡時只看目前目錄。`codex-config` 的 `Project profile:` 那一行印出實際找到的檔，或找到哪個目錄為止。**結果檔的位置沒有變**：仍寫在目前目錄的 `.codex-pro/`，`codex-status`／`codex-result` 也只看那裡；從子目錄執行時 profile 取自上層、結果寫在子目錄。這是本次實作時定的，issue 的決定只說「在同一個變更裡決定」，請維護者確認。
+- **登入方式的設定（#35，政策部分）**：新增 `auth`（`chatgpt` 預設／`api-key`）與 `api_key_helper`，只從 global profile 讀；project profile 寫了會被忽略並印出一行說明。三個 prose producer 接受 `--auth`，優先於 profile。兩種登入方式並存、不自動切換；環境裡有 `OPENAI_API_KEY`／`CODEX_API_KEY` 不會讓 skill 改走 API key；沒有任何 skill 儲存或印出 key，也不執行 `api_key_helper`。結果檔 frontmatter 多一個 `auth`。`codex-setup` 多一項登入方式檢查（不讀 key、不執行 helper）；`codex-config` 維持唯讀，只印出要加進 global profile 的行。
+- **`api-key` 這條路還不能用**：自帶的 `codex-call` 沒有 API key 傳輸（等上游 parallel-ai-agents#112）。在那之前選了 `api-key`，producer 以 `auth_unsupported` 停下、不送出請求，也不會退回 ChatGPT 登入。`api_key_missing`、`api_key_invalid`、`api_billing` 三個類別只是保留。#35 的其餘部分沒有做：`codex-visual-xval` 與 `codex-batch` 沒有 `--auth` 旗標、`codex-status` 沒有顯示登入方式、rate limit 訊息沒有提到 `--auth api-key`、結果檔沒有 token 數與 served tier。
+- `references/profile-contract.md` 第 4 節關於 `codex-call` 外部契約的說法改寫：上游在釘選的 commit 已有一份 `codex-call-contract.md`（v1），但上游 #35 仍未結案，codex-pro 不把它當成已凍結的契約引用。
+- 測試：`tests/config.sh` 改為執行 SKILL 裡的那一段指令，涵蓋每一種被拒絕的寫法、子目錄、repo 之外、家目錄、global-only 的 `auth`、匯出的 key 不被印出；三個 producer 的測試執行各自的 Step 4.1；`tests/setup.sh` 檢查登入方式那一段不執行 helper。
+
+Issue: [#13](https://github.com/PsychQuant/codex-pro/issues/13)
+
+- **Codex 原生版的 skill 不再帶 Claude Code 專屬的字樣**。來源（`plugins/codex-pro/skills/`）維持 Claude Code 的寫法，差異全部由 `scripts/generate-codex-skills.sh` 轉換：`codex-batch` 的 `run_in_background` 與 `allowed-tools` 裡的 Agent、`codex-cancel` 省略前綴的 skill 名稱與「ask Claude」、`codex-status`／`codex-result`／`codex-config` 的宿主字樣、`codex-visual-xval` 的 `AskUserQuestion`、Agent tool、Bash 工具逾時說明與 `allowed-tools`，以及三個 producer 的 Read tool、Bash 工具與 `run_in_background`。
+- **殘留檢查**：轉換之後，產生器逐行掃描每一份原生 skill，遇到沒被轉換的 Claude 專屬字樣就停下，訊息指出是哪一類、第幾行、規則該加在哪裡。允許出現 Claude Code 的只有明列的相容性與歷史說明。`codex-visual-xval` 裡以「Claude」稱呼協定的第一方（檔名、結果欄位、裁決名稱）不算宿主字樣，維持原樣。
+- `allowed-tools` 在原生版只移除 Claude Code 專屬的項目；沒有查證 Codex 是否讀這個欄位。轉換後的文字沒有在 Codex 裡實際執行過。
+- 測試：`tests/codex-skills-parity.sh` 對六種殘留各加一行到來源副本，確認產生器停下並指出類別。
+
+Issue: [#21](https://github.com/PsychQuant/codex-pro/issues/21)
+
+- **新 skill `/codex-pro:codex-verified`（`$codex-verified`）：verified delegation**。把有客觀檢查的工作（證明、測試、build）連同 check 指令與 pass token 交給 Codex，在工作目錄的副本裡用 `codex exec -s workspace-write` 執行，Codex 自己反覆跑 check。結束後 harness（`scripts/verified.py`）不看 Codex 的回覆，用原始檔加上 spec 允許修改的部分重建一個驗證目錄，自己再跑一次 check；exit 0 而且印出一行等於 pass token 才接受。使用者的目錄不會被改；Codex 改掉 check 腳本、改掉可編輯區段以外的內容、或新增檔案，都進不了驗證目錄。
+- **Design constraint #1 的第二個有界例外**，寫在 `CLAUDE.md` 的 constraint 旁邊：stdin 關閉、輸出寫檔不經 pipe、獨立 process group、到時間上限殺掉整個 group、不 retry、每種結局（含 timeout、abort、harness 自己出錯）都寫 `.codex-pro/verified-<ts>.md`。以 `start` 啟動、`poll --wait 100` 輪詢，所以長時間的 run 不會被 harness 的前景上限砍掉。
+- `codex-status`、`codex-result` 認得 `verified` 的結果檔（`--skill verified`、`--latest verified`）。skill 總數從十個變成十一個。
+- **限制**：harness 是用替身（stub）測過流程，**沒有對真的 Codex CLI 跑過**；`codex exec` 的旗標沿用 `codex-batch` 既有的寫法。harness 那一次 check 不在沙盒裡，會以使用者的權限執行 Codex 改過的內容，check 的強度與安全由使用它的一方負責。下游的證明流程要改用這個 skill，是它自己那邊的改動。
+- 測試：新增 `tests/verified.sh`（61 項）：解出來的被接受、只宣稱成功的被拒絕、改掉 check 的被拒絕、區段以外的修改被丟棄、symlink 不被讀取、abort 與時間上限殺掉整個 process group、三種 Codex 失敗各自分類且不重跑、九種不合法的 spec 在啟動前被拒絕。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)
@@ -74,7 +172,7 @@ Issue: [#23](https://github.com/PsychQuant/codex-pro/issues/23)
   從記下請求之前到 codex-call 啟動之間的中斷先被擋住，等啟動之後才處理（啟動成功就算已送出，記為 `backend_error`）；
   這段期間因其他原因停下（含啟動失敗）時，在擋住的狀態下撤回；訊息在登記之後才決定，與 `error.json` 的 `used_up` 用同一個
   判斷：請求不在紀錄上寫 nothing was sent，還在紀錄上或請求紀錄與帳本不符時說這一輪已用掉，codex-call 啟動之後說已經送出；`ask` 的 `internal_error` 也一樣。請求紀錄與帳本不符只在這一步自己記過這一輪的請求時才算用掉，送出前的檢查發現它被改過而停下時不算。一步停下或完成之後，記錄期間的中斷一律忽略，剛進入處理時收到的中斷
-  也會被回答並記下。其他時候被中斷記為 `internal_error`，已寫出的檔照樣登記（`result` 不登記，而且在兩個直譯器都擋住中斷到結束）。各步驟在兩個訊號都擋住時裝好處理函式；Python 啟動、載入模組時到的訊號在寫任何東西之前結束程序（那個訊號在程序啟動時就被忽略的除外）。回覆不是 UTF-8 時為 `parse_failed`。工具的輸出一律以 UTF-8 解碼，Big5、Shift-JIS 的 locale 下
+  也會被回答並記下。其他時候被中斷記為 `internal_error`，已寫出的檔照樣登記（`result` 不登記，而且在兩個直譯器都擋住中斷到結束）。主路徑（Python 3.10 以上）的各步驟在兩個訊號都擋住時裝好處理函式（3.9 的路徑不裝處理函式，從第一個敘述起擋住兩個訊號）；Python 啟動、載入模組時到的訊號在寫任何東西之前結束程序（那個訊號在程序啟動時就被忽略的除外）。回覆不是 UTF-8 時為 `parse_failed`。工具的輸出一律以 UTF-8 解碼，Big5、Shift-JIS 的 locale 下
   檔名含中日文的圖也量得到尺寸。
 - `--vocab` 可以是管線或程序替換（`--vocab <(...)`）；run 的紀錄仍只讀一般檔案。`.gitignore` 第一行讀不成 UTF-8 的目錄不是 run 目錄。
 - 結果檔沒顯示出核對過的有效 first side 模型或詞彙表時（固定內容、不是 run、沒通過核對、值無效），對應的 Limitations 寫成對任何 run 都成立的條件句，不說「沒有記錄」。

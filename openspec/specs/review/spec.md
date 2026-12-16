@@ -100,7 +100,22 @@ code:
 ---
 ### Requirement: Review invocation uses codex-call HTTPS direct without subprocess for Codex
 
-The skill SHALL invoke the `codex-call` Swift wrapper (provided by the `parallel-ai-agents` runtime dependency) to execute the Codex review request. The skill MUST NOT spawn the `codex` CLI as a subprocess. This requirement is the canonical adherence pattern for codex-pro Design constraint #1 ("No subprocess spawn for Codex") and contrasts with the `batch` skill which is the documented explicit exception. The skill MUST pass `--model`, `--effort`, and `--max-time` flags to `codex-call` whose values come from the resolved profile (per the `config` capability). When no profile is set or the field is absent, hardcoded defaults SHALL apply: `--model gpt-5.6-sol` / `--effort xhigh` / `--max-time 600` (the v0.2 hardcoded values become v0.3 default fallbacks — 100% backward compatible for users without a profile). The frontmatter description block in SKILL.md SHALL contain the literal substring `v0.3 — profile-aware` to make the v0.2 → v0.3 version bump discoverable, and the literal substring `v0.4 — heading-hardened` to make the v0.3 → v0.4 version bump (literal-token Step 3 instructions) discoverable.
+The skill SHALL invoke the `codex-call` Swift wrapper (the pinned snapshot bundled with the plugin, run through its `codex-pro-call` integrity wrapper) to execute the Codex review request. The skill MUST NOT spawn the `codex` CLI as a subprocess. This requirement is the canonical adherence pattern for codex-pro Design constraint #1 ("No subprocess spawn for Codex") and contrasts with the `batch` skill which is the documented explicit exception. The skill MUST pass `--model`, `--effort`, and `--max-time` flags to `codex-call` whose values come from the resolved profile (per the `config` capability). When no profile is set or the field is absent, hardcoded defaults SHALL apply: `--model gpt-5.6-sol` / `--effort xhigh` / `--max-time 600` (the v0.2 hardcoded values become v0.3 default fallbacks — 100% backward compatible for users without a profile). The frontmatter description block in SKILL.md SHALL contain the literal substring `v0.3 — profile-aware` to make the v0.2 → v0.3 version bump discoverable, and the literal substring `v0.4 — heading-hardened` to make the v0.3 → v0.4 version bump (literal-token Step 3 instructions) discoverable. The skill SHALL NOT wait for Codex inside one tool call whose own time limit could end before `--max-time`: it SHALL start the request with `codex-call --detach`, which prints a run id and leaves a worker that enforces `--max-time` itself, and SHALL then wait with repeated `codex-call --poll <id> --wait N` calls (N at most 120 seconds), each of them a foreground, synchronous call, until the poll reports `DONE <path>`, `FAILED <reason>` or `TIMEOUT`; polling SHALL NOT send a second request. A start that reports a non-zero status or no run id SHALL be treated as a failure without polling. `FAILED <reason>` SHALL be classified from its reason by the skill's failure table and `TIMEOUT` SHALL be recorded as `timeout`. A poll call ended by the harness is not a failure of the run, and the skill SHALL poll again. When `RUNNING` outlasts the bound derived from `max_time`, the skill SHALL run `codex-call --abort <id>` and record `timeout`. Only a legacy PATH fallback whose `--help` does not list `--detach` MAY use one synchronous call, with an explicit tool timeout derived from `max_time`.
+
+#### Scenario: A long request outlives one tool call
+
+- **WHEN** the resolved `max_time` is 900 and Codex answers after 700 seconds
+- **THEN** the skill started one request with `--detach`, polled until `DONE`, and wrote a successful result file; no tool call waited longer than its poll's `--wait`
+
+#### Scenario: Polling is not a retry
+
+- **WHEN** three polls report `RUNNING` and the fourth reports `DONE`
+- **THEN** exactly one request was sent to Codex
+
+#### Scenario: The worker reports its own timeout
+
+- **WHEN** a poll reports `TIMEOUT`
+- **THEN** the result file carries `error: timeout` and no further poll or request is made
 
 #### Scenario: SKILL.md contains codex-call invocation
 
@@ -123,12 +138,47 @@ The skill SHALL invoke the `codex-call` Swift wrapper (provided by the `parallel
 - **WHEN** the static layer inspects `plugins/codex-pro/skills/review/SKILL.md`
 - **THEN** the frontmatter `description` MUST contain the literal substring `v0.4 — heading-hardened`
 
-#### Scenario: Producer reads profile via inline python3 before codex-call
+#### Scenario: Producer resolves the profile through the shared resolver before codex-call
 
 - **WHEN** the SKILL.md Step 4 body documents the codex-call invocation
-- **THEN** the body MUST contain an inline `python3` block that reads `~/.codex-pro/profile.yaml` and `.codex-pro/profile.yaml`
-- **AND** the documented invocation MUST pass `--model "$MODEL"` / `--effort "$EFFORT"` / `--max-time "$MAX_TIME"` (or equivalent shell-variable expansion from the python3 output)
-- **AND** the body MUST mention the hardcoded defaults `gpt-5.6-sol` / `xhigh` / `600` as fallbacks
+- **THEN** the body MUST run `references/resolve_profile.py` from the skill's own bundle and MUST NOT carry a profile parser of its own
+- **AND** the documented invocation MUST pass `--model "$MODEL"` / `--effort "$EFFORT"` / `--max-time "$MAX_TIME"` from the resolver's output
+- **AND** the body MUST mention the defaults `gpt-5.6-sol` / `xhigh` / `600` as fallbacks
+
+#### Scenario: An invalid profile stops the producer before any request
+
+- **WHEN** the resolver exits non-zero, or `--auth` is given a value other than `chatgpt` or `api-key`
+- **THEN** the skill SHALL NOT resolve the runtime and SHALL NOT call `codex-call`
+- **AND** it SHALL write a failure result file with `error: profile_invalid`, `model` and `effort` written as `unresolved`, and the resolver's message in the body
+
+#### Scenario: The API-key route stops the producer before any request
+
+- **WHEN** the sign-in route resolves to `api-key`
+- **THEN** the skill SHALL NOT call `codex-call` and SHALL NOT use the ChatGPT sign-in instead
+- **AND** it SHALL write a failure result file with `error: auth_unsupported`
+
+<!-- @trace
+source: idd-26-producers-detach-and-poll
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/skills/codex-review/SKILL.md
+  - plugins/codex-pro/skills/codex-rescue/SKILL.md
+  - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
+  - plugins/codex-pro/skills/codex-cancel/SKILL.md
+  - tests/codex-runtime.sh
+-->
+
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
+-->
+
 
 ---
 ### Requirement: Review output is a structured Markdown result file

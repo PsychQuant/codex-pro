@@ -1,9 +1,9 @@
 ---
 name: codex-config
 description: |
-  顯示 codex-pro 已 resolve 的 profile 內容 — 列出 model / effort / max_time / focus_default 4 個 field 的當前值與來源（global / project / default）。
-  Profile 來源兩 layer：global `~/.codex-pro/profile.yaml` + project `<cwd>/.codex-pro/profile.yaml`、project per-field override global、missing field fall back hardcoded default。
-  Read-only consumer category — 純檔案讀取、無 file mutation、不 spawn 任何 subprocess、stdout-only markdown table。
+  顯示 codex-pro 已 resolve 的 profile 內容 — 列出 model / effort / max_time / focus_default / auth / api_key_helper 的當前值與來源（global / project / default）。
+  Profile 來源兩 layer：global `~/.codex-pro/profile.yaml` + project（從目前目錄往上到 repo 根，最近的 `.codex-pro/profile.yaml`）、project per-field override global、missing field fall back hardcoded default；嚴格解析，檔案有錯就停下並指出檔案與行號。
+  Read-only consumer category — 純檔案讀取、無 file mutation、不呼叫 Codex、stdout-only markdown table。
   與 setup / status / result / cancel 同 category；對 producer skills（review / rescue / adversarial-review）以及 batch exception 不互動。
   Trigger keywords: codex profile, codex config, codex-pro profile, show resolved profile, which model, which max-time
 allowed-tools:
@@ -11,16 +11,16 @@ allowed-tools:
   - Read
 ---
 
-# /codex-pro:codex-config — Display Resolved Profile (v0.1 read-only consumer)
+# /codex-pro:codex-config — Display Resolved Profile (read-only consumer)
 
-掃 `~/.codex-pro/profile.yaml`（global layer）+ `<cwd>/.codex-pro/profile.yaml`（project layer）兩 layer profile、field-level merge、missing field 用 hardcoded default、輸出 4-row markdown table + 2 行 profile file 存在性。本 skill 屬 **read-only consumer category**（與 setup / status / result / cancel 同類、與 producer review / rescue / adversarial-review 對比、與 batch exception 對比）。
+讀 `~/.codex-pro/profile.yaml`（global layer）與 project layer（從目前工作目錄往上到 repo 根，最近的 `.codex-pro/profile.yaml`）、field-level merge、missing field 用 hardcoded default、輸出 markdown table + 2 行 profile file 存在性。解析由五個 skill 共用的 [`references/resolve_profile.py`](../../references/resolve_profile.py) 做（#18），本 skill 只負責顯示。本 skill 屬 **read-only consumer category**。
 
 ## 行為原則
 
 本 skill 嚴守 codex-pro **read-only consumer category** 紀律：
 
 - **無 Codex HTTP wrapper 呼叫**：不送 HTTPS request、不耗 Codex quota
-- **無 Codex CLI subprocess**：完全不 spawn 任何 codex 相關 subprocess
+- **無 Codex CLI subprocess**：完全不 spawn 任何 codex 相關 subprocess；`api_key_helper` 只顯示、**絕不執行**
 - **無 file mutation**：**不建立** `~/.codex-pro/` 或 `<cwd>/.codex-pro/` 目錄、不寫任何 file、stdout-only
 - **無外網 call**：純本機 file ops、純 Bash + Read + python3 parse
 - **不互動 producer 邏輯**：不 simulate review / rescue / adversarial-review invocation、純 display profile state
@@ -32,32 +32,47 @@ allowed-tools:
 兩 layer profile load + field-level merge + hardcoded fallback：
 
 ```
-Layer 1 (global) :  ~/.codex-pro/profile.yaml           ← optional
-Layer 2 (project):  <cwd>/.codex-pro/profile.yaml       ← optional, 較高優先
+Layer 1 (global) :  ~/.codex-pro/profile.yaml                      ← optional
+Layer 2 (project):  最近的 .codex-pro/profile.yaml                 ← optional, 較高優先
+                    （從 <cwd> 往上找到 repo 根為止；不在 repo 裡時只看 <cwd>）
 
 Resolution per field:
   if field in project_layer → source = project, value = project_layer[field]
   elif field in global_layer → source = global, value = global_layer[field]
   else                       → source = (default), value = HARDCODED_DEFAULT[field]
+
+例外：auth 與 api_key_helper 只從 global layer 讀；project layer 寫了會被忽略，並印出一行 Notice。
 ```
 
-**Lazy resolution per invocation** — 每次跑 skill 都重讀 profile、user edit profile 後立即生效、不 cache。Missing file 視為 empty layer（不 error）。Malformed YAML 也視為 empty layer（silent fallback、容錯路線；v0.2 評估 strict mode 留待 future cycle）。Unknown field 在 profile 但不在 schema → silently ignored（forward-compat with future schema additions）。Field type mismatch（如 `max_time: "abc"` instead of int）→ 該 field fall back 至 hardcoded default、其他 field 不受影響。
+**Lazy resolution per invocation** — 每次跑 skill 都重讀 profile、user edit profile 後立即生效、不 cache。Missing file 視為 empty layer（不 error）。
 
-## Step 2: Schema v0.1 — 4 fields
+**嚴格解析（#18）**：一行只能是空行、以 `#` 開頭的整行註解，或 `key: value`（冒號後一個空格、不縮排）。下列任何一種都讓解析停下，不輸出表格，改印一行 `error=profile_invalid layer=<global|project> file=<檔> line=<行號> reason=<原因>`：
 
-| Field | YAML type | Hardcoded default | Producer skills that use it |
+- 值加了引號（`model: "gpt-5.6-sol"`）
+- 值後面接註解（`model: gpt-5.6-sol # note`）
+- 不認得的 key、同一個檔裡重複的 key
+- 值不合欄位格式（例如 `max_time: abc`、`auth: apikey`）
+- YAML 的其他語法（縮排、list、`|` 區塊等）
+
+不修正、不略過、不改用預設值：送出一個壞掉的值，或安靜地掉回預設，都比停下來糟。producer skills 遇到同樣的檔會以 `profile_invalid` 停下、不送出請求。
+
+## Step 2: Schema — 6 fields
+
+| Field | 格式 | Hardcoded default | 誰使用 |
 |---|---|---|---|
 <!-- 本表為鏡像；single source = references/defaults.json（#7 EXTERNAL-CONSUMER CONTRACT，profile-contract.md）-->
-| `model` | string | `gpt-5.6-sol` | review / rescue / adversarial-review |
-| `effort` | string | `xhigh` | review / rescue / adversarial-review |
-| `max_time` | int (seconds) | `600` | review / rescue / adversarial-review |
-| `focus_default` | string | `""` (empty) | adversarial-review only（review / rescue 忽略） |
+| `model` | model 名稱（英數與 `. _ : -`，最多 64 字元） | `gpt-5.6-sol` | review / rescue / adversarial-review / visual-xval |
+| `effort` | 小寫英文字 | `xhigh` | review / rescue / adversarial-review / visual-xval |
+| `max_time` | 正整數（秒） | `600` | review / rescue / adversarial-review / visual-xval |
+| `focus_default` | 一行、最多 200 字元、可留空 | 空 | adversarial-review only（review / rescue 忽略） |
+| `auth` | `chatgpt` 或 `api-key`；**global only** | `chatgpt` | 四個 producer（#35；`api-key` 的傳輸尚未落地，選了會以 `auth_unsupported` 停下） |
+| `api_key_helper` | 一行、最多 500 字元；**global only** | 空 | 保留給 API key 傳輸（#35）；目前沒有任何 skill 執行它 |
 
-v0.1 schema 限定 4 fields。`max_findings` / `sandbox` 等 Constraint #5 列出但 v0.1 不收（max_findings 會 conflict review v0.1 「findings_count uncapped」承諾、sandbox 屬 batch 範疇；留 future cycle）。model-escalation 欄位於 issue #3 評估後收攤不做（default 已是 backend-api 路徑實測頂級可用 model，escalation 目標不存在）。Schema 隱式 v1、未來改 schema 加 `version:` field 時 default `1`（migration friendly）。
+`max_findings` / `sandbox` 等 Constraint #5 列出但尚未收（max_findings 會 conflict review「findings_count uncapped」承諾、sandbox 屬 batch 範疇；留 future cycle）。per-role 的 profile 覆寫目前不支援（#18 的決定，等 #17 的建議模組）。
 
 ## Step 3: Output format
 
-stdout-only markdown table、4 row（schema 固定）+ 2 informational line：
+stdout-only markdown table、6 row（schema 固定）+ 2 informational line：
 
 ```
 | field          | resolved value          | source              |
@@ -66,104 +81,54 @@ stdout-only markdown table、4 row（schema 固定）+ 2 informational line：
 | effort         | xhigh                   | (default)           |
 | max_time       | 1200                    | project             |
 | focus_default  | security                | global              |
+| auth           | chatgpt                 | (default)           |
+| api_key_helper |                         | (default)           |
 
 Global profile:  ~/.codex-pro/profile.yaml (exists)
-Project profile: .codex-pro/profile.yaml (does not exist)
+Project profile: ../.codex-pro/profile.yaml (exists)
 ```
 
-`source` enum 值：`(default)` / `global` / `project`。Table column 順序固定為 `field | resolved value | source`、row 順序固定為 `model` → `effort` → `max_time` → `focus_default`。
+`source` enum 值：`(default)` / `global` / `project`。Table column 順序固定為 `field | resolved value | source`、row 順序固定為 `model` → `effort` → `max_time` → `focus_default` → `auth` → `api_key_helper`。
 
-兩 informational line 顯示 profile file 是否存在於兩 layer、user 不需自己 `ls`。
+兩 informational line 顯示兩 layer 的 profile file 是否存在。Project 那一行印出**實際找到的檔**（相對目前目錄，例如 `../.codex-pro/profile.yaml`）；沒找到時印 `.codex-pro/profile.yaml (does not exist; looked from the working directory up to <目錄>)`，所以從子目錄執行時看得出它找過哪裡（#19）。project layer 寫了 `auth` 或 `api_key_helper` 時多一行 `Notice:`。
 
-任何 argument 都 silently ignored — skill 仍 display profile + exit 0（與 cancel skill informational-only convention 對齊）。
+任何 argument 都 silently ignored — skill 仍 display profile（與 cancel skill informational-only convention 對齊）。profile 檔有錯時印出 `error=profile_invalid …` 那一行並告訴使用者要改哪個檔的哪一行。
 
-## Step 4: Inline python3 resolution
+## Step 4: Run the shared resolver
 
-用 inline `python3` regex YAML parse、不依賴 `import yaml`（python3 stdlib 不含 PyYAML、user 不需 `pip install`）。完整 script：
+Claude Code 載入本 skill 時會顯示本 skill 的 base directory，以該實際路徑設定 `SKILL_DIR`（不得從目前工作目錄猜測），然後執行：
 
 ```bash
-python3 - <<'PY'
-import os, re
-
-DEFAULTS = {
-    "model": "gpt-5.6-sol",
-    "effort": "xhigh",
-    "max_time": 600,
-    "focus_default": "",
-}
-
-def parse_yaml_simple(path):
-    """Simple regex-based YAML parser for flat key:value schema.
-    Not a general YAML parser — handles only `^<key>: <value>` lines.
-    Returns dict or empty dict on missing/malformed file."""
-    if not os.path.exists(path):
-        return {}
-    try:
-        content = open(path).read()
-    except Exception:
-        return {}
-    result = {}
-    for line in content.splitlines():
-        m = re.match(r'^(\w+):\s*(.*)$', line)
-        if not m:
-            continue
-        key, raw = m.group(1), m.group(2).strip()
-        # Strip optional quotes
-        if (raw.startswith('"') and raw.endswith('"')) or (raw.startswith("'") and raw.endswith("'")):
-            raw = raw[1:-1]
-        result[key] = raw
-    return result
-
-global_path = os.path.expanduser("~/.codex-pro/profile.yaml")
-project_path = ".codex-pro/profile.yaml"
-global_layer = parse_yaml_simple(global_path)
-project_layer = parse_yaml_simple(project_path)
-
-resolved = {}
-sources = {}
-for field, default in DEFAULTS.items():
-    if field in project_layer:
-        raw = project_layer[field]
-        sources[field] = "project"
-    elif field in global_layer:
-        raw = global_layer[field]
-        sources[field] = "global"
-    else:
-        raw = default
-        sources[field] = "(default)"
-    # Type coercion: max_time must be int; mismatch → fall back to default
-    if field == "max_time":
-        try:
-            raw = int(raw)
-        except (ValueError, TypeError):
-            raw = default
-            sources[field] = "(default)"
-    resolved[field] = raw
-
-# Emit markdown table
-print("| field          | resolved value          | source              |")
-print("| -------------- | ----------------------- | ------------------- |")
-for field in DEFAULTS:
-    print(f"| {field:<14} | {str(resolved[field]):<23} | {sources[field]:<19} |")
-print()
-print(f"Global profile:  ~/.codex-pro/profile.yaml ({'exists' if os.path.exists(global_path) else 'does not exist'})")
-print(f"Project profile: .codex-pro/profile.yaml ({'exists' if os.path.exists(project_path) else 'does not exist'})")
-PY
+python3 "$SKILL_DIR/../../references/resolve_profile.py" --format table
 ```
 
 關鍵：
 
-- **No `import yaml`**：避免 user 需 `pip install pyyaml`（python3 stdlib 不含）；改用 regex inline parse（與 codex-pro 既有 status / result skill YAML parse 一致 pattern）
+- **不依賴 PyYAML**：解析器只用 python3 標準函式庫
 - **No write operations**：純讀 + stdout print；read-only invariant
 - **Lazy per invocation**：每次跑都重 read、user edit profile 後 immediate effect
-- **Forward-compat**：unknown field in profile silently ignored、不在 4-row table 顯示
+- **單一實作**：producer skills 用同一個檔的 `--format lines`／`--format json`，所以這裡顯示的就是它們會用的值
+
+## Step 5: 設定登入方式（只印出要加的行）
+
+本 skill 不寫任何檔。使用者要改登入方式時，告訴他們把下面的行加進 **`~/.codex-pro/profile.yaml`**（global；project profile 裡的 `auth` 不會被採用），由他們自己編輯：
+
+```yaml
+auth: api-key
+```
+
+要改回 ChatGPT 登入就把那一行改成 `auth: chatgpt` 或刪掉。同時要說明：
+
+- 兩種登入方式並存，預設是 ChatGPT 登入；**不會自動切換**，環境裡有 `OPENAI_API_KEY`／`CODEX_API_KEY` 也不會讓 skill 改走 API key
+- **codex-pro 不儲存 API key**：profile 裡不能放 key。`api_key_helper` 放的是「印出 key 的指令」，不是 key 本身
+- 這一版自帶的 runtime 還沒有 API key 傳輸（等上游 parallel-ai-agents#112）；現在選 `api-key`，producer skills 會以 `auth_unsupported` 停下、不送出請求，也不會退回 ChatGPT 登入
 
 ## 與 setup / status / result / cancel 的對比
 
 | 面向 | `/codex-pro:codex-setup` | `/codex-pro:codex-status` | `/codex-pro:codex-result` | `/codex-pro:codex-cancel` | `/codex-pro:codex-config` |
 |---|---|---|---|---|---|
 | Mental model | 環境檢查 | list result files | display single file | informational only | display profile |
-| 讀什麼 | `~/.codex/auth.json` + Codex HTTP wrapper PATH | `.codex-pro/*.md` | 特定 `.codex-pro/<skill>-<ts>.md` | 無檔依賴 | `~/.codex-pro/profile.yaml` + `.codex-pro/profile.yaml` |
+| 讀什麼 | `~/.codex/auth.json` + 自帶的 producer runtime | `.codex-pro/*.md` | 特定 `.codex-pro/<skill>-<ts>.md` | 無檔依賴 | `~/.codex-pro/profile.yaml` + `.codex-pro/profile.yaml` |
 | Argument | 無 | optional `--skill <name>` filter | 位置 / `--latest [<skill>]` 三 mode | 零 argument | 零 argument |
 | Output | env check result | markdown table summary | verbatim file content | static explainer + 3 remediation | markdown table + 2 行 file 存在性 |
 | File mutation | 無 | 無 | 無 | 無 | 無 |
@@ -177,13 +142,14 @@ User 自己建立 profile file（skill 不會自動建立目錄或檔案）。�
 Global profile（per-user、適用每個 codex-pro project，除非 project 覆蓋）：`~/.codex-pro/profile.yaml`
 
 ```yaml
+# 整行註解可以；值不加引號、後面不接註解
 model: gpt-5.6-sol
 effort: xhigh
 max_time: 600
-focus_default: ""
+focus_default:
 ```
 
-Project profile（per-repo、優先於 global）：`<repo>/.codex-pro/profile.yaml`
+Project profile（per-repo、優先於 global；從 repo 內任何子目錄執行都找得到，子目錄自己的 `.codex-pro/profile.yaml` 更近、會優先）：`<repo>/.codex-pro/profile.yaml`
 
 ```yaml
 max_time: 1200

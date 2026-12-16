@@ -5,6 +5,7 @@ checks that what a step reads is what an earlier step wrote. scripts/xval.py dri
 import datetime
 import json
 import os
+import stat
 import re
 import struct
 import subprocess
@@ -85,7 +86,42 @@ def named_run(run: str) -> str:
         run = run[:-1] if run.endswith(os.sep) else (run[:-2] or os.sep)
     if os.path.islink(run):
         raise Stop("target_invalid", "the --run directory is a symbolic link; name the directory itself, not a link to it", record=False)
+    problem = run_place_problem(run)
+    if problem:
+        raise Stop("target_invalid", problem, record=False)
     return run
+
+
+def run_place_problem(run: str) -> str | None:
+    """Why the run may not live where it is named, or None (#27, B). The run holds copies of the user's images, so
+    it has to be the user's own: a directory made beforehand by another account is not taken over, whatever it
+    holds, and neither it nor the folder holding it may be writable by other accounts, who could then replace
+    what a step reads. The holding folder is the one the system reaches, so a link (a `.codex-pro` that points
+    elsewhere) is judged by its target; a sticky folder such as the system's temporary one is accepted, since
+    there only the owner can move a directory away. Checked where each step starts; nothing is written first."""
+    uid = os.geteuid()
+    try:
+        own = os.lstat(run)
+    except OSError:
+        own = None
+    if own is not None and stat.S_ISDIR(own.st_mode):
+        if own.st_uid != uid:
+            return ("the --run directory belongs to another account; use a new directory of your own, such as "
+                    ".codex-pro/visual-xval-run-<timestamp>")
+        if own.st_mode & 0o022:
+            return ("the --run directory can be written by other accounts; remove that permission (chmod go-w on "
+                    "it) or use a new directory")
+    try:
+        holder = os.stat(os.path.dirname(_joined(run)))   # the folder as reached: a link is judged by its target
+    except OSError:
+        return None   # not there yet: init makes it, and the next step checks it
+    if holder.st_uid not in (uid, 0):
+        return ("the folder that holds the --run directory belongs to another account; put the run in a folder "
+                "of your own")
+    if holder.st_mode & 0o022 and not holder.st_mode & stat.S_ISVTX:
+        return ("the folder that holds the --run directory can be written by other accounts, who could replace "
+                "the run; remove that permission (chmod go-w on that folder) or put the run elsewhere")
+    return None
 
 
 def _joined(path: str) -> str:
@@ -192,7 +228,19 @@ def run_dir(run: str) -> None:
     if os.path.isdir(run) and not is_run_dir(run) and os.listdir(run):
         raise Stop("target_invalid", "the --run directory is not a run directory: it already holds other files; use a "
                    "new directory such as .codex-pro/visual-xval-run-<timestamp>", record=False)   # F5: by role
-    os.makedirs(run, exist_ok=True)
+    # the run is the user's alone, and a folder made on the way is not writable by others, whatever the umask (#27)
+    missing, at = [], _joined(run)
+    while not os.path.lexists(at) and os.path.dirname(at) != at:
+        missing.append(at)
+        at = os.path.dirname(at)
+    for made in reversed(missing):
+        try:
+            os.mkdir(made, 0o700 if made == missing[0] else 0o755)
+        except FileExistsError:
+            pass
+    problem = run_place_problem(run)   # made in between by someone else: not taken over
+    if problem:
+        raise Stop("target_invalid", problem, record=False)
     if not os.path.lexists(os.path.join(run, ".gitignore")):
         write_text(os.path.join(run, ".gitignore"), RUN_MARK + "\n*\n")
 
@@ -558,8 +606,8 @@ def uses_up(run: str, step: str, asked: bool = False) -> bool:
         # itself. A step that stopped before that found the record changed and sent nothing (round 20, C1)
         return asked
     requests = load(os.path.join(run, "requests.json"), {})
-    asked = requests.get(match.group(1)) if isinstance(requests, dict) else None
-    return isinstance(asked, dict) and bool(asked.get("requested_at"))
+    entry = requests.get(match.group(1)) if isinstance(requests, dict) else None   # not `asked`, the caller's flag
+    return isinstance(entry, dict) and bool(entry.get("requested_at"))
 
 
 def keeps_error(run: str) -> bool:
