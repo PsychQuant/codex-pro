@@ -42,6 +42,7 @@ declare -a REQUIRED_RESOURCES=(
   "skills/codex-batch/references/script-template.sh"
   "references/defaults.json"
   "references/profile-contract.md"
+  "references/resolve_profile.py"
   "references/roles.yaml"
   "bin/codex-call"
   "bin/codex-pro-call"
@@ -534,12 +535,12 @@ done
 
 # ── codex-setup 的具名特例 ───────────────────────────────────────
 # 兩個 host 都從 skill 自己的位置定位 bundled runtime（#15）。Claude Code 版另有
-# 專用的 manifest self-check（四項檢查）；Codex 生成版以 native markers 判斷套件
-# 完整性，檢查是三項（OAuth、producer runtime、visual-xval 前置需求）。
+# 專用的 manifest self-check（五項檢查）；Codex 生成版以 native markers 判斷套件
+# 完整性，檢查是四項（OAuth、producer runtime、visual-xval 前置需求、登入方式）。
 SETUP_MIRROR="$MIRROR_DIR/codex-setup/SKILL.md"
 if [ -r "$SETUP_MIRROR" ]; then
   # 掃描列表只放 Codex 生成版不得依賴的 Claude-only token 與過期報表契約。
-  for token in "CLAUDE_PLUGIN_ROOT" ".claude-plugin" "/plugin update" "四項" "<Check 3" "Check 4"; do
+  for token in "CLAUDE_PLUGIN_ROOT" ".claude-plugin" "/plugin update" "五項" "<Check 3" "Check 5"; do
     if grep -qF "$token" "$SETUP_MIRROR"; then
       fail "codex-setup mirror still references Claude-only '$token'"
     else
@@ -554,10 +555,10 @@ if [ -r "$SETUP_MIRROR" ]; then
     fail "codex-setup mirror does not explain its native bundle integrity check"
   fi
 
-  if grep -qF "按順序執行以下三項檢查" "$SETUP_MIRROR" && grep -qF "三項檢查完成後" "$SETUP_MIRROR"; then
-    pass "codex-setup mirror's report contract says three checks"
+  if grep -qF "按順序執行以下四項檢查" "$SETUP_MIRROR" && grep -qF "四項檢查完成後" "$SETUP_MIRROR"; then
+    pass "codex-setup mirror's report contract says four checks"
   else
-    fail "codex-setup mirror does not state the three-check contract"
+    fail "codex-setup mirror does not state the four-check contract"
   fi
 fi
 
@@ -857,6 +858,28 @@ if [ -x "$GENERATOR" ]; then
     PYC_STATUS=0
     PYC_TEXT=$("$MANIFEST_REPO/scripts/generate-codex-skills.sh" --output "$PYC_OUTPUT" 2>&1) || PYC_STATUS=$?
     assert_eq 0 "$PYC_STATUS" "a __pycache__ left in the source tree does not stop the generator"
+
+    # #13: a Claude-only phrase that no rule converts must stop the generation, whichever skill it
+    # is in, and the message must say what to do. Each case adds one line to a source skill.
+    residue_case() {   # residue_case <skill> <line added to the source> <label in the message> <test name>
+      local skill_file="$MANIFEST_REPO/plugins/codex-pro/skills/$1/SKILL.md" status=0 text
+      cp -- "$skill_file" "$TEST_TMP_ROOT/residue-keep.md"
+      printf '\n%s\n' "$2" >>"$skill_file"
+      text=$("$MANIFEST_REPO/scripts/generate-codex-skills.sh" --output "$MANIFEST_REPO/residue output" 2>&1) || status=$?
+      cp -- "$TEST_TMP_ROOT/residue-keep.md" "$skill_file"
+      if [ "$status" -ne 0 ] && printf '%s' "$text" | grep -qF "host residue ($3)" \
+         && printf '%s' "$text" | grep -qF "Host wording (#13)"; then
+        pass "$4"
+      else
+        fail "$4 (status=$status): $text"
+      fi
+    }
+    residue_case codex-status 'Use the Agent tool for this.' "Agent tool" "residue gate: a Claude Code tool name stops the generation"
+    residue_case codex-result '在 Claude Code 裡會看到表格。' "Claude Code" "residue gate: the host's name stops the generation"
+    residue_case codex-batch 'Start it with `run_in_background`.' "run_in_background" "residue gate: a Claude Code tool option stops the generation"
+    residue_case codex-config '問題用 AskUserQuestion 提出。' "AskUserQuestion" "residue gate: a Claude Code question tool stops the generation"
+    residue_case codex-cancel 'See /codex-pro:codex-status / :codex-result.' "skill name without its prefix" "residue gate: a skill name fragment stops the generation"
+    residue_case codex-review 'Claude 會替你重試。' "Claude as the host" "residue gate: the host model's name stops the generation outside visual-xval"
     assert_eq 0 "$(find "$PYC_OUTPUT" -name '*.pyc' -print 2>/dev/null | wc -l | tr -d '[:space:]')" \
       "no bytecode reaches the generated skills"
     rm -rf -- "$PYC_DIR" "$PYC_OUTPUT"
@@ -1112,7 +1135,7 @@ import sys
 
 path = Path(sys.argv[1])
 lines = path.read_text(encoding="utf-8").splitlines()
-anchor = "references/roles.yaml"
+anchor = "references/resolve_profile.py"
 mapping = (
     "references/current-parent-resource.txt "
     "references/redirect/sentinel.txt"

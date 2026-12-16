@@ -38,11 +38,6 @@
     {"path": "tests/config.sh", "literal": "gpt-5.0", "anchor": "model=gpt-5.0 source=global", "reason": "made-up profile value: the test needs a name that is not the default"},
     {"path": "tests/config.sh", "literal": "gpt-4.5", "anchor": "model: gpt-4.5", "reason": "made-up profile value: the test needs a name that is not the default"},
     {"path": "tests/config.sh", "literal": "gpt-4.5", "anchor": "\\| gpt-4.5 +\\|", "reason": "made-up profile value: the test needs a name that is not the default"},
-    {"path": "tests/rescue.sh", "literal": "gpt-5.0", "anchor": "model: gpt-5.0", "reason": "made-up profile value: the test needs a name that is not the default"},
-    {"path": "tests/rescue.sh", "literal": "gpt-5.0", "anchor": "gpt-5.0|high|600||project", "reason": "made-up profile value: the test needs a name that is not the default"},
-    {"path": "tests/review.sh", "literal": "gpt-5.0", "anchor": "model: gpt-5.0", "reason": "made-up profile value: the test needs a name that is not the default"},
-    {"path": "tests/review.sh", "literal": "gpt-5.0", "anchor": "model=gpt-5.0 (global)", "reason": "made-up profile value: the test needs a name that is not the default"},
-    {"path": "tests/review.sh", "literal": "gpt-5.0", "anchor": "gpt-5.0|xhigh|1200||mixed", "reason": "made-up profile value: the test needs a name that is not the default"},
     {"path": "tests/e2e-checklist.md", "literal": "gpt-6.1-sol", "anchor": "profile `gpt-6.1-sol`", "reason": "describes a past run"},
     {"path": "tests/e2e.sh", "literal": "gpt-5.6-sol", "anchor": "heading warns on gpt-5.6-sol", "reason": "describes a past run"},
     {"path": "tests/e2e.sh", "literal": "gpt-5.6-sol", "anchor": "drift on gpt-5.6-sol", "reason": "describes a past run"}

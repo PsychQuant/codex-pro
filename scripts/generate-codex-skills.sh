@@ -675,7 +675,7 @@ fi
 
     SETUP_REPORT_SECTION = """## Readiness Report 輸出
 
-三項檢查完成後，把 OAuth、producer runtime 與 consumer availability 組裝成 4 欄
+四項檢查完成後，把 OAuth、producer runtime 與 consumer availability 組裝成 4 欄
 markdown 表格直接回傳給使用者：
 
 ```
@@ -698,12 +698,14 @@ markdown 表格直接回傳給使用者：
 - 有缺項 → `visual-xval: unavailable — <每一個缺項的說明，以「；」分隔>.`（其他 skill 不受影響）
 - `sam installed` → `SAM 2.1: installed.`
 - `sam not_installed` → `SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。`
+
+最後輸出 Check 4（登入方式）的那一行（或兩行）。它們同樣不改變總結句。
 """
 
     sub_exact(r"檢查 Codex OAuth token、自帶的 producer runtime、plugin manifest，並另外回報 visual-xval 的前置需求。",
               "檢查 Codex OAuth token、bundled producer runtime，並分別回報 consumer skills 與 visual-xval 的前置需求。",
               1, "setup description")
-    sub_exact(r"按順序執行以下四項檢查", "按順序執行以下三項檢查", 1,
+    sub_exact(r"按順序執行以下五項檢查", "按順序執行以下四項檢查", 1,
               "setup execution-flow count")
     # The Claude manifest self-check (source Check 3) goes with the Claude package;
     # the visual-xval check (source Check 4) is the same on both hosts and keeps
@@ -713,6 +715,9 @@ markdown 表格直接回傳給使用者：
               flags=re.DOTALL)
     sub_exact(r"### Check 4: visual-xval 前置需求", "### Check 3: visual-xval 前置需求", 1,
               "setup visual-xval check number")
+    # The sign-in route check (source Check 5, #35) is the same on both hosts.
+    sub_exact(r"### Check 5: 登入方式（#35）", "### Check 4: 登入方式（#35）", 1,
+              "setup sign-in check number")
     sub_exact(r"更新或重新安裝 codex-pro plugin 以使用自帶的 runtime",
               "更新或重新安裝 codex-pro 原生 plugin 以使用自帶的 runtime", 1,
               "setup visual-xval image remediation")
@@ -721,7 +726,7 @@ markdown 表格直接回傳給使用者：
 
     for token in ("CLAUDE_PLUGIN_ROOT", ".claude-plugin", "/plugin update",
                   "CODEX_PLUGIN_ROOT", "CODEX_SKILL_ROOT", "CODEX_HOME",
-                  "~/.codex/plugins/cache", "四項", "<Check 3", "Check 4"):
+                  "~/.codex/plugins/cache", "五項", "<Check 3", "Check 5"):
         if token in text:
             fatal(f"unsupported resolver residue '{token}' remains in generated setup")
     for token in ("SKILL_DIR", "BUNDLE_ROOT", "bin/codex-pro-call", "--check",
@@ -730,6 +735,102 @@ markdown 表格直接回傳給使用者：
                   "$codex-cancel"):
         if token not in text:
             fatal(f"generated setup contract is missing '{token}'")
+
+# ── Host wording (#13) ────────────────────────────────────────
+# The source skills keep their Claude Code wording. Everything that holds only in
+# Claude Code is converted here, one rule per phrase, and the gate below fails the
+# generation when a Claude-only token is left in a native skill. A new phrase in a
+# source skill therefore needs a rule here before the bundle can be generated.
+HOST_RULES = {
+    "codex-batch": [
+        (r"allowed-tools: Bash, Read, Write, Glob, Grep, Agent\(general-purpose\)\n",
+         "allowed-tools: Bash, Read, Write, Glob, Grep\n", 1, "batch: allowed-tools"),
+        (r"Run the script in background using Bash with `run_in_background`:",
+         "Run the script as a background shell job and keep its process id, so the session stays free while the chunks run:",
+         1, "batch: background execution"),
+    ],
+    "codex-cancel": [
+        (r"`\$codex-review` / `:codex-rescue` / `:codex-adversarial-review`",
+         "`$codex-review` / `$codex-rescue` / `$codex-adversarial-review`", 1, "cancel: skill names in prose"),
+        (r"Each \$codex-review / :codex-rescue / :codex-adversarial-review",
+         "Each $codex-review / $codex-rescue / $codex-adversarial-review", 1, "cancel: skill names in the explainer"),
+        (r"ask Claude to abort the run", "ask Codex to abort the run", 1, "cancel: who aborts"),
+        (r"Claude Code 在 SKILL\.md 內可用 heredoc", "本 skill 可用 heredoc", 1, "cancel: how the text is printed"),
+    ],
+    "codex-status": [
+        (r"Claude Code REPL 看 markdown render", "Codex 的介面會 render markdown", 1, "status: where the table is read"),
+    ],
+    "codex-config": [
+        (r"Claude Code 載入本 skill 時會顯示本 skill 的 base directory，以該實際路徑設定 `SKILL_DIR`",
+         "Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑，以該路徑的目錄設定 `SKILL_DIR`",
+         1, "config: how the host states the skill directory"),
+    ],
+    "codex-result": [
+        (r"用 Read tool 拿完整 file 內容", "直接讀取完整 file 內容", 1, "result: reading the file"),
+    ],
+    "codex-review": [
+        (r"用 Read tool 讀整檔內容", "直接讀取整檔內容", 1, "review: reading the file"),
+    ],
+    "codex-rescue": [
+        (r"用 Read tool 拿內容", "直接讀取檔案內容", 1, "rescue: reading the context file"),
+    ],
+    "codex-visual-xval": [
+        (r"  - AskUserQuestion\n  - Agent\n", "", 1, "visual-xval: allowed-tools"),
+        (r"（Claude Code 會在載入時顯示 base directory；不得從目前工作目錄猜）",
+         "（Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑，取它所在的目錄；不得從目前工作目錄猜）",
+         1, "visual-xval: how the host states the skill directory"),
+        (r"\*\*用 AskUserQuestion\*\* 告訴使用者", "**直接詢問使用者並等到明確的回答**，告訴使用者",
+         1, "visual-xval: privacy question"),
+        (r"\*\*用 AskUserQuestion 取得同意\*\*", "**直接詢問使用者並取得明確的同意**", 1, "visual-xval: install consent"),
+        (r"（Claude Code：Agent tool）", "（Codex：另開一個沒有本對話內容的子代理）", 1, "visual-xval: the fresh subagent"),
+        (r"嚴禁 `run_in_background`、`&`、nohup", "嚴禁背景執行、`&`、nohup", 1, "visual-xval: foreground rule"),
+        (r"in <RUN>/crops/, with the Read tool\.", "in <RUN>/crops/.", 1, "visual-xval: subagent prompt"),
+        (r"在 Claude Code 裡呼叫 `ask` 時，Bash 工具的 timeout 要設成 600000\n（不設時 120 秒就被結束）。即使如此，它的上限 600 秒等於預設的 `max_time`；",
+         "呼叫 `ask` 時，把宿主對這一次 shell 呼叫的時間上限設到 `max_time` 加 30 秒以上\n（宿主另有上限時以它為準）。宿主的上限不比 `max_time` 大時也一樣：",
+         1, "visual-xval: the host's limit on one shell call"),
+    ],
+}
+for rule in HOST_RULES.get(skill, []):
+    sub_exact(*rule)
+if skill in PRODUCER_SKILLS:
+    sub_exact(r"\*\*嚴禁\*\* `run_in_background`、嚴禁任何形式的背景化", "**嚴禁**任何形式的背景化",
+              1, "producer: foreground rule")
+
+# Wording about the shell tool is the same sentence in several skills; the two
+# hosts differ in the tool's name and in its time limits.
+text = text.replace("（Bash 工具預設 120 秒、最多 600 秒，`max_time` 可以設得更長）",
+                    "（宿主對單一 shell 呼叫的執行時間有上限，`max_time` 可以設得更長）")
+text = text.replace("Bash 工具", "shell 工具")
+
+# The gate. A line that holds one of the allowed phrases is a statement about
+# compatibility or history and may name Claude Code; nothing else may.
+HOST_ALLOWED = (
+    "Claude Code 專用 manifest self-check 已由 Codex bundle 完整性檢查取代",   # setup: what replaced the check
+    "吃光 Claude token cost",                                                   # history of the upstream plugin's bug
+)
+HOST_TOKENS = [
+    ("Claude Code", r"Claude Code"),
+    ("run_in_background", r"run_in_background"),
+    ("Agent tool", r"Agent tool|Agent\("),
+    ("AskUserQuestion", r"AskUserQuestion"),
+    ("Read tool", r"Read tool"),
+    ("Bash tool", r"Bash 工具|Bash tool"),
+    ("Claude namespace", r"/codex-pro:"),
+    ("skill name without its prefix", r"(?<![A-Za-z0-9_$/.-]):codex-[a-z]"),
+    ("Claude-only allowed-tools entry", r"(?m)^(?:allowed-tools:.*\bAgent\b|  - (?:Agent|AskUserQuestion)\s*$)"),
+]
+if skill != "codex-visual-xval":
+    # In visual-xval "Claude" names the first side of the protocol (file names, result
+    # fields, verdicts); the skill says who the first side is in a native bundle.
+    HOST_TOKENS.append(("Claude as the host", r"Claude"))
+for number, line in enumerate(text.split("\n"), 1):
+    if any(phrase in line for phrase in HOST_ALLOWED):
+        continue
+    for label, pattern in HOST_TOKENS:
+        if re.search(pattern, line):
+            fatal(f"host residue ({label}) in the generated skill, line {number}: add a conversion rule under "
+                  f"'Host wording (#13)' in scripts/generate-codex-skills.sh, or an allowed phrase if the line "
+                  f"is a compatibility statement.")
 
 # ── generated marker ─────────────────────────────────────────
 # 插在 frontmatter 之後、body 之前——frontmatter 前加註解會破壞 YAML 解析。

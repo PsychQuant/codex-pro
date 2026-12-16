@@ -79,6 +79,23 @@ Issue: [#26](https://github.com/PsychQuant/codex-pro/issues/26)
 - `codex-cancel` 的說明改寫：現在有 run id 可以 abort，但那個 id 只在啟動它的那個 session 手上，`codex-cancel` 本身仍然不保存狀態、不殺任何行程。
 - `tests/codex-runtime.sh` 新增一節，從三份 SKILL 取出啟動與查詢兩段指令，對 stub 實際執行，檢查每一種查詢結果的輸出。沒有對真的 Codex 後端跑過。
 
+Issue: [#18](https://github.com/PsychQuant/codex-pro/issues/18)、[#19](https://github.com/PsychQuant/codex-pro/issues/19)、[#35](https://github.com/PsychQuant/codex-pro/issues/35)
+
+- **破壞性變更：profile 契約 2.0.0**（`references/defaults.json` 的 `contract_version`）。升級前請先看 `references/profile-contract.md` 第 6 節。
+- **一個解析器（#18）**：新增 `references/resolve_profile.py`，`codex-review`、`codex-rescue`、`codex-adversarial-review`、`codex-visual-xval`、`codex-config` 都呼叫它，五份各自的 inline 解析全部移除。解析是嚴格的：一行只能是空行、以 `#` 開頭的整行註解，或 `key: value`。值加引號、值後面接註解、不認得的 key、重複的 key、不合格式的值，都會停下並印出 `error=profile_invalid layer=… file=… line=… reason=…`，不修正、不改用預設值。producer 以新的失敗類別 `profile_invalid` 停下、不送出請求（visual-xval 是 `target_invalid`，訊息指出哪一層的第幾行）。**原本能用的 `focus_default: ""` 現在會被拒絕**，請改成 `focus_default:`；值後面的註解請移到自己的一行。解析結果每個值各印一行，值裡的 `|` 不再讓後面的欄位錯位。不支援 per-role 覆寫。
+- **project profile 往上找（#19）**：project 層是從目前工作目錄往上到 repo 根（第一個含 `.git` 的目錄）之間最近的 `.codex-pro/profile.yaml`，所以從子目錄執行不再安靜地掉回預設值。不在 repo 裡時只看目前目錄。`codex-config` 的 `Project profile:` 那一行印出實際找到的檔，或找到哪個目錄為止。**結果檔的位置沒有變**：仍寫在目前目錄的 `.codex-pro/`，`codex-status`／`codex-result` 也只看那裡；從子目錄執行時 profile 取自上層、結果寫在子目錄。這是本次實作時定的，issue 的決定只說「在同一個變更裡決定」，請維護者確認。
+- **登入方式的設定（#35，政策部分）**：新增 `auth`（`chatgpt` 預設／`api-key`）與 `api_key_helper`，只從 global profile 讀；project profile 寫了會被忽略並印出一行說明。三個 prose producer 接受 `--auth`，優先於 profile。兩種登入方式並存、不自動切換；環境裡有 `OPENAI_API_KEY`／`CODEX_API_KEY` 不會讓 skill 改走 API key；沒有任何 skill 儲存或印出 key，也不執行 `api_key_helper`。結果檔 frontmatter 多一個 `auth`。`codex-setup` 多一項登入方式檢查（不讀 key、不執行 helper）；`codex-config` 維持唯讀，只印出要加進 global profile 的行。
+- **`api-key` 這條路還不能用**：自帶的 `codex-call` 沒有 API key 傳輸（等上游 parallel-ai-agents#112）。在那之前選了 `api-key`，producer 以 `auth_unsupported` 停下、不送出請求，也不會退回 ChatGPT 登入。`api_key_missing`、`api_key_invalid`、`api_billing` 三個類別只是保留。#35 的其餘部分沒有做：`codex-visual-xval` 與 `codex-batch` 沒有 `--auth` 旗標、`codex-status` 沒有顯示登入方式、rate limit 訊息沒有提到 `--auth api-key`、結果檔沒有 token 數與 served tier。
+- `references/profile-contract.md` 第 4 節關於 `codex-call` 外部契約的說法改寫：上游在釘選的 commit 已有一份 `codex-call-contract.md`（v1），但上游 #35 仍未結案，codex-pro 不把它當成已凍結的契約引用。
+- 測試：`tests/config.sh` 改為執行 SKILL 裡的那一段指令，涵蓋每一種被拒絕的寫法、子目錄、repo 之外、家目錄、global-only 的 `auth`、匯出的 key 不被印出；三個 producer 的測試執行各自的 Step 4.1；`tests/setup.sh` 檢查登入方式那一段不執行 helper。
+
+Issue: [#13](https://github.com/PsychQuant/codex-pro/issues/13)
+
+- **Codex 原生版的 skill 不再帶 Claude Code 專屬的字樣**。來源（`plugins/codex-pro/skills/`）維持 Claude Code 的寫法，差異全部由 `scripts/generate-codex-skills.sh` 轉換：`codex-batch` 的 `run_in_background` 與 `allowed-tools` 裡的 Agent、`codex-cancel` 省略前綴的 skill 名稱與「ask Claude」、`codex-status`／`codex-result`／`codex-config` 的宿主字樣、`codex-visual-xval` 的 `AskUserQuestion`、Agent tool、Bash 工具逾時說明與 `allowed-tools`，以及三個 producer 的 Read tool、Bash 工具與 `run_in_background`。
+- **殘留檢查**：轉換之後，產生器逐行掃描每一份原生 skill，遇到沒被轉換的 Claude 專屬字樣就停下，訊息指出是哪一類、第幾行、規則該加在哪裡。允許出現 Claude Code 的只有明列的相容性與歷史說明。`codex-visual-xval` 裡以「Claude」稱呼協定的第一方（檔名、結果欄位、裁決名稱）不算宿主字樣，維持原樣。
+- `allowed-tools` 在原生版只移除 Claude Code 專屬的項目；沒有查證 Codex 是否讀這個欄位。轉換後的文字沒有在 Codex 裡實際執行過。
+- 測試：`tests/codex-skills-parity.sh` 對六種殘留各加一行到來源副本，確認產生器停下並指出類別。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

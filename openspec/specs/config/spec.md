@@ -22,8 +22,8 @@ The plugin SHALL expose a `/codex-pro:codex-config` skill registered at `plugins
 #### Scenario: Zero-argument invocation displays resolved profile
 
 - **WHEN** a user invokes `/codex-pro:codex-config` with no arguments
-- **THEN** the skill SHALL emit a 4-row markdown table to stdout with columns `field`, `resolved value`, `source`
-- **AND** the skill SHALL emit two informational lines: `Global profile: ~/.codex-pro/profile.yaml (exists / does not exist)` and `Project profile: .codex-pro/profile.yaml (exists / does not exist)`
+- **THEN** the skill SHALL emit a 6-row markdown table to stdout with columns `field`, `resolved value`, `source`
+- **AND** the skill SHALL emit two informational lines: `Global profile: ~/.codex-pro/profile.yaml (exists / does not exist)` and a `Project profile:` line that names the file that was found, relative to the working directory, or says that none exists and up to which directory it looked
 - **AND** the skill SHALL exit 0
 
 #### Scenario: Argument is silently ignored
@@ -61,6 +61,17 @@ code:
   - tests/setup.sh
   - plugins/codex-pro/skills/codex-config/SKILL.md
   - plugins/codex-pro/.claude-plugin/plugin.json
+-->
+
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
 -->
 
 ---
@@ -105,40 +116,44 @@ code:
 ---
 ### Requirement: Config profile resolution algorithm — two-layer with project priority
 
-The skill SHALL resolve the effective profile by loading two YAML files in order: (1) `~/.codex-pro/profile.yaml` as the global layer; (2) `<cwd>/.codex-pro/profile.yaml` as the project layer (where `<cwd>` is the invocation working directory). Field-level merging applies: a field present in the project layer SHALL override the same field in the global layer; a field present only in the global layer SHALL apply; a field absent from both layers SHALL fall back to hardcoded defaults (`model: gpt-5.6-sol`, `effort: xhigh`, `max_time: 600`, `focus_default: ""` (empty string)). Resolution SHALL be lazy per invocation — no caching between runs. Missing files (either layer) SHALL be treated as an empty layer and SHALL NOT raise an error. Malformed YAML (parse failure) SHALL be treated as an empty layer (silent fallback for that layer). Unknown fields in profile YAML SHALL be silently ignored (forward-compat with future schema additions). Field type mismatches (e.g. `max_time: "abc"` instead of int) SHALL cause that single field to fall back to its hardcoded default (other fields unaffected).
+The effective profile SHALL be resolved from two files: (1) `~/.codex-pro/profile.yaml` as the global layer; (2) as the project layer, the nearest `.codex-pro/profile.yaml` found by walking up from the invocation working directory to the repository root, the first directory that holds `.git`, inclusive. Outside a repository the project layer SHALL be looked for in the working directory only. A project file that is the same file as the global one SHALL count as the global layer only. Field-level merging applies: a field present in the project layer SHALL override the same field in the global layer; a field present only in the global layer SHALL apply; a field absent from both layers SHALL fall back to the defaults in `references/defaults.json` (`model: gpt-5.6-sol`, `effort: xhigh`, `max_time: 600`, `auth: chatgpt`) and to empty for `focus_default` and `api_key_helper`. Resolution SHALL be lazy per invocation, with no caching between runs. A missing file SHALL be treated as an empty layer and SHALL NOT raise an error.
+
+Parsing SHALL be strict. A line SHALL be blank, a comment whose first character is `#`, or `key: value` with the key in column 0, one space after the colon and no surrounding whitespace in the value. A quoted value, a comment after a value, an unknown key, a key set twice in one file, a value outside its field's shape, indentation, and any other YAML syntax SHALL stop the resolution with one line `error=profile_invalid layer=<global|project> file=<file> [line=<n>] reason=<reason>` and a non-zero exit. A bad line SHALL NOT be skipped, repaired, or replaced by a default, and no table SHALL be printed. Per-role overrides in `profile.yaml` are not supported.
 
 #### Scenario: Both layers missing — all defaults
 
-- **WHEN** the skill runs in an environment where neither `~/.codex-pro/profile.yaml` nor `<cwd>/.codex-pro/profile.yaml` exists
-- **THEN** the resolved profile SHALL contain all hardcoded defaults
-- **AND** all 4 rows in the output table SHALL show source `(default)`
+- **WHEN** the skill runs in an environment where no profile file exists in either layer
+- **THEN** the resolved profile SHALL contain all defaults
+- **AND** all rows in the output table SHALL show source `(default)`
 
 #### Scenario: Only global layer — global wins for set fields
 
-- **WHEN** the skill runs with `~/.codex-pro/profile.yaml` containing `{model: gpt-5.0}` and no project file
+- **WHEN** the skill runs with `~/.codex-pro/profile.yaml` containing `model: gpt-5.0` and no project file
 - **THEN** the resolved profile SHALL set `model` to `gpt-5.0` with source `global`
-- **AND** the other 3 fields SHALL show source `(default)`
+- **AND** the other fields SHALL show source `(default)`
 
 #### Scenario: Project layer overrides global for set fields
 
-- **WHEN** the skill runs with `~/.codex-pro/profile.yaml` containing `{model: gpt-5.0, max_time: 900}` and `<cwd>/.codex-pro/profile.yaml` containing `{max_time: 1200}`
+- **WHEN** the global profile sets `model: gpt-5.0` and `max_time: 900` and the project profile sets `max_time: 1200`
 - **THEN** the resolved profile SHALL set `model` to `gpt-5.0` with source `global`
 - **AND** SHALL set `max_time` to `1200` with source `project`
-- **AND** the other 2 fields SHALL show source `(default)`
 
-#### Scenario: Malformed YAML silently falls back
+#### Scenario: The project profile is found from a subdirectory
 
-- **WHEN** the skill runs with `<cwd>/.codex-pro/profile.yaml` containing invalid YAML (e.g. a missing colon)
-- **THEN** the project layer SHALL be treated as empty
-- **AND** the skill SHALL NOT raise an error
-- **AND** the skill SHALL exit 0 with the global layer (or defaults) applied
+- **WHEN** a repository holds `.codex-pro/profile.yaml` at its root and the skill runs two directories below the root
+- **THEN** the fields that file sets SHALL be resolved with source `project`
+- **AND** the `Project profile:` line SHALL print `../../.codex-pro/profile.yaml (exists)`
 
-#### Scenario: Unknown profile field is silently ignored
+#### Scenario: Outside a repository a parent's profile is not taken
 
-- **WHEN** the skill runs with `<cwd>/.codex-pro/profile.yaml` containing `{model: gpt-5.0, future_field: foo}`
-- **THEN** the resolved profile SHALL set `model` to `gpt-5.0`
-- **AND** the output table SHALL NOT include a row for `future_field` (only the 4 known fields)
+- **WHEN** the working directory is in no repository and only its parent directory holds `.codex-pro/profile.yaml`
+- **THEN** the project layer SHALL be empty
 
+#### Scenario: A malformed line stops the resolution
+
+- **WHEN** a profile file holds a quoted value, a comment after a value, an unknown key, a repeated key, or a value outside its field's shape
+- **THEN** the resolver SHALL exit non-zero with `error=profile_invalid` naming the layer, the file and the line
+- **AND** SHALL NOT print the table, and SHALL NOT fall back to the other layer or to a default for that file
 
 <!-- @trace
 source: bump-default-model-gpt56sol
@@ -159,25 +174,38 @@ code:
   - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
 -->
 
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
+-->
+
 ---
-### Requirement: Config v0.1 schema is exactly 4 fields
+### Requirement: Config schema is exactly 6 fields
 
-The v0.1 profile schema SHALL contain exactly 4 fields with the types and defaults specified below. The `/codex-pro:codex-config` output table SHALL contain exactly 4 rows, one per schema field, in the listed order.
+The profile schema SHALL contain exactly 6 fields with the shapes and defaults specified below. The `/codex-pro:codex-config` output table SHALL contain exactly 6 rows, one per schema field, in the listed order.
 
-| Field | YAML type | Hardcoded default | Producer skills that use it |
+| Field | Shape | Default | Used by |
 | --- | --- | --- | --- |
-| `model` | string | `gpt-5.6-sol` | review / rescue / adversarial-review |
-| `effort` | string | `xhigh` | review / rescue / adversarial-review |
-| `max_time` | int (seconds) | `600` | review / rescue / adversarial-review |
-| `focus_default` | string | `""` (empty) | adversarial-review only |
+| `model` | model identifier (letters, digits, `. _ : -`, at most 64) | `gpt-5.6-sol` | review / rescue / adversarial-review / visual-xval |
+| `effort` | lowercase word | `xhigh` | review / rescue / adversarial-review / visual-xval |
+| `max_time` | positive integer (seconds) | `600` | review / rescue / adversarial-review / visual-xval |
+| `focus_default` | one line, at most 200 characters, may be empty | empty | adversarial-review only |
+| `auth` | `chatgpt` or `api-key`; global layer only | `chatgpt` | the four producers |
+| `api_key_helper` | one line, at most 500 characters, may be empty; global layer only | empty | reserved for the API-key transport; no skill runs it |
 
-`max_findings`, `sandbox`, retry/backoff, timeout-per-skill, multi-profile, named profiles, env-var overrides, model-escalation fields, and schema versioning are explicitly OUT of v0.1 scope (the model-escalation field was evaluated and rejected during issue #3: `gpt-5.6-sol` is already the top available model on the codex-call path, so an escalation target does not exist).
+`max_findings`, `sandbox`, retry/backoff, timeout-per-skill, multi-profile, named profiles, per-role overrides, env-var overrides, model-escalation fields, and schema versioning are explicitly OUT of scope (the model-escalation field was evaluated and rejected during issue #3: `gpt-5.6-sol` is already the top available model on the codex-call path, so an escalation target does not exist).
 
-#### Scenario: Output table has exactly 4 rows in canonical order
+#### Scenario: Output table has exactly 6 rows in canonical order
 
 - **WHEN** a user invokes `/codex-pro:codex-config`
-- **THEN** the output table body SHALL contain exactly 4 rows
-- **AND** the rows SHALL appear in this order: `model`, `effort`, `max_time`, `focus_default`
+- **THEN** the output table body SHALL contain exactly 6 rows
+- **AND** the rows SHALL appear in this order: `model`, `effort`, `max_time`, `focus_default`, `auth`, `api_key_helper`
 
 ##### Example: full default state
 
@@ -187,6 +215,8 @@ The v0.1 profile schema SHALL contain exactly 4 fields with the types and defaul
 | effort         | xhigh          | (default) |
 | max_time       | 600            | (default) |
 | focus_default  |                | (default) |
+| auth           | chatgpt        | (default) |
+| api_key_helper |                | (default) |
 
 #### Scenario: focus_default is read by adversarial-review only
 
@@ -213,3 +243,77 @@ code:
   - README.md
   - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
 -->
+
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
+-->
+
+---
+### Requirement: One shared profile resolver
+
+Every skill that resolves the profile (`codex-review`, `codex-rescue`, `codex-adversarial-review`, `codex-visual-xval`, `codex-config`) SHALL do so by running `references/resolve_profile.py` from its own bundle, and SHALL NOT carry a parser of its own. The resolver SHALL read files and print only: it SHALL NOT write a file and SHALL NOT run a command. It SHALL print each resolved value on its own line, or as one JSON object, so that no character in a value can shift another field. Producer result files SHALL stay under the working directory's `.codex-pro/`; where the profile was found does not move them.
+
+#### Scenario: A value that holds a separator does not shift fields
+
+- **WHEN** a profile sets `effort: high|low`
+- **THEN** the resolver SHALL refuse the value with `error=profile_invalid`
+- **AND** no producer SHALL send a request with the model, effort or max time taken from a shifted position
+
+#### Scenario: A producer stops on an invalid profile
+
+- **WHEN** a producer skill runs and the resolver exits non-zero
+- **THEN** the producer SHALL send no request and SHALL write a failure result file with `error: profile_invalid`
+- **AND** `codex-visual-xval` SHALL record the reason in the run's `profile.json` and stop at `ask` with `target_invalid`, naming the layer and the line without repeating the user's value
+
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
+-->
+
+
+---
+### Requirement: Sign-in route setting
+
+Two sign-in routes SHALL be supported side by side: the ChatGPT sign-in, which is the default, and an OpenAI API key, selected only by an explicit choice. The route SHALL be resolved in this order: a producer's `--auth` flag, the `auth` field of the global profile, the default `chatgpt`. `auth` and `api_key_helper` in a project profile SHALL NOT be used, and a one-line notice SHALL say so. An API key exported in the environment SHALL NOT select the route. No skill SHALL switch routes by itself, in either direction. No skill SHALL store an API key, print one, or run `api_key_helper`. Until the bundled `codex-call` has an API-key transport, a producer whose route resolves to `api-key` SHALL stop before any request with the failure class `auth_unsupported` (`target_invalid` in `codex-visual-xval`, with the reason recorded). `codex-config` SHALL stay read-only and SHALL show the lines the user adds to the global profile to change the route. The failure classes `api_key_missing`, `api_key_invalid` and `api_billing` are reserved for the transport.
+
+#### Scenario: A project profile cannot choose who pays
+
+- **WHEN** the project profile sets `auth: api-key` and the global profile sets no `auth`
+- **THEN** the resolved route SHALL be `chatgpt`
+- **AND** the output SHALL carry a notice that the project setting was not used
+
+#### Scenario: An exported key does not select the route
+
+- **WHEN** `OPENAI_API_KEY` or `CODEX_API_KEY` is set in the environment and no `auth` is set
+- **THEN** the resolved route SHALL be `chatgpt`
+- **AND** the key's value SHALL NOT appear in any output
+
+#### Scenario: The API-key route stops instead of falling back
+
+- **WHEN** the route resolves to `api-key` in this version
+- **THEN** the producer SHALL send no request, SHALL NOT use the ChatGPT sign-in instead, and SHALL report `auth_unsupported`
+
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
+-->
+

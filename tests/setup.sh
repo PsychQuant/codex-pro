@@ -647,4 +647,38 @@ assert_contains "$readonly_changes" "changed: .codex/auth.json (mode" \
 assert_contains "$readonly_changes" "changed: .codex/sessions/rollout.jsonl (" \
   "the read-only comparison names a file whose content changed"
 
+# ── Check 5: sign-in route (#35) ────────────────────────────────
+route_block="$SETUP_TEST_ROOT/route-check.sh"
+skill_block "$source_setup" "### Check 5: 登入方式（#35）" 1 >"$route_block"
+route_skill_dir="$REPO_ROOT/plugins/codex-pro/skills/codex-setup"
+route_home="$SETUP_TEST_ROOT/route-home"
+route_cwd="$SETUP_TEST_ROOT/route-cwd"
+mkdir -p "$route_home/.codex-pro" "$route_cwd"
+run_route() { ( cd "$route_cwd" && env -u OPENAI_API_KEY -u CODEX_API_KEY "$@" HOME="$route_home" SKILL_DIR="$route_skill_dir" bash "$route_block" 2>&1 ); }
+out=$(run_route)
+assert_contains "$out" "route=chatgpt" "sign-in route defaults to the ChatGPT sign-in"
+assert_contains "$out" "api_key_env=unset" "no exported key is reported as unset"
+out=$(run_route OPENAI_API_KEY=made-up-key-value)
+assert_contains "$out" "route=chatgpt" "an exported key does not select the API-key route"
+assert_contains "$out" "api_key_env=set" "an exported key is reported as set"
+case "$out" in
+  *made-up-key-value*) fail "the sign-in check never prints the key" ;;
+  *) pass "the sign-in check never prints the key" ;;
+esac
+printf 'auth: api-key\napi_key_helper: touch %s/helper-ran\n' "$SETUP_TEST_ROOT" >"$route_home/.codex-pro/profile.yaml"
+out=$(run_route)
+assert_contains "$out" "route=api-key" "auth: api-key in the global profile is reported"
+assert_no_file "$SETUP_TEST_ROOT/helper-ran" "the sign-in check does not run api_key_helper"
+printf 'auth: "api-key"\n' >"$route_home/.codex-pro/profile.yaml"
+out=$(run_route)
+assert_contains "$out" "route=unresolved" "a profile that cannot be parsed leaves the route unresolved"
+assert_contains "$out" "error=profile_invalid layer=global" "and the resolver's message is repeated"
+native_route="$SETUP_TEST_ROOT/native-route-check.sh"
+skill_block "$REPO_ROOT/skills/codex-setup/SKILL.md" "### Check 4: 登入方式（#35）" 1 >"$native_route"
+if cmp -s "$route_block" "$native_route"; then
+  pass "the native setup carries the same sign-in check"
+else
+  fail "the native setup carries the same sign-in check"
+fi
+
 report_summary "setup"

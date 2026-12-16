@@ -15,7 +15,7 @@ allowed-tools:
 
 # $codex-cancel — Informational Only (v0.2 stateless limitation)
 
-**informational only** — codex-pro 的 producer 是 stateless single-shot：每個 `$codex-review` / `:codex-rescue` / `:codex-adversarial-review` invocation 以 `codex-call --detach` 啟動一個 worker（一次 HTTPS 請求、由 `--max-time` 自己結束），再以 `codex-call --poll` 等它（#26）；`$codex-visual-xval` 帶圖片，仍是同步呼叫。codex-pro 不保存 job 清單或 run id，chatgpt.com/backend-api 也沒有 cancel API，所以**本 skill 沒有東西可以終止**；要中止進行中的 run，由啟動它的那個 session 執行 `codex-call --abort <run id>`（見下方第 1 條）。
+**informational only** — codex-pro 的 producer 是 stateless single-shot：每個 `$codex-review` / `$codex-rescue` / `$codex-adversarial-review` invocation 以 `codex-call --detach` 啟動一個 worker（一次 HTTPS 請求、由 `--max-time` 自己結束），再以 `codex-call --poll` 等它（#26）；`$codex-visual-xval` 帶圖片，仍是同步呼叫。codex-pro 不保存 job 清單或 run id，chatgpt.com/backend-api 也沒有 cancel API，所以**本 skill 沒有東西可以終止**；要中止進行中的 run，由啟動它的那個 session 執行 `codex-call --abort <run id>`（見下方第 1 條）。
 
 本 skill 為 stdout-only informational explainer + 3 條 remediation：不殺 PID、不送 HTTPS、不寫任何 file、不建立 `.codex-pro/`、不 signal 任何 process。Output deterministic（同 invocation 永遠 byte-identical），讓 user 一眼認出這是 known displayed limitation 而非 transient failure。
 
@@ -37,7 +37,7 @@ allowed-tools:
 ```
 codex-pro cancel — informational only
 
-Each $codex-review / :codex-rescue / :codex-adversarial-review
+Each $codex-review / $codex-rescue / $codex-adversarial-review
 invocation is single-shot and stateless: it starts one codex-call worker
 (codex-call --detach) that sends one HTTPS request, and the skill waits for it
 with codex-call --poll. The worker stops by itself at --max-time. This skill
@@ -46,7 +46,7 @@ to terminate, and it signals no process.
 
 If you need to abort a running invocation, choose one:
 
-  1. In the session that started it, ask Claude to abort the run. It runs
+  1. In the session that started it, ask Codex to abort the run. It runs
      `codex-call --abort <run id>` with the run id the start step printed.
      Ctrl-C alone stops the waiting, not the worker
      ($codex-visual-xval sends synchronously: there Ctrl-C stops it).
@@ -58,7 +58,7 @@ If you need to abort a running invocation, choose one:
 This message is not an error. exit 0.
 ```
 
-Output deterministic — bytes 永遠相同。Claude Code 在 SKILL.md 內可用 heredoc / printf 直接寫死、bash function 或 inline command 印出。**No template expansion / no env var interpolation / no timestamp 等動態元素**。
+Output deterministic — bytes 永遠相同。本 skill 可用 heredoc / printf 直接寫死、bash function 或 inline command 印出。**No template expansion / no env var interpolation / no timestamp 等動態元素**。
 
 ## 與 status / result 的對比
 

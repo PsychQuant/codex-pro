@@ -587,6 +587,12 @@ def profile(run: str) -> tuple[dict, str]:
     ok = (isinstance(data, dict) and all(text(data.get(k)) for k in ("model", "effort"))
           and isinstance(data.get("max_time"), int) and not isinstance(data.get("max_time"), bool) and data["max_time"] > 0)
     if not ok:
+        at = data.get("invalid_at") if isinstance(data, dict) else None
+        if isinstance(at, str) and re.fullmatch(r"auth setting|profile|(global|project) profile(, line [0-9]{1,6})?", at):
+            # Step 4.1 could not resolve the profile (#18) or the sign-in route has no transport (#35). The place is
+            # one of a few fixed forms; the reason holds the user's text and stays in profile.json.
+            raise Stop("target_invalid", f"the profile was not resolved ({at}); the reason is in profile.json, and "
+                       "/codex-pro:codex-config shows it; nothing was sent")
         if isinstance(data, dict):   # the field by name; the value is the user's and stays in profile.json (M10, L6; round 9)
             bad = [k for k in ("model", "effort") if not text(data.get(k))]
             t = data.get("max_time")   # a bool is not a time (round 5, N7)

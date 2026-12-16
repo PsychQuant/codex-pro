@@ -154,41 +154,36 @@ symlink 再處理後面的 `..`，作業系統到不了的目錄不算目錄，�
 
 ### Step 4.1: Resolve profile
 
-讀 `~/.codex-pro/profile.yaml`（global）與 `.codex-pro/profile.yaml`（project，優先），缺的欄位用
-hardcoded default（`gpt-5.6-sol` / `xhigh` / `600`，鏡像 [`references/defaults.json`](../../references/defaults.json)），
-結果寫進 `$RUN/profile.json`；值不合法時照原樣寫進去並附上原因，不換成預設值，`ask` 會以 `target_invalid` 停下。原因與使用者的原值留在 `profile.json`；`ask` 的訊息與結果檔只寫是哪個欄位，不帶原值。之後的步驟都從這個檔案讀，不靠 shell 變數：每次 Bash 呼叫都是新的 shell，
-變數到下一步就不見了，原本 `ask` 會因此安靜地改用預設值。
+profile 由五個 skill 共用的解析器 `references/resolve_profile.py` 解析（#18）：global 是 `~/.codex-pro/profile.yaml`，
+project（優先）是從目前工作目錄往上到 repo 根之間最近的 `.codex-pro/profile.yaml`（#19），缺的欄位用
+[`references/defaults.json`](../../references/defaults.json) 的值（`gpt-5.6-sol` / `xhigh` / `600`）。解析是嚴格的：引號、值後面的註解、
+不認得的 key、不合格式的值都會讓解析停下。
+結果寫進 `$RUN/profile.json`；profile 檔無法解析，或登入方式是 `api-key`（這一版沒有 API key 傳輸，而且不會自動改用
+ChatGPT 登入，#35）時，不寫任何 model，改寫原因（`invalid`）與位置（`invalid_at`），不換成預設值，`ask` 會以 `target_invalid` 停下。
+原因留在 `profile.json`；`ask` 的訊息與結果檔只寫是哪一層 profile 的第幾行，不帶使用者的原值。之後的步驟都從這個檔案讀，不靠 shell 變數：每次
+Bash 呼叫都是新的 shell，
+變數到下一步就不見了，原本 `ask` 會因此安靜地改用預設值。`SKILL_DIR` 是本 skill 的 base directory。
 
 ```bash
-python3 - "$RUN" <<'PY'
+PROFILE_STATUS=0
+PROFILE_JSON=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
+PROFILE_STATUS="$PROFILE_STATUS" PROFILE_JSON="$PROFILE_JSON" python3 - "$RUN" <<'PY'
 import json, os, re, sys
-DEFAULTS = {"model": "gpt-5.6-sol", "effort": "xhigh", "max_time": 600}
-def parse(path):
-    if not os.path.exists(path):
-        return {}
-    out = {}
-    for line in open(path).read().splitlines():
-        m = re.match(r'^(\w+):\s*(.*)$', line)
-        if m:
-            v = m.group(2).strip()
-            out[m.group(1)] = v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v
-    return out
-g = parse(os.path.expanduser("~/.codex-pro/profile.yaml"))
-p = parse(".codex-pro/profile.yaml")
-resolved, sources, invalid = {}, set(), ""
-for f, d in DEFAULTS.items():
-    v, s = (p[f], "project") if f in p else ((g[f], "global") if f in g else (d, "default"))
-    if f == "max_time":
-        try: v = int(v)
-        except (ValueError, TypeError): pass
-        if not isinstance(v, int) or v <= 0:   # kept as given, not replaced by the default; `ask` refuses it
-            invalid = f"profile max_time is not a positive integer ({v!r}, {s} profile)"
-    resolved[f] = v; sources.add(s)
-ps = "mixed" if {"project", "global"} <= sources else ("project" if "project" in sources else ("global" if "global" in sources else "default"))
-out = {**resolved, "profile_source": ps, **({"invalid": invalid} if invalid else {})}
+status, text = os.environ["PROFILE_STATUS"], os.environ["PROFILE_JSON"]
+if status == "0":
+    got = json.loads(text)
+    out = {k: got[k] for k in ("model", "effort", "max_time", "profile_source")}
+    if got["auth"] != "chatgpt":
+        out = {"profile_source": got["profile_source"], "invalid_at": "auth setting",
+               "invalid": "auth is api-key, and this version has no API-key transport; nothing falls back to the ChatGPT sign-in"}
+    notice = got.get("notice") or ""
+else:
+    where = re.search(r"layer=(global|project)(?: file=\S+)?(?: line=(\d+))?", text)
+    at = ("%s profile%s" % (where.group(1), ", line " + where.group(2) if where.group(2) else "")) if where else "profile"
+    out, notice = {"invalid_at": at, "invalid": text.strip()[:500]}, ""
 with open(os.path.join(sys.argv[1], "profile.json"), "w") as fh:
     json.dump(out, fh)
-print(json.dumps({"error": "target_invalid", "detail": invalid} if invalid else out))
+print(json.dumps({"error": "target_invalid", "detail": out["invalid"]} if "invalid" in out else {**out, "notice": notice}))
 PY
 ```
 

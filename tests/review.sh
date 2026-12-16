@@ -538,40 +538,69 @@ else
   fail "hardcoded default 600 missing"
 fi
 
-# ── behavioral: extract the producer resolver, run it against a fake profile ──
+# ── behavioral: run the skill's own Step 4.1 block against fake profiles (#18, #19, #35) ──
 RRES=$(mktemp)
 python3 - "$REVIEW_SKILL" "$RRES" <<'PY'
 import re, sys
 c = open(sys.argv[1]).read()
-m = re.search(r"PROFILE_RESOLVED=\$\(python3 - <<'PY'\n(.*?)\nPY\n\)", c, re.DOTALL)
-if not m:
+sec = re.search(r"### Step 4\.1: Resolve profile\n(.*?)\n### Step 4\.2", c, re.DOTALL)
+blocks = re.findall(r"```bash\n(.*?)\n```", sec.group(1), re.DOTALL) if sec else []
+if len(blocks) != 1:
     sys.exit("RESOLVER_EXTRACT_FAIL")
-open(sys.argv[2], "w").write(m.group(1))
+open(sys.argv[2], "w").write(blocks[0] + "\nprintf 'got=%s|%s|%s|%s|%s|%s\\n' \"$MODEL\" \"$EFFORT\" \"$MAX_TIME\" \"$FOCUS_DEFAULT\" \"$AUTH\" \"$PROFILE_SOURCE\"\n")
 PY
 if [ -s "$RRES" ]; then
-  pass "behavioral: extracted review profile resolver from SKILL.md"
+  pass "behavioral: extracted review Step 4.1 block from SKILL.md"
+  if grep -q "python3 - <<'PY'" "$RRES"; then
+    fail "review Step 4.1 carries no parser of its own (#18)"
+  else
+    pass "review Step 4.1 carries no parser of its own (#18)"
+  fi
+  step41() {   # step41 <home> <cwd> [AUTH_FLAG]
+    ( cd "$2" && HOME="$1" SKILL_DIR="$(dirname "$REVIEW_SKILL")" bash -c "$(sed "s/^AUTH_FLAG=\"\"\$/AUTH_FLAG=\"${3:-}\"/" "$RRES")" 2>&1 )
+  }
   th=$(mktemp -d); tp=$(mktemp -d)
-  mkdir -p "$th/.codex-pro"; printf 'model: gpt-5.0\n' > "$th/.codex-pro/profile.yaml"
-  mkdir -p "$tp/.codex-pro"; printf 'max_time: 1200\n' > "$tp/.codex-pro/profile.yaml"
-  out=$(cd "$tp" && HOME="$th" python3 "$RRES" 2>&1)
-  # expected: model=gpt-5.0 (global) max_time=1200 (project) -> source=mixed
-  if [ "$out" = "gpt-5.0|xhigh|1200||mixed" ]; then
-    pass "behavioral: review resolver yields gpt-5.0|xhigh|1200||mixed"
-  else
-    fail "behavioral: review resolver wrong output: '$out'"
-  fi
-  # no-profile: both layers missing -> all hardcoded defaults (issue #4)
+  mkdir -p "$th/.codex-pro" "$tp/.git" "$tp/.codex-pro" "$tp/sub/dir"
+  printf 'model: fake-model-a\n' > "$th/.codex-pro/profile.yaml"
+  printf '# a comment line\nmax_time: 1200\n' > "$tp/.codex-pro/profile.yaml"
+  out=$(step41 "$th" "$tp")
+  assert_contains "$out" "got=fake-model-a|xhigh|1200||chatgpt|mixed" "behavioral: review Step 4.1 resolves global and project layers"
+  assert_contains "$out" "profile_error=
+" "behavioral: review Step 4.1 reports no error for a valid profile"
+  out=$(step41 "$th" "$tp/sub/dir")
+  assert_contains "$out" "got=fake-model-a|xhigh|1200||chatgpt|mixed" "behavioral: review finds the project profile from a subdirectory (#19)"
   eth=$(mktemp -d); etp=$(mktemp -d)
-  out2=$(cd "$etp" && HOME="$eth" python3 "$RRES" 2>&1)
-  rm -rf "$eth" "$etp"   # cleanup before assert — no residue if fail aborts (#4 verify F7)
-  if [ "$out2" = "gpt-5.6-sol|xhigh|600||default" ]; then
-    pass "behavioral: review resolver no-profile yields all defaults (gpt-5.6-sol|xhigh|600||default)"
-  else
-    fail "behavioral: review no-profile wrong output: '$out2'"
-  fi
+  out2=$(step41 "$eth" "$etp")
+  rm -rf "$eth" "$etp"
+  assert_contains "$out2" "got=gpt-5.6-sol|xhigh|600||chatgpt|default" "behavioral: review no-profile yields all defaults"
+  printf 'model: fake-model-a # pinned\n' > "$tp/.codex-pro/profile.yaml"
+  out=$(step41 "$th" "$tp/sub")
+  assert_contains "$out" "profile_error=profile_invalid" "behavioral: review stops on a trailing comment (#18)"
+  assert_contains "$out" "line=1" "behavioral: review names the line of the bad profile entry"
+  assert_contains "$out" "got=|||||" "behavioral: review sets no model from a profile it could not parse"
+  printf 'effort: high|x\n' > "$tp/.codex-pro/profile.yaml"
+  out=$(step41 "$th" "$tp")
+  assert_contains "$out" "profile_error=profile_invalid" "behavioral: review refuses a value with a separator instead of shifting fields (#18)"
+  rm -f "$tp/.codex-pro/profile.yaml"
+  printf 'auth: api-key\n' > "$th/.codex-pro/profile.yaml"
+  out=$(step41 "$th" "$tp")
+  assert_contains "$out" "profile_error=auth_unsupported" "behavioral: review stops when the API-key route is selected (#35)"
+  printf 'model: fake-model-a\n' > "$th/.codex-pro/profile.yaml"
+  out=$(step41 "$th" "$tp" "api-key")
+  assert_contains "$out" "profile_error=auth_unsupported" "behavioral: review --auth api-key overrides the profile and stops (#35)"
+  out=$(OPENAI_API_KEY=made-up-value step41 "$th" "$tp")
+  assert_contains "$out" "|chatgpt|" "behavioral: review an exported key does not select the API-key route (#35)"
+  case "$out" in
+    *made-up-value*) fail "behavioral: review Step 4.1 never prints an exported key" ;;
+    *) pass "behavioral: review Step 4.1 never prints an exported key" ;;
+  esac
+  printf 'auth: api-key\n' > "$tp/.codex-pro/profile.yaml"
+  out=$(step41 "$th" "$tp")
+  assert_contains "$out" "|chatgpt|" "behavioral: review ignores auth in a project profile (#35)"
+  assert_contains "$out" "profile_notice=\`auth\` in the project profile" "behavioral: review says the project auth was not used"
   rm -rf "$th" "$tp"
 else
-  fail "behavioral: could not extract review resolver"
+  fail "behavioral: could not extract review Step 4.1 block"
 fi
 rm -f "$RRES"
 

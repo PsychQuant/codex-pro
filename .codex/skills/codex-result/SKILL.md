@@ -105,7 +105,7 @@ esac
 
 ## Step 3: Display file content
 
-用 Read tool 拿完整 file 內容、印到 stdout（含 YAML frontmatter + Markdown body 全部、不重排不過濾）：
+直接讀取完整 file 內容、印到 stdout（含 YAML frontmatter + Markdown body 全部、不重排不過濾）：
 
 ```bash
 if [ -f "$TARGET" ]; then

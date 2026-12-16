@@ -5,7 +5,7 @@ description: |
   parallel-execute codex exec (model and reasoning effort chosen per run) with structured prompts, monitor progress.
   Use when: "batch generate", "codex batch", "parallel codex", "generate solutions/summaries/translations for each chapter"
 argument-hint: "[task description]"
-allowed-tools: Bash, Read, Write, Glob, Grep, Agent(general-purpose)
+allowed-tools: Bash, Read, Write, Glob, Grep
 ---
 <!-- GENERATED FILE — DO NOT EDIT.
      Source: plugins/codex-pro/skills/codex-batch/SKILL.md
@@ -77,7 +77,7 @@ The user's values are never shell source. Follow these rules exactly:
 
 ## Step 3: Execute
 
-Run the script in background using Bash with `run_in_background`:
+Run the script as a background shell job and keep its process id, so the session stays free while the chunks run:
 
 ```bash
 # Parallel: launch all chunks at once

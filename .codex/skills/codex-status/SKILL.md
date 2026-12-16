@@ -125,7 +125,7 @@ Frontmatter heterogeneity 設計選擇：union 欄位、缺漏 `—`、不強行
 <rows from Step 2>
 ```
 
-Columns 順序固定：filename / skill type / target / task / outcome summary / timestamp / error。Markdown table format（pipe-separated、column-aligned）— Claude Code REPL 看 markdown render、可直接 copy 進 dogfooding 紀錄。
+Columns 順序固定：filename / skill type / target / task / outcome summary / timestamp / error。Markdown table format（pipe-separated、column-aligned）— Codex 的介面會 render markdown、可直接 copy 進 dogfooding 紀錄。
 
 ## Step 4: Handle missing / empty `.codex-pro/`
 

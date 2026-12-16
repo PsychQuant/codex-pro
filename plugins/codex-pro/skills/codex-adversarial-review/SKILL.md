@@ -173,57 +173,66 @@ Focus 注入規則（v0.3 fallback chain：**user `--focus <area>` arg > profile
 
 ## Step 4: Invoke codex-call
 
-### Step 4.1: Resolve profile (v0.3 profile-aware)
+### Step 4.1: Resolve profile
 
-在呼叫 codex-call 之前、先 resolve profile。讀 `~/.codex-pro/profile.yaml`（global layer）+ `.codex-pro/profile.yaml`（project layer、優先於 global）、missing field fall back hardcoded default（`gpt-5.6-sol` / `xhigh` / `600` / focus 空字串）。未設 profile 時採用現行 hardcoded default（自 model-default bump 起為 gpt-5.6-sol，issue #3 裁決）。**Defaults 鏡像註記（#7 契約）**：本段 hardcoded 值是 [`references/defaults.json`](../../references/defaults.json) 的鏡像 — 分歧時以該檔為準（EXTERNAL-CONSUMER CONTRACT，見 [`references/profile-contract.md`](../../references/profile-contract.md)）；已設 profile 的 override 行為與 v0.2 identical（100% backward compatible for profile users）。Inline `python3` regex YAML parse、不依賴 PyYAML。**adversarial-review 的 RELEVANT 含 `focus_default`**（review / rescue 不含）— `$FOCUS_DEFAULT` 供 Step 3 focus fallback chain：
+在呼叫 codex-call 之前、先 resolve profile。五個讀 profile 的 skill 共用同一個解析器
+[`references/resolve_profile.py`](../../references/resolve_profile.py)（#18），本 skill 不自帶解析邏輯：
+
+- **global layer**：`~/.codex-pro/profile.yaml`
+- **project layer**（優先於 global）：從目前工作目錄往上到 repo 根（第一個含 `.git` 的目錄）之間，最近的
+  `.codex-pro/profile.yaml`（#19）。不在任何 repo 裡時只看目前工作目錄
+- 缺的欄位用 [`references/defaults.json`](../../references/defaults.json) 的值（`gpt-5.6-sol` / `xhigh` / `600`；
+  EXTERNAL-CONSUMER CONTRACT，見 [`references/profile-contract.md`](../../references/profile-contract.md)）
+- **嚴格解析**：一行只能是空行、以 `#` 開頭的整行註解，或 `key: value`。引號、值後面的註解、不認得的 key、
+  重複的 key、不合欄位格式的值都會讓解析停下，訊息指出哪一層、哪個檔、第幾行；不修正、不改用預設值
+- `auth`（`chatgpt` 預設／`api-key`）只從 global layer 讀；project layer 寫了會被忽略並印出一行說明（#35）
+
+`SKILL_DIR` 的設定方式見 Step 4.2 第一段（先設好再執行本段）。`AUTH_FLAG` 是使用者這次給的 `--auth` 值，
+沒給就留空；它優先於 profile。
 
 ```bash
-PROFILE_RESOLVED=$(python3 - <<'PY'
-import os, re
-DEFAULTS = {"model": "gpt-5.6-sol", "effort": "xhigh", "max_time": 600, "focus_default": ""}
-def parse(path):
-    if not os.path.exists(path):
-        return {}
-    try:
-        txt = open(path).read()
-    except Exception:
-        return {}
-    out = {}
-    for line in txt.splitlines():
-        m = re.match(r'^(\w+):\s*(.*)$', line)
-        if not m: continue
-        k, v = m.group(1), m.group(2).strip()
-        if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
-            v = v[1:-1]
-        out[k] = v
-    return out
-g = parse(os.path.expanduser("~/.codex-pro/profile.yaml"))
-p = parse(".codex-pro/profile.yaml")
-resolved, sources = {}, {}
-for f, d in DEFAULTS.items():
-    if f in p: v, s = p[f], "project"
-    elif f in g: v, s = g[f], "global"
-    else: v, s = d, "default"
-    if f == "max_time":
-        try: v = int(v)
-        except (ValueError, TypeError): v, s = d, "default"
-    resolved[f], sources[f] = v, s
-# adversarial-review uses model / effort / max_time / focus_default (all 4)
-RELEVANT = ["model", "effort", "max_time", "focus_default"]
-rel = {sources[f] for f in RELEVANT}
-if "project" in rel:
-    ps = "mixed" if "global" in rel else "project"
-elif "global" in rel:
-    ps = "global"
-else:
-    ps = "default"
-print(f'{resolved["model"]}|{resolved["effort"]}|{resolved["max_time"]}|{resolved.get("focus_default","")}|{ps}')
-PY
-)
-IFS='|' read -r MODEL EFFORT MAX_TIME FOCUS_DEFAULT PROFILE_SOURCE <<< "$PROFILE_RESOLVED"
+AUTH_FLAG=""
+PROFILE_ERROR=""
+PROFILE_DETAIL=""
+PROFILE_NOTICE=""
+PROFILE_STATUS=0
+PROFILE_RESOLVED=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format lines --relevant model,effort,max_time,focus_default 2>&1) || PROFILE_STATUS=$?
+if [ "$PROFILE_STATUS" -eq 0 ]; then
+  {
+    IFS= read -r MODEL; IFS= read -r EFFORT; IFS= read -r MAX_TIME; IFS= read -r FOCUS_DEFAULT
+    IFS= read -r AUTH; IFS= read -r PROFILE_SOURCE; IFS= read -r PROFILE_NOTICE
+  } <<< "$PROFILE_RESOLVED"
+  if [ -n "$AUTH_FLAG" ]; then AUTH="$AUTH_FLAG"; fi
+  case "$AUTH" in
+    chatgpt) ;;
+    api-key)
+      PROFILE_ERROR="auth_unsupported"
+      PROFILE_DETAIL="auth=api-key needs a codex-call with API-key mode; this version bundles none"
+      ;;
+    *)
+      PROFILE_ERROR="profile_invalid"
+      PROFILE_DETAIL="--auth must be chatgpt or api-key"
+      ;;
+  esac
+else
+  PROFILE_ERROR="profile_invalid"
+  PROFILE_DETAIL="$PROFILE_RESOLVED"
+fi
+printf 'profile_error=%s\nprofile_detail=%s\nprofile_notice=%s\n' "$PROFILE_ERROR" "$PROFILE_DETAIL" "$PROFILE_NOTICE"
 ```
 
-`$MODEL` / `$EFFORT` / `$MAX_TIME` 為 resolved value（profile 或 default）；`$FOCUS_DEFAULT` 為 profile focus_default（Step 3 focus fallback chain 用：user `--focus` arg > `$FOCUS_DEFAULT` > `(no focus area supplied)`）；`$PROFILE_SOURCE` 為 aggregate enum（`default` / `global` / `project` / `mixed`、4 field 含 focus_default）供 Step 5 frontmatter。
+解析器每個值各印一行（順序固定：model、effort、max_time、focus_default、auth、profile_source、notice），
+所以值裡的任何字元都不會讓後面的欄位錯位。
+
+- `profile_error` 是空的：`$MODEL` / `$EFFORT` / `$MAX_TIME` 為 resolved value；`$PROFILE_SOURCE` 為 aggregate enum
+  （`default` / `global` / `project` / `mixed`）供 Step 5 frontmatter；`$AUTH` 是這次呼叫的登入方式。`$FOCUS_DEFAULT` 為 profile focus_default（Step 3 focus fallback chain 用：user `--focus` arg > `$FOCUS_DEFAULT` > `(no focus area supplied)`；aggregate 含 focus_default 共 4 field）。
+  `profile_notice` 不是空的就原樣告訴使用者，然後繼續。
+- `profile_error` 不是空的：**停在這裡，不做 Step 4.2 與 4.3、不送出任何請求**，照 Step 5 的對照表寫 failure
+  result file，並把 `profile_detail` 原樣告訴使用者。`profile_invalid` 是 profile 檔或 `--auth` 的值有問題，
+  使用者改好再跑；`auth_unsupported` 是選了 `api-key` 但這一版自帶的 codex-call 還沒有 API key 傳輸
+  （等上游 parallel-ai-agents#112）。**不會自動改用另一種登入方式**：選了 `api-key` 就不會退回 ChatGPT 登入，
+  反過來也一樣；環境變數裡有 `OPENAI_API_KEY`／`CODEX_API_KEY` 不會讓 skill 改走 API key。
+- 本 skill 不讀、不印、不儲存任何 API key，也不執行 profile 的 `api_key_helper`。
 
 ### Step 4.2: Resolve bundled Codex runtime
 
@@ -361,6 +370,7 @@ printf 'poll_status=%s\n' "$?"
   - `effort`: `$EFFORT`（Step 4.1 resolved value、profile 或 default `xhigh`）
   - `timestamp`: ISO8601 含時區（例 `2026-06-01T13:30:48+08:00`）
   - `profile_source`: `$PROFILE_SOURCE`（v0.3 新增 optional field、aggregate enum `default` / `global` / `project` / `mixed`、4 field 含 focus_default）。**v0.2 result file 沒此 field 屬 valid frontmatter**（forward-compat、`/codex-pro:codex-status` 與 `/codex-pro:codex-result` 容忍 missing `profile_source`）
+  - `auth`: `$AUTH`（Step 4.1 的登入方式；這一版成功的呼叫一律是 `chatgpt`，#35）
   - `error`: 不寫（success 不出現）
 - skill 驗證 body 含 4 H2 sections：`## Assumptions Challenged` / `## Failure Modes` / `## Alternative Approaches` / `## Trade-off Counterarguments`
 - 每段必須 non-empty（每節非空、至少一段 substantive paragraph）。若某段空 / whitespace-only、skill 警示 user 「outcome: incomplete — section <X> 為空、建議改用更精準 `--focus` 重跑」、但仍寫 result file（保留結構讓 user trace）
@@ -377,6 +387,8 @@ printf 'poll_status=%s\n' "$?"
 | 輪詢回報 `TIMEOUT`、`FAILED TIMEOUT …`、輪詢次數用盡後 `--abort`，或同步退路的 timeout | `timeout` | 「Adversarial-review 超過 hard timeout（`max_time`，預設 600 秒）。考慮縮小 target scope（用 file path 限縮範圍、縮短 --focus 字串）。」 |
 | Bash 工具在 codex-call 回覆前結束了那一次呼叫（harness 的逾時或中斷） | 輪詢 (b)：不算失敗，worker 不受影響，再輪詢一次。啟動 (a) 在印出 run id 之前被結束：`timeout` | 「啟動呼叫在回報 run id 之前被結束，無法確認請求是否送出。**不會自動 retry**；確認限額後再重新 invoke。」 |
 | pre-flight target 為空 / unreadable | `target_invalid` | 「Target 無法解析或為空。請確認 file path 可讀 / git diff 非空 / branch ref 有效。**不會自動 retry**、也不會發送空 prompt 給 Codex。」 |
+| Step 4.1：profile 檔無法解析，或 `--auth` 的值不是 `chatgpt`／`api-key` | `profile_invalid` | 「Profile 無法解析：<profile_detail>。改好後重跑；`/codex-pro:codex-config` 可以看解析結果。沒有送出任何請求。」 |
+| Step 4.1：登入方式是 `api-key` | `auth_unsupported` | 「這一版自帶的 codex-call 還沒有 API key 傳輸。把 `auth` 改回 `chatgpt`（或拿掉 `--auth api-key`）後重跑。**不會自動改用 ChatGPT 登入**。沒有送出任何請求。」 |
 | runtime preflight：套件缺檔、不可執行或 hash mismatch | `package_corruption` | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
 | runtime preflight：unsupported platform、缺 Swift 或 runtime unavailable | `runtime_unavailable` | 「Producer runtime 不可用。跑 /codex-pro:codex-setup 查看 remediation；consumer skills 仍可使用。**不會自動 retry**。」 |
 
@@ -384,6 +396,12 @@ runtime preflight failure 的 result body 必須另寫一行
 `Runtime preflight detail: <sanitized detail>`，其值來自 `$CODEX_RUNTIME_DETAIL`。
 寫入前把 CR／LF／TAB 改為空白、移除其他 control characters，並截到 500 個字元；
 不得把未清理或未截斷的 detail 放進 YAML frontmatter。
+
+Step 4.1 的兩類失敗（`profile_invalid`、`auth_unsupported`）發生在解析出 model 之前或送出之前：result file 的
+`model` 與 `effort` 在 `profile_invalid` 時寫 `unresolved`、不寫 `profile_source`；body 另寫一行
+`Profile detail: <profile_detail>`（清理方式與上一段的 detail 相同：CR／LF／TAB 改為空白、移除其他 control
+characters、截到 500 個字元）。`api_key_missing`、`api_key_invalid`、`api_billing` 三個類別保留給 API key 傳輸
+落地之後（#35），這一版不會出現。
 
 
 **所有 failure 仍寫 result file**（保留 frontmatter `error` + 4 H2 heading 結構）、**所有 failure 都不 retry**（fail-fast circuit-breaker 紀律、避免 #306 token-burn 與 #324 silent stub）。
@@ -399,7 +417,8 @@ model: <$MODEL resolved>                  # profile 或 default gpt-5.6-sol
 effort: <$EFFORT resolved>                # profile 或 default xhigh
 timestamp: 2026-06-01T13:30:48+08:00
 profile_source: <default | global | project | mixed>  # v0.3 新增 optional; v0.2 file 無此 field 屬 valid
-error: <rate_limit | oauth_invalid | timeout | target_invalid | runtime_unavailable | package_corruption>   # 僅 fail-fast 時出現
+auth: <chatgpt>                   # 這次呼叫的登入方式（#35）；舊檔沒有此 field 屬 valid
+error: <rate_limit | oauth_invalid | timeout | target_invalid | runtime_unavailable | package_corruption | profile_invalid | auth_unsupported>   # 僅 fail-fast 時出現
 ---
 
 # Adversarial Review — <target descriptor>

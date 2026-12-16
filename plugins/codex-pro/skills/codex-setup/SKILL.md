@@ -21,7 +21,7 @@ allowed-tools:
 
 ## 執行流程
 
-按順序執行以下四項檢查、收集每項結果，最後依「Readiness Report 輸出」一節組裝成 4 欄 markdown 表格回傳給使用者。任何一項檢查腳本都嚴格僅讀取資訊、不修改任何狀態。
+按順序執行以下五項檢查、收集每項結果，最後依「Readiness Report 輸出」一節組裝成 4 欄 markdown 表格回傳給使用者。任何一項檢查腳本都嚴格僅讀取資訊、不修改任何狀態。
 
 ### Check 1: OAuth token
 
@@ -192,9 +192,37 @@ fi
 
 SAM 2.1 是選用的，`sam not_installed` **不算缺項**。
 
+### Check 5: 登入方式（#35）
+
+codex-pro 支援兩種登入方式：ChatGPT 登入（預設，Check 1 檢查的就是它的 token 檔）與 OpenAI API key（由 global
+profile 的 `auth: api-key` 或 producer 的 `--auth api-key` 明確選擇）。本檢查只回報目前選的是哪一種，**不讀、不印
+任何 key，也不執行 `api_key_helper`**。`SKILL_DIR` 與 Check 2 相同。
+
+```bash
+ROUTE_STATUS=0
+ROUTE_LINES=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format lines 2>&1) || ROUTE_STATUS=$?
+if [ "$ROUTE_STATUS" -eq 0 ]; then
+  printf 'route=%s\n' "$(printf '%s\n' "$ROUTE_LINES" | sed -n 5p)"
+else
+  printf 'route=unresolved\n%s\n' "$ROUTE_LINES"
+fi
+if [ -n "${OPENAI_API_KEY:-}" ] || [ -n "${CODEX_API_KEY:-}" ]; then
+  echo "api_key_env=set"
+else
+  echo "api_key_env=unset"
+fi
+```
+
+| 輸出 | 報告裡的那一行 |
+|---|---|
+| `route=chatgpt` | `Sign-in: ChatGPT（預設；狀態見 OAuth token 一列）. API key: 未選用.` |
+| `route=api-key` | `Sign-in: API key（global profile 選用）. 這一版自帶的 codex-call 還沒有 API key 傳輸，producer skills 會以 auth_unsupported 停下、不會改用 ChatGPT 登入；把 ~/.codex-pro/profile.yaml 的 auth 改回 chatgpt 即可.` |
+| `route=unresolved` | `Sign-in: 無法判定 — profile 無法解析（<第二行的 error=profile_invalid … 原樣>）；producer skills 會以 profile_invalid 停下.` |
+| `api_key_env=set` 而且 route 是 `chatgpt` | 多一行 `環境裡有 OPENAI_API_KEY 或 CODEX_API_KEY；它不會讓 codex-pro 改走 API key，要用得明確選擇.` |
+
 ## Readiness Report 輸出
 
-四項檢查完成後，把前三項的 Status / Detail / Remediation 組裝成 4 欄 markdown 表格直接回傳給使用者：
+五項檢查完成後，把前三項的 Status / Detail / Remediation 組裝成 4 欄 markdown 表格直接回傳給使用者：
 
 ```
 | Check | Status | Detail | Remediation |
@@ -216,6 +244,8 @@ SAM 2.1 是選用的，`sam not_installed` **不算缺項**。
 - `sam installed` → `SAM 2.1: installed.`
 - `sam not_installed` → `SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。`
 
+最後輸出 Check 5 的那一行（或兩行）。它們同樣不計入 N。
+
 ### 完整輸出範例（全綠路徑）
 
 ```
@@ -229,6 +259,7 @@ All checks passed — codex-pro ready.
 
 visual-xval: available.
 SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。
+Sign-in: ChatGPT（預設；狀態見 OAuth token 一列）. API key: 未選用.
 ```
 
 ### 完整輸出範例（缺 OAuth token、python3 是 3.9）
@@ -244,6 +275,7 @@ SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。
 
 visual-xval: unavailable — `python3` 是 3.9，需要 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9）；安裝 3.10 以上並放在 PATH 前面.
 SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。
+Sign-in: ChatGPT（預設；狀態見 OAuth token 一列）. API key: 未選用.
 ```
 
 ## 結束時的約束

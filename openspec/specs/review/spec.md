@@ -138,12 +138,24 @@ The skill SHALL invoke the `codex-call` Swift wrapper (the pinned snapshot bundl
 - **WHEN** the static layer inspects `plugins/codex-pro/skills/review/SKILL.md`
 - **THEN** the frontmatter `description` MUST contain the literal substring `v0.4 — heading-hardened`
 
-#### Scenario: Producer reads profile via inline python3 before codex-call
+#### Scenario: Producer resolves the profile through the shared resolver before codex-call
 
 - **WHEN** the SKILL.md Step 4 body documents the codex-call invocation
-- **THEN** the body MUST contain an inline `python3` block that reads `~/.codex-pro/profile.yaml` and `.codex-pro/profile.yaml`
-- **AND** the documented invocation MUST pass `--model "$MODEL"` / `--effort "$EFFORT"` / `--max-time "$MAX_TIME"` (or equivalent shell-variable expansion from the python3 output)
-- **AND** the body MUST mention the hardcoded defaults `gpt-5.6-sol` / `xhigh` / `600` as fallbacks
+- **THEN** the body MUST run `references/resolve_profile.py` from the skill's own bundle and MUST NOT carry a profile parser of its own
+- **AND** the documented invocation MUST pass `--model "$MODEL"` / `--effort "$EFFORT"` / `--max-time "$MAX_TIME"` from the resolver's output
+- **AND** the body MUST mention the defaults `gpt-5.6-sol` / `xhigh` / `600` as fallbacks
+
+#### Scenario: An invalid profile stops the producer before any request
+
+- **WHEN** the resolver exits non-zero, or `--auth` is given a value other than `chatgpt` or `api-key`
+- **THEN** the skill SHALL NOT resolve the runtime and SHALL NOT call `codex-call`
+- **AND** it SHALL write a failure result file with `error: profile_invalid`, `model` and `effort` written as `unresolved`, and the resolver's message in the body
+
+#### Scenario: The API-key route stops the producer before any request
+
+- **WHEN** the sign-in route resolves to `api-key`
+- **THEN** the skill SHALL NOT call `codex-call` and SHALL NOT use the ChatGPT sign-in instead
+- **AND** it SHALL write a failure result file with `error: auth_unsupported`
 
 <!-- @trace
 source: idd-26-producers-detach-and-poll
@@ -154,6 +166,17 @@ code:
   - plugins/codex-pro/skills/codex-adversarial-review/SKILL.md
   - plugins/codex-pro/skills/codex-cancel/SKILL.md
   - tests/codex-runtime.sh
+-->
+
+<!-- @trace
+source: idd-18-19-35-profile-resolver-and-sign-in-route
+updated: 2026-12-16
+code:
+  - plugins/codex-pro/references/resolve_profile.py
+  - plugins/codex-pro/references/profile-contract.md
+  - plugins/codex-pro/skills/codex-config/SKILL.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - tests/config.sh
 -->
 
 

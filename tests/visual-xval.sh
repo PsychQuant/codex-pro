@@ -1514,13 +1514,13 @@ PY
 )
 mkdir -p "$WORK/p41/home/.codex-pro" "$WORK/p41/project/run"
 printf 'model: gpt-global\neffort: low\n' > "$WORK/p41/home/.codex-pro/profile.yaml"
-( cd "$WORK/p41/project" && HOME="$WORK/p41/home" RUN=run bash -c "$step41" ) >/dev/null 2>&1
+( cd "$WORK/p41/project" && HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >/dev/null 2>&1
 assert_eq "gpt-global low 600 global" \
   "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["model"], d["effort"], d["max_time"], d["profile_source"])' "$WORK/p41/project/run/profile.json" 2>/dev/null)" \
   "Step 4.1 records the resolved profile in the run directory"
 mkdir -p "$WORK/p41b/home/.codex-pro" "$WORK/p41b/project/run"
 printf 'max_time: abc\n' > "$WORK/p41b/home/.codex-pro/profile.yaml"
-p41b_out=$( cd "$WORK/p41b/project" && HOME="$WORK/p41b/home" RUN=run bash -c "$step41" 2>&1 )
+p41b_out=$( cd "$WORK/p41b/project" && HOME="$WORK/p41b/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" 2>&1 )
 assert_contains "$p41b_out" "max_time" "Step 4.1 says which profile field is invalid"
 case "$(cat "$WORK/p41b/project/run/profile.json" 2>/dev/null)" in
   *600*) fail "an invalid max_time is not replaced by the default in silence (#23 verify round 2, S12)" ;;
@@ -1528,8 +1528,28 @@ case "$(cat "$WORK/p41b/project/run/profile.json" 2>/dev/null)" in
 esac
 new_run "$WORK/run4m"; cp "$WORK/p41b/project/run/profile.json" "$WORK/run4m/profile.json"
 xval ask --run "$WORK/run4m" --round 1
-assert_contains "$RUN_OUT" "max_time" "ask names the invalid max_time"
-assert_contains "$(cat "$WORK/run4m/error.json" 2>/dev/null)" "max_time" "the invalid max_time is the run's error, so the result file shows it (L6)"
+assert_contains "$RUN_OUT" "global profile, line 1" "ask names where the profile is invalid (#18)"
+case "$RUN_OUT" in
+  *abc*) fail "ask does not repeat the user's value" ;;
+  *) pass "ask does not repeat the user's value" ;;
+esac
+assert_contains "$(cat "$WORK/run4m/error.json" 2>/dev/null)" "global profile, line 1" "the invalid profile is the run's error, so the result file shows it (L6)"
+# #19: the project profile is found from a subdirectory of the repository
+mkdir -p "$WORK/p41c/home" "$WORK/p41c/project/.git" "$WORK/p41c/project/.codex-pro" "$WORK/p41c/project/sub/run"
+printf 'effort: medium\n' > "$WORK/p41c/project/.codex-pro/profile.yaml"
+( cd "$WORK/p41c/project/sub" && HOME="$WORK/p41c/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >/dev/null 2>&1
+assert_eq "medium project" \
+  "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["effort"], d["profile_source"])' "$WORK/p41c/project/sub/run/profile.json" 2>/dev/null)" \
+  "Step 4.1 finds the project profile from a subdirectory (#19)"
+# #35: the API-key route has no transport; nothing falls back to the ChatGPT sign-in
+mkdir -p "$WORK/p41d/home/.codex-pro" "$WORK/p41d/project/run"
+printf 'auth: api-key\n' > "$WORK/p41d/home/.codex-pro/profile.yaml"
+p41d_out=$( cd "$WORK/p41d/project" && HOME="$WORK/p41d/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" 2>&1 )
+assert_contains "$p41d_out" '"error": "target_invalid"' "Step 4.1 stops when the API-key route is selected (#35)"
+new_run "$WORK/run4q"; cp "$WORK/p41d/project/run/profile.json" "$WORK/run4q/profile.json"
+xval ask --run "$WORK/run4q" --round 1
+assert_contains "$RUN_OUT" "auth setting" "ask names the auth setting"
+assert_no_file "$WORK/mock.log" "nothing is sent on the API-key route"
 assert_no_file "$WORK/mock.log" "nothing is sent with an invalid max_time"
 new_run "$WORK/run4n"; printf '{"model": "", "effort": "high", "max_time": 30, "profile_source": "default"}\n' > "$WORK/run4n/profile.json"
 xval ask --run "$WORK/run4n" --round 1

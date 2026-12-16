@@ -15,8 +15,6 @@ allowed-tools:
   - Bash
   - Read
   - Write
-  - AskUserQuestion
-  - Agent
 ---
 <!-- GENERATED FILE — DO NOT EDIT.
      Source: plugins/codex-pro/skills/codex-visual-xval/SKILL.md
@@ -78,7 +76,7 @@ $codex-visual-xval <image>... --vocab <vocab.json> [--claude-answers <claims.jso
 會在載入其他模組之前停下：`--run` 含 `..` 或是 symlink 時，照主路徑同一條規則回答 `target_invalid`、什麼都不寫；其餘步驟回答
 `runtime_unavailable`，`--run` 是 run 目錄時記進錯誤歷史（不改 run 的錯誤與帳本，run 照原樣，改用 3.10 以上重跑那一步即可）；`result` 照樣寫出結果檔（Step 5 列出的 `result` 自己失敗的情況除外），印出它的路徑與 `runtime_unavailable`，不記歷史，也不讀 run 的任何紀錄，只寫固定內容（設定、張數都留空）；要完整的結果檔就用 3.10 以上再寫一次。沒給 `--run`、`--run` 後面沒有值或給空字串時，兩個直譯器都只印用法、exit 64，什麼都不寫。3.9 的路徑從它的第一個敘述起到結束都擋住 SIGINT 與 SIGTERM，不會被中途打斷；它的結果檔只寫版本號，不寫直譯器的名字。
 
-以本 skill 的目錄設定 `SKILL_DIR`（Claude Code 會在載入時顯示 base directory；不得從目前工作目錄猜），
+以本 skill 的目錄設定 `SKILL_DIR`（Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑，取它所在的目錄；不得從目前工作目錄猜），
 並建立 run 目錄：
 
 ```bash
@@ -97,7 +95,7 @@ uv（SAM 環境安裝時）的快取與需要時安裝的受管理 Python、直�
 
 ## Step 2: 送出前的隱私提醒
 
-第一個請求送出之前，**用 AskUserQuestion** 告訴使用者：**這些圖片會送到 OpenAI**。畫面上若有不該離開本機的
+第一個請求送出之前，**直接詢問使用者並等到明確的回答**，告訴使用者：**這些圖片會送到 OpenAI**。畫面上若有不該離開本機的
 內容（姓名標籤、評分表、人臉），要先遮蓋。本 skill 不替使用者判斷哪些內容該遮。使用者表示要先遮蓋時，
 停在這裡。使用者確認可以送出之後，才記錄這次確認：
 
@@ -158,41 +156,36 @@ symlink 再處理後面的 `..`，作業系統到不了的目錄不算目錄，�
 
 ### Step 4.1: Resolve profile
 
-讀 `~/.codex-pro/profile.yaml`（global）與 `.codex-pro/profile.yaml`（project，優先），缺的欄位用
-hardcoded default（`gpt-5.6-sol` / `xhigh` / `600`，鏡像 [`references/defaults.json`](../../references/defaults.json)），
-結果寫進 `$RUN/profile.json`；值不合法時照原樣寫進去並附上原因，不換成預設值，`ask` 會以 `target_invalid` 停下。原因與使用者的原值留在 `profile.json`；`ask` 的訊息與結果檔只寫是哪個欄位，不帶原值。之後的步驟都從這個檔案讀，不靠 shell 變數：每次 Bash 呼叫都是新的 shell，
-變數到下一步就不見了，原本 `ask` 會因此安靜地改用預設值。
+profile 由五個 skill 共用的解析器 `references/resolve_profile.py` 解析（#18）：global 是 `~/.codex-pro/profile.yaml`，
+project（優先）是從目前工作目錄往上到 repo 根之間最近的 `.codex-pro/profile.yaml`（#19），缺的欄位用
+[`references/defaults.json`](../../references/defaults.json) 的值（`gpt-5.6-sol` / `xhigh` / `600`）。解析是嚴格的：引號、值後面的註解、
+不認得的 key、不合格式的值都會讓解析停下。
+結果寫進 `$RUN/profile.json`；profile 檔無法解析，或登入方式是 `api-key`（這一版沒有 API key 傳輸，而且不會自動改用
+ChatGPT 登入，#35）時，不寫任何 model，改寫原因（`invalid`）與位置（`invalid_at`），不換成預設值，`ask` 會以 `target_invalid` 停下。
+原因留在 `profile.json`；`ask` 的訊息與結果檔只寫是哪一層 profile 的第幾行，不帶使用者的原值。之後的步驟都從這個檔案讀，不靠 shell 變數：每次
+Bash 呼叫都是新的 shell，
+變數到下一步就不見了，原本 `ask` 會因此安靜地改用預設值。`SKILL_DIR` 是本 skill 的 base directory。
 
 ```bash
-python3 - "$RUN" <<'PY'
+PROFILE_STATUS=0
+PROFILE_JSON=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
+PROFILE_STATUS="$PROFILE_STATUS" PROFILE_JSON="$PROFILE_JSON" python3 - "$RUN" <<'PY'
 import json, os, re, sys
-DEFAULTS = {"model": "gpt-5.6-sol", "effort": "xhigh", "max_time": 600}
-def parse(path):
-    if not os.path.exists(path):
-        return {}
-    out = {}
-    for line in open(path).read().splitlines():
-        m = re.match(r'^(\w+):\s*(.*)$', line)
-        if m:
-            v = m.group(2).strip()
-            out[m.group(1)] = v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v
-    return out
-g = parse(os.path.expanduser("~/.codex-pro/profile.yaml"))
-p = parse(".codex-pro/profile.yaml")
-resolved, sources, invalid = {}, set(), ""
-for f, d in DEFAULTS.items():
-    v, s = (p[f], "project") if f in p else ((g[f], "global") if f in g else (d, "default"))
-    if f == "max_time":
-        try: v = int(v)
-        except (ValueError, TypeError): pass
-        if not isinstance(v, int) or v <= 0:   # kept as given, not replaced by the default; `ask` refuses it
-            invalid = f"profile max_time is not a positive integer ({v!r}, {s} profile)"
-    resolved[f] = v; sources.add(s)
-ps = "mixed" if {"project", "global"} <= sources else ("project" if "project" in sources else ("global" if "global" in sources else "default"))
-out = {**resolved, "profile_source": ps, **({"invalid": invalid} if invalid else {})}
+status, text = os.environ["PROFILE_STATUS"], os.environ["PROFILE_JSON"]
+if status == "0":
+    got = json.loads(text)
+    out = {k: got[k] for k in ("model", "effort", "max_time", "profile_source")}
+    if got["auth"] != "chatgpt":
+        out = {"profile_source": got["profile_source"], "invalid_at": "auth setting",
+               "invalid": "auth is api-key, and this version has no API-key transport; nothing falls back to the ChatGPT sign-in"}
+    notice = got.get("notice") or ""
+else:
+    where = re.search(r"layer=(global|project)(?: file=\S+)?(?: line=(\d+))?", text)
+    at = ("%s profile%s" % (where.group(1), ", line " + where.group(2) if where.group(2) else "")) if where else "profile"
+    out, notice = {"invalid_at": at, "invalid": text.strip()[:500]}, ""
 with open(os.path.join(sys.argv[1], "profile.json"), "w") as fh:
     json.dump(out, fh)
-print(json.dumps({"error": "target_invalid", "detail": invalid} if invalid else out))
+print(json.dumps({"error": "target_invalid", "detail": out["invalid"]} if "invalid" in out else {**out, "notice": notice}))
 PY
 ```
 
@@ -224,9 +217,9 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
 **每一輪只送一次**：同一輪再跑一次 `ask` 會被拒絕，已記錄的答案不會被取代。這是「不 retry」與
 「不用重問來湊一致」的程式保證。
 
-**codex-call MUST 前景同步執行（foreground, synchronous）**：嚴禁 `run_in_background`、`&`、nohup。
-已知限制（PsychQuant/codex-pro#26）：review、rescue、adversarial-review 已改為 `codex-call --detach` 加輪詢，本 skill 不能照做，因為 codex-call 的背景模式不帶圖片（`--image` 只限同步模式；worker 重建請求時沒有圖），而且 `ask` 的請求紀錄與中斷規則以「codex-call 是它的子程序」為前提。所以 `ask` 仍是一次同步呼叫：在 Claude Code 裡呼叫 `ask` 時，Bash 工具的 timeout 要設成 600000
-（不設時 120 秒就被結束）。即使如此，它的上限 600 秒等於預設的 `max_time`；`max_time` 為預設值或更大時，harness 會比 codex-call 先到期，
+**codex-call MUST 前景同步執行（foreground, synchronous）**：嚴禁背景執行、`&`、nohup。
+已知限制（PsychQuant/codex-pro#26）：review、rescue、adversarial-review 已改為 `codex-call --detach` 加輪詢，本 skill 不能照做，因為 codex-call 的背景模式不帶圖片（`--image` 只限同步模式；worker 重建請求時沒有圖），而且 `ask` 的請求紀錄與中斷規則以「codex-call 是它的子程序」為前提。所以 `ask` 仍是一次同步呼叫：呼叫 `ask` 時，把宿主對這一次 shell 呼叫的時間上限設到 `max_time` 加 30 秒以上
+（宿主另有上限時以它為準）。宿主的上限不比 `max_time` 大時也一樣：`max_time` 為預設值或更大時，harness 會比 codex-call 先到期，
 `timeout` 這個類別出不來（`max_time` 加上送出前的檢查時間明顯小於 600 時 codex-call 先逾時：回應標頭已到時記為 `timeout`，還沒到就逾時時它印 `HTTP 0`，記為 `backend_error`，見 PsychQuant/parallel-ai-agents#89）：harness 以 SIGTERM 結束時記成 `backend_error`；以 SIGKILL 結束時什麼都來不及記，但請求
 已經記下，結果檔仍會顯示這一輪失敗：沒有其他紀錄不符時從請求紀錄推出 `backend_error`，否則（例如 codex-call 之後
 才寫出、沒有登記的回覆）是 `target_invalid`。
@@ -315,7 +308,7 @@ python3 "$SKILL_DIR/scripts/xval.py" sam --run "$RUN"
 
 - `not_applicable`：圖片不是同一支影片的連續影格（沒有 `--sequence`）。跳過。
 - `not_installed`：先跑 `bash "$SKILL_DIR/scripts/sam_env.sh" install`，把它印出的下載量（約 1 GB）告訴使用者，
-  **用 AskUserQuestion 取得同意**後才跑 `install --yes`，再重跑本步。使用者拒絕就照樣往下走，需要 SAM
+  **直接詢問使用者並取得明確的同意**後才跑 `install --yes`，再重跑本步。使用者拒絕就照樣往下走，需要 SAM
   的分歧會是 `unverifiable`。
 - `ok`：兩邊一致的影格當錨點，每段一致影格各自錨定；兩物件遮罩 IoU > 0.5 的格不當證據。
 
@@ -331,12 +324,12 @@ python3 "$SKILL_DIR/scripts/xval.py" crops --run "$RUN"
 `$RUN/zoom_prompt.md`。沒有關鍵點可圈、或裁切範圍等於整張畫面的分歧不出題，`crops` 的輸出列在 `no_zoom`。
 
 **Claude 這一側的放大輪不由你作答。** 你知道哪裡有分歧，也記得自己的原答；布林關係只有真假兩值，
-知道這兩件事就等於知道 Codex 的答案。所以改由一個**全新的 subagent** 作答（Claude Code：Agent tool），
+知道這兩件事就等於知道 Codex 的答案。所以改由一個**全新的 subagent** 作答（Codex：另開一個沒有本對話內容的子代理），
 它的 prompt **只能是**下面這段，把 `<RUN>` 換成 run 目錄的實際路徑，不得加入任何其他內容
 （分歧編號、原答、你的判斷都不行）：
 
 ```text
-Read the file <RUN>/zoom_prompt.md. Look at each crop it names, in <RUN>/crops/, with the Read tool.
+Read the file <RUN>/zoom_prompt.md. Look at each crop it names, in <RUN>/crops/.
 Answer every question from that crop alone. Write your reply, JSON only and in the format the file
 gives, to <RUN>/zoom_claude.json. Do not read any other file in <RUN>.
 ```
