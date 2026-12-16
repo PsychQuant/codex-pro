@@ -581,148 +581,39 @@ PRODUCER_SKILLS = {
     "codex-adversarial-review",
     "codex-rescue",
 }
-# visual-xval (#23) sends every request from scripts/xval.py, which reads the runtime
-# from files in its run directory. Those files are written inside the resolver's own
-# code block: a later block starts a fresh shell and would not see its variables.
-RUN_DIR_PRODUCER_SKILLS = {
-    "codex-visual-xval",
-}
+# visual-xval sends every request from scripts/xval.py, which resolves the runtime
+# from its own installed location (#27), so its SKILL.md holds no resolver to rewrite.
 
-if skill in PRODUCER_SKILLS or skill in RUN_DIR_PRODUCER_SKILLS:
-    PRODUCER_RUNTIME_SECTION = r"""### Step 4.2: Resolve bundled Codex runtime
-
-Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑。先以該實際路徑的
-目錄設定 `SKILL_DIR`；不得從目前工作目錄猜測。接著以前景、同步方式執行：
-
-```bash
-BUNDLE_ROOT="$(cd "$SKILL_DIR/../.." && pwd -P)"
-CODEX_CALL="$BUNDLE_ROOT/bin/codex-pro-call"
-CODEX_RUNTIME_SOURCE="bundled"
-CODEX_RUNTIME_ERROR=""
-CODEX_RUNTIME_DETAIL=""
-
-if [ ! -L "$BUNDLE_ROOT/bin" ] && [ -d "$BUNDLE_ROOT/bin" ] && [ ! -L "$CODEX_CALL" ] && [ -f "$CODEX_CALL" ] && [ -x "$CODEX_CALL" ]; then
-  CODEX_RUNTIME_STATUS=0
-  CODEX_RUNTIME_CHECK=$("$CODEX_CALL" --check 2>&1) || CODEX_RUNTIME_STATUS=$?
-  if [ "$CODEX_RUNTIME_STATUS" -ne 0 ]; then
-    CODEX_RUNTIME_DETAIL="$CODEX_RUNTIME_CHECK"
-    case "$CODEX_RUNTIME_CHECK" in
-      error=unsupported_platform*|error=swift_missing*)
-        CODEX_RUNTIME_ERROR="runtime_unavailable"
-        ;;
-      error=runtime_missing*|error=runtime_not_executable*|error=hash_mismatch*)
-        CODEX_RUNTIME_ERROR="package_corruption"
-        ;;
-      *)
-        CODEX_RUNTIME_ERROR="runtime_unavailable"
-        ;;
-    esac
-  fi
-elif [ -e "$BUNDLE_ROOT/.codex-plugin/plugin.json" ] \
-    || [ -L "$BUNDLE_ROOT/.codex-plugin/plugin.json" ] \
-    || [ -e "$BUNDLE_ROOT/.codex-bundle-files" ] \
-    || [ -L "$BUNDLE_ROOT/.codex-bundle-files" ]; then
-  CODEX_RUNTIME_ERROR="package_corruption"
-  CODEX_RUNTIME_DETAIL="wrapper_missing_or_not_executable path=$CODEX_CALL"
-elif legacy_codex_call=$(command -v codex-call 2>/dev/null); then
-  CODEX_CALL="$legacy_codex_call"
-  CODEX_RUNTIME_SOURCE="legacy PATH fallback"
-  printf 'warning=legacy_path_fallback runtime=%s\n' "$CODEX_CALL" >&2
-else
-  CODEX_RUNTIME_ERROR="runtime_unavailable"
-  CODEX_RUNTIME_DETAIL="no_bundled_or_legacy_runtime remediation=run_codex_setup"
-fi
-
-if [ -n "$CODEX_RUNTIME_ERROR" ]; then
-  printf 'error=%s detail=%s\n' "$CODEX_RUNTIME_ERROR" "$CODEX_RUNTIME_DETAIL" >&2
-fi
-```
-
-若 bundled wrapper 回報 `unsupported_platform` 或 `swift_missing`，producer 在讀取
-OAuth 或連網前停止；`$codex-status`、`$codex-result`、`$codex-config` 與
-`$codex-cancel` 仍可使用。含 native manifest 或 ownership inventory 的 bundle
-若缺 wrapper，必須回報 `error=package_corruption`，不得改走 PATH。
-
-若 `CODEX_RUNTIME_ERROR` 非空，不得執行 `$CODEX_CALL`、讀取 OAuth 或存取網路；
-直接進入 Step 5，照該 skill 的既有 result schema 寫入結構化 failure result。
-`package_corruption` 與 `runtime_unavailable` 都不 retry。
-
-### Step 4.3: codex-call invocation"""
-
-    if skill in RUN_DIR_PRODUCER_SKILLS:
-        runtime_files = (
-            "\nprintf '%s\\n' \"$CODEX_RUNTIME_ERROR\" \"$CODEX_RUNTIME_DETAIL\" > \"$RUN/runtime_error.txt\""
-            "\nif [ -z \"$CODEX_RUNTIME_ERROR\" ]; then"
-            "\n  printf '%s\\n' \"$CODEX_CALL\" > \"$RUN/runtime.txt\""
-            "\nfi"
-        )
-        anchor = "\n```\n\n若 bundled wrapper"
-        if PRODUCER_RUNTIME_SECTION.count(anchor) != 1:
-            fatal("run-dir producer: resolver block end not found")
-        sub_exact(r"### Step 4\.2: codex-call invocation",
-                  PRODUCER_RUNTIME_SECTION.replace(anchor, runtime_files + anchor), 1,
-                  "run-dir producer invocation heading")
-        sub_exact(r"```bash\nprintf '%s\\n' \"\$\{CODEX_RUNTIME_ERROR:-\}\".*?```\n\n", "", 1,
-                  "run-dir producer: source runtime-file block", flags=re.DOTALL)
-        if 'CODEX_CALL="$(command -v codex-call)"' in text:
-            fatal("run-dir producer: the source PATH lookup of codex-call remains in the native skill")
-    else:
-        sub_exact(r"### Step 4\.2: codex-call invocation", PRODUCER_RUNTIME_SECTION, 1,
-                  "producer invocation heading")
-        old_invocation = "codex-call \\\n"
-        new_invocation = 'if [ -z "$CODEX_RUNTIME_ERROR" ]; then\n  "$CODEX_CALL" \\\n'
-        if text.count(old_invocation) != 1:
-            fatal("producer command: expected exactly one bare codex-call invocation")
-        text = text.replace(old_invocation, new_invocation)
-        invocation_start = text.index(new_invocation)
-        invocation_end = text.find("\n```", invocation_start)
-        if invocation_end < 0:
-            fatal("producer command: closing code fence not found")
-        text = text[:invocation_end] + "\nfi" + text[invocation_end:]
-
-    if skill == "codex-rescue":
-        runtime_failure_rows = """| native preflight：套件缺檔、不可執行或 hash mismatch | `package_corruption` | unclear | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
-| native preflight：unsupported platform、缺 Swift 或 runtime unavailable | `runtime_unavailable` | unclear | 「Producer runtime 不可用。跑 $codex-setup 查看 remediation；consumer skills 仍可使用。**不會自動 retry**。」 |"""
-    elif skill == "codex-adversarial-review":
-        runtime_failure_rows = """| native preflight：套件缺檔、不可執行或 hash mismatch | `package_corruption` | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
-| native preflight：unsupported platform、缺 Swift 或 runtime unavailable | `runtime_unavailable` | 「Producer runtime 不可用。跑 $codex-setup 查看 remediation；consumer skills 仍可使用。**不會自動 retry**。」 |"""
-    else:
-        runtime_failure_rows = """| native preflight：套件缺檔、不可執行或 hash mismatch | `package_corruption` | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
-| native preflight：unsupported platform、缺 Swift 或 runtime unavailable | `runtime_unavailable` | 「Producer runtime 不可用。跑 $codex-setup 查看 remediation；consumer skills 仍可使用。**不會自動 retry**。」 |"""
-
-    runtime_failure_contract = """
-
-native preflight failure 的 result body 必須另寫一行
-`Runtime preflight detail: <sanitized detail>`，其值來自 `$CODEX_RUNTIME_DETAIL`。
-寫入前把 CR／LF／TAB 改為空白、移除其他 control characters，並截到 500 個字元；
-不得把未清理或未截斷的 detail 放進 YAML frontmatter。
-"""
-    if skill in RUN_DIR_PRODUCER_SKILLS:
-        # visual-xval's result file shows no text from outside xval (#23 verify round 9): the
-        # runtime check's detail stays in the run directory, and the line says where.
-        runtime_failure_contract = """
-
-native preflight failure 的 result body 另寫一行 `Runtime preflight detail:`，但不帶 detail 本身：
-`$CODEX_RUNTIME_DETAIL` 是 runtime 檢查自己的文字，只留在 run 目錄的 `runtime_error.txt`（跑過 `ask` 時也在
-`error.json`），這一行只說它保存在哪裡；它也不得放進 YAML frontmatter。跳過 `ask` 時，`result` 從
-`runtime_error.txt` 的第一行取錯誤類別寫進 frontmatter（只取類別）。
-"""
-    # visual-xval says the result step's own failures are not followed by a file (#23 round 18), so its
-    # sentence opens with the retry half; the anchor takes either opening
-    sub_exact(r"(?=\n\n\*\*所有 failure (?:仍寫 result file|都不 retry)\*\*)",
-              "\n" + runtime_failure_rows + runtime_failure_contract, 1,
-              "producer native preflight failure rows")
-    text, error_enum_count = re.subn(
-        r"error: <([^>\n]+)>",
-        # only the classes the enum does not name yet: visual-xval's names both already (#23 round 19)
-        lambda match: "error: <" + " | ".join(
-            [match.group(1)] + [c for c in ("runtime_unavailable", "package_corruption")
-                                if c not in [x.strip() for x in match.group(1).split("|")]]
-        ) + ">",
-        text,
-    )
-    if error_enum_count != 1:
-        fatal("producer result error enum: expected exactly one frontmatter example")
+# The Claude Code skills resolve the same bundled runtime as the native bundles
+# (#15), so the source already holds the resolver, the guarded invocation, the
+# preflight failure rows and the error enum. Only the places where the two
+# packages really differ are rewritten: where the host states the skill
+# directory, the directory the runtime is published in (`runtime/` in the Claude
+# plugin, because Claude Code adds a plugin's `bin/` to PATH; `bin/` in a native
+# bundle), and the files that mark a complete package.
+if skill in PRODUCER_SKILLS:
+    sub_exact(r"Claude Code 載入本 skill 時會顯示本 skill 的 base directory。先以該實際路徑\n設定 `SKILL_DIR`；",
+              "Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑。先以該實際路徑的\n目錄設定 `SKILL_DIR`；",
+              1, "producer: how the host states the skill directory")
+    sub_exact(re.escape('"$BUNDLE_ROOT/runtime/codex-pro-call"'), '"$BUNDLE_ROOT/bin/codex-pro-call"',
+              1, "producer: wrapper path")
+    sub_exact(re.escape('[ ! -L "$BUNDLE_ROOT/runtime" ] && [ -d "$BUNDLE_ROOT/runtime" ]'),
+              '[ ! -L "$BUNDLE_ROOT/bin" ] && [ -d "$BUNDLE_ROOT/bin" ]',
+              1, "producer: runtime directory test")
+    sub_exact(re.escape('elif [ -e "$BUNDLE_ROOT/.claude-plugin/plugin.json" ] \\\n'
+                        '    || [ -L "$BUNDLE_ROOT/.claude-plugin/plugin.json" ]; then\n'),
+              'elif [ -e "$BUNDLE_ROOT/.codex-plugin/plugin.json" ] \\\n'
+              '    || [ -L "$BUNDLE_ROOT/.codex-plugin/plugin.json" ] \\\n'
+              '    || [ -e "$BUNDLE_ROOT/.codex-bundle-files" ] \\\n'
+              '    || [ -L "$BUNDLE_ROOT/.codex-bundle-files" ]; then\n',
+              1, "producer: package markers")
+    sub_exact(re.escape("含 plugin manifest（`.claude-plugin/plugin.json`）的套件\n若缺 wrapper"),
+              "含 native manifest 或 ownership inventory 的 bundle\n若缺 wrapper",
+              1, "producer: package marker sentence")
+    sub_exact(r"runtime preflight", "native preflight", 3, "producer: preflight wording")
+    for token in (".claude-plugin", "/runtime/", "Claude Code 載入"):
+        if token in text:
+            fatal(f"producer: Claude package token '{token}' remains in the native skill")
 
 # codex-setup 需要完整替換 Claude Code 的 PATH／manifest 檢查與報表，來源檔則
 # 完全維持原契約。生成版的 wrapper --check 只做平台、Swift、mode 與 hash 驗證，
@@ -784,7 +675,7 @@ fi
 
     SETUP_REPORT_SECTION = """## Readiness Report 輸出
 
-兩項檢查完成後，把 OAuth、producer runtime 與 consumer availability 組裝成 4 欄
+三項檢查完成後，把 OAuth、producer runtime 與 consumer availability 組裝成 4 欄
 markdown 表格直接回傳給使用者：
 
 ```
@@ -800,22 +691,37 @@ markdown 表格直接回傳給使用者：
 - OAuth 與 Producer runtime 皆為 ✓ → `All checks passed — codex-pro ready.`
 - Producer runtime 為 ✗ 或 ⚠ → 明確回報 producer unavailable 或 degraded，並再次列出仍可使用的四個 consumer skills。
 - OAuth 為 ✗ 或 ⚠ → 只回報 remediation，不執行 `codex login` 或變更權限。
+
+再空一行，另外輸出 visual-xval 的兩行。它們不改變上面的總結句：
+
+- Check 3 沒有缺項 → `visual-xval: available.`
+- 有缺項 → `visual-xval: unavailable — <每一個缺項的說明，以「；」分隔>.`（其他 skill 不受影響）
+- `sam installed` → `SAM 2.1: installed.`
+- `sam not_installed` → `SAM 2.1: 未安裝，visual-xval 首次使用時會先徵求同意。`
 """
 
-    sub_exact(r"檢查 Codex OAuth token、codex-call wrapper、plugin manifest。",
-              "檢查 Codex OAuth token、bundled producer runtime，並分別回報 consumer skills。",
+    sub_exact(r"檢查 Codex OAuth token、自帶的 producer runtime、plugin manifest，並另外回報 visual-xval 的前置需求。",
+              "檢查 Codex OAuth token、bundled producer runtime，並分別回報 consumer skills 與 visual-xval 的前置需求。",
               1, "setup description")
-    sub_exact(r"按順序執行以下三項檢查", "按順序執行以下兩項檢查", 1,
+    sub_exact(r"按順序執行以下四項檢查", "按順序執行以下三項檢查", 1,
               "setup execution-flow count")
-    sub_exact(r"### Check 2: codex-call wrapper PATH\n.*?(?=\n## Readiness Report 輸出)",
+    # The Claude manifest self-check (source Check 3) goes with the Claude package;
+    # the visual-xval check (source Check 4) is the same on both hosts and keeps
+    # its text, renumbered.
+    sub_exact(r"### Check 2: Codex producer runtime\n.*?(?=\n### Check 4: visual-xval 前置需求)",
               SETUP_RUNTIME_SECTION, 1, "setup runtime and manifest sections",
               flags=re.DOTALL)
+    sub_exact(r"### Check 4: visual-xval 前置需求", "### Check 3: visual-xval 前置需求", 1,
+              "setup visual-xval check number")
+    sub_exact(r"更新或重新安裝 codex-pro plugin 以使用自帶的 runtime",
+              "更新或重新安裝 codex-pro 原生 plugin 以使用自帶的 runtime", 1,
+              "setup visual-xval image remediation")
     sub_exact(r"## Readiness Report 輸出\n.*?(?=\n## 結束時的約束)",
               SETUP_REPORT_SECTION, 1, "setup readiness report", flags=re.DOTALL)
 
     for token in ("CLAUDE_PLUGIN_ROOT", ".claude-plugin", "/plugin update",
                   "CODEX_PLUGIN_ROOT", "CODEX_SKILL_ROOT", "CODEX_HOME",
-                  "~/.codex/plugins/cache", "三項", "<Check 3"):
+                  "~/.codex/plugins/cache", "四項", "<Check 3", "Check 4"):
         if token in text:
             fatal(f"unsupported resolver residue '{token}' remains in generated setup")
     for token in ("SKILL_DIR", "BUNDLE_ROOT", "bin/codex-pro-call", "--check",

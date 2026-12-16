@@ -173,8 +173,7 @@ def error_detail(error: dict) -> str:
     if source == "xval" and isinstance(detail, str):
         return sanitize(detail)
     what = OUTSIDE.get(source, "its detail") if isinstance(source, str) else "its detail"
-    where = "runtime_error.txt" if error.get("kept") == "runtime_error.txt" else "error.json"
-    return f"kept in {where} in the run directory ({what}, which the result file does not show)."
+    return f"kept in error.json in the run directory ({what}, which the result file does not show)."
 
 
 def derived_failure(run: str, entries: dict, requests: dict) -> dict | None:
@@ -193,20 +192,6 @@ def derived_failure(run: str, entries: dict, requests: dict) -> dict | None:
                     "detail": "the request was sent and no answer is on record, so this round is used up (read from "
                               "the request record)"}
     return None
-
-
-def runtime_failure(run: str) -> dict | None:
-    """The error the runtime resolution recorded, when the run skipped `ask` (the native SKILL does): its class
-    only, from the first line of runtime_error.txt (round 10, C5)."""
-    path = os.path.join(run, "runtime_error.txt")
-    if not os.path.isfile(path):
-        return None
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            first = fh.readline().strip()
-    except OSError:
-        return None
-    return {"error": first, "step": "runtime resolution", "source": "runtime", "kept": "runtime_error.txt"} if first else None
 
 
 def result(run: str, argv: list[str]) -> None:
@@ -306,10 +291,6 @@ def render(run: str, stopped: dict | None) -> tuple[str, str | None]:
         error = None
     if not error and not stopped and not found:   # what can never be resolved shows without its error (round 12, G1);
         error = derived_failure(run, entries, requests)   # a record that does not match is target_invalid first
-    # a request record that does not match may hold a request: not read as "none" (round 13, J5)
-    asked = "requests.json" in bad or any(isinstance(r, dict) and r.get("requested_at") for r in requests.values())
-    if not error and not stopped and "error.json" not in bad and not asked:   # made no request (round 12, H3)
-        error = runtime_failure(run)
 
     compared_ok = not any(n == x or (x.endswith("/") and n.startswith(x)) for n in bad for x in COMPARED_FROM)
     comparison = (record("comparison.json", {}) or None) if compared_ok else None

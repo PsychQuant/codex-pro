@@ -146,7 +146,7 @@ Run /codex-pro:codex-review, /codex-pro:codex-rescue, or /codex-pro:codex-advers
 | 面向 | `/codex-pro:codex-setup` | `/codex-pro:codex-status` |
 |---|---|---|
 | Category | read-only environment | read-only consumer |
-| 看什麼 | `~/.codex/auth.json` + Codex HTTP wrapper PATH | `.codex-pro/*.md` producer output |
+| 看什麼 | `~/.codex/auth.json` + 自帶的 producer runtime | `.codex-pro/*.md` producer output |
 | Argument | 無 | optional `--skill <name>` filter |
 | Output | env check result（OK / fail） | markdown table summary |
 | Mutating | 無 | 無 |

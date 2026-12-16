@@ -225,18 +225,76 @@ IFS='|' read -r MODEL EFFORT MAX_TIME FOCUS_DEFAULT PROFILE_SOURCE <<< "$PROFILE
 
 `$MODEL` / `$EFFORT` / `$MAX_TIME` 為 resolved value（profile 或 default）；`$FOCUS_DEFAULT` 為 profile focus_default（Step 3 focus fallback chain 用：user `--focus` arg > `$FOCUS_DEFAULT` > `(no focus area supplied)`）；`$PROFILE_SOURCE` 為 aggregate enum（`default` / `global` / `project` / `mixed`、4 field 含 focus_default）供 Step 5 frontmatter。
 
-### Step 4.2: codex-call invocation
+### Step 4.2: Resolve bundled Codex runtime
+
+Claude Code 載入本 skill 時會顯示本 skill 的 base directory。先以該實際路徑
+設定 `SKILL_DIR`；不得從目前工作目錄猜測。接著以前景、同步方式執行：
+
+```bash
+BUNDLE_ROOT="$(cd "$SKILL_DIR/../.." && pwd -P)"
+CODEX_CALL="$BUNDLE_ROOT/runtime/codex-pro-call"
+CODEX_RUNTIME_SOURCE="bundled"
+CODEX_RUNTIME_ERROR=""
+CODEX_RUNTIME_DETAIL=""
+
+if [ ! -L "$BUNDLE_ROOT/runtime" ] && [ -d "$BUNDLE_ROOT/runtime" ] && [ ! -L "$CODEX_CALL" ] && [ -f "$CODEX_CALL" ] && [ -x "$CODEX_CALL" ]; then
+  CODEX_RUNTIME_STATUS=0
+  CODEX_RUNTIME_CHECK=$("$CODEX_CALL" --check 2>&1) || CODEX_RUNTIME_STATUS=$?
+  if [ "$CODEX_RUNTIME_STATUS" -ne 0 ]; then
+    CODEX_RUNTIME_DETAIL="$CODEX_RUNTIME_CHECK"
+    case "$CODEX_RUNTIME_CHECK" in
+      error=unsupported_platform*|error=swift_missing*)
+        CODEX_RUNTIME_ERROR="runtime_unavailable"
+        ;;
+      error=runtime_missing*|error=runtime_not_executable*|error=hash_mismatch*)
+        CODEX_RUNTIME_ERROR="package_corruption"
+        ;;
+      *)
+        CODEX_RUNTIME_ERROR="runtime_unavailable"
+        ;;
+    esac
+  fi
+elif [ -e "$BUNDLE_ROOT/.claude-plugin/plugin.json" ] \
+    || [ -L "$BUNDLE_ROOT/.claude-plugin/plugin.json" ]; then
+  CODEX_RUNTIME_ERROR="package_corruption"
+  CODEX_RUNTIME_DETAIL="wrapper_missing_or_not_executable path=$CODEX_CALL"
+elif legacy_codex_call=$(command -v codex-call 2>/dev/null); then
+  CODEX_CALL="$legacy_codex_call"
+  CODEX_RUNTIME_SOURCE="legacy PATH fallback"
+  printf 'warning=legacy_path_fallback runtime=%s\n' "$CODEX_CALL" >&2
+else
+  CODEX_RUNTIME_ERROR="runtime_unavailable"
+  CODEX_RUNTIME_DETAIL="no_bundled_or_legacy_runtime remediation=run_codex_setup"
+fi
+
+if [ -n "$CODEX_RUNTIME_ERROR" ]; then
+  printf 'error=%s detail=%s\n' "$CODEX_RUNTIME_ERROR" "$CODEX_RUNTIME_DETAIL" >&2
+fi
+```
+
+若 bundled wrapper 回報 `unsupported_platform` 或 `swift_missing`，producer 在讀取
+OAuth 或連網前停止；`/codex-pro:codex-status`、`/codex-pro:codex-result`、`/codex-pro:codex-config` 與
+`/codex-pro:codex-cancel` 仍可使用。含 plugin manifest（`.claude-plugin/plugin.json`）的套件
+若缺 wrapper，必須回報 `error=package_corruption`，不得改走 PATH。
+
+若 `CODEX_RUNTIME_ERROR` 非空，不得執行 `$CODEX_CALL`、讀取 OAuth 或存取網路；
+直接進入 Step 5，照該 skill 的既有 result schema 寫入結構化 failure result。
+`package_corruption` 與 `runtime_unavailable` 都不 retry。
+
+### Step 4.3: codex-call invocation
 
 呼叫 `codex-call` 寫結果到 `.codex-pro/adversarial-review-<ISO8601-timestamp>.md`（首次跑 skill 需 `mkdir -p .codex-pro/`）：
 
 ```
-codex-call \
+if [ -z "$CODEX_RUNTIME_ERROR" ]; then
+  "$CODEX_CALL" \
   --output .codex-pro/adversarial-review-<timestamp>.md \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --max-time "$MAX_TIME" \
   --instructions "<Step 3 system instructions with focus delimiter expanded>" \
   --prompt-file <Step 2 prompt 暫存檔>
+fi
 ```
 
 關鍵 flag：
@@ -280,6 +338,14 @@ codex-call \
 | `auth` / `401` / `unauthorized` | `oauth_invalid` | 「OAuth token 失效。跑 /codex-pro:codex-setup 確認 ~/.codex/auth.json 狀態並重 login。」 |
 | timeout / >600 秒 | `timeout` | 「Adversarial-review 超過 10 分鐘 hard timeout。考慮縮小 target scope（用 file path 限縮範圍、縮短 --focus 字串）。」 |
 | pre-flight target 為空 / unreadable | `target_invalid` | 「Target 無法解析或為空。請確認 file path 可讀 / git diff 非空 / branch ref 有效。**不會自動 retry**、也不會發送空 prompt 給 Codex。」 |
+| runtime preflight：套件缺檔、不可執行或 hash mismatch | `package_corruption` | 「codex-pro 套件損壞。重新安裝 plugin。**不會自動 retry**。」 |
+| runtime preflight：unsupported platform、缺 Swift 或 runtime unavailable | `runtime_unavailable` | 「Producer runtime 不可用。跑 /codex-pro:codex-setup 查看 remediation；consumer skills 仍可使用。**不會自動 retry**。」 |
+
+runtime preflight failure 的 result body 必須另寫一行
+`Runtime preflight detail: <sanitized detail>`，其值來自 `$CODEX_RUNTIME_DETAIL`。
+寫入前把 CR／LF／TAB 改為空白、移除其他 control characters，並截到 500 個字元；
+不得把未清理或未截斷的 detail 放進 YAML frontmatter。
+
 
 **所有 failure 仍寫 result file**（保留 frontmatter `error` + 4 H2 heading 結構）、**所有 failure 都不 retry**（fail-fast circuit-breaker 紀律、避免 #306 token-burn 與 #324 silent stub）。
 
@@ -294,7 +360,7 @@ model: <$MODEL resolved>                  # profile 或 default gpt-5.6-sol
 effort: <$EFFORT resolved>                # profile 或 default xhigh
 timestamp: 2026-06-01T13:30:48+08:00
 profile_source: <default | global | project | mixed>  # v0.3 新增 optional; v0.2 file 無此 field 屬 valid
-error: <rate_limit | oauth_invalid | timeout | target_invalid>   # 僅 fail-fast 時出現
+error: <rate_limit | oauth_invalid | timeout | target_invalid | runtime_unavailable | package_corruption>   # 僅 fail-fast 時出現
 ---
 
 # Adversarial Review — <target descriptor>

@@ -163,7 +163,7 @@ PY
 | 面向 | `/codex-pro:codex-setup` | `/codex-pro:codex-status` | `/codex-pro:codex-result` | `/codex-pro:codex-cancel` | `/codex-pro:codex-config` |
 |---|---|---|---|---|---|
 | Mental model | 環境檢查 | list result files | display single file | informational only | display profile |
-| 讀什麼 | `~/.codex/auth.json` + Codex HTTP wrapper PATH | `.codex-pro/*.md` | 特定 `.codex-pro/<skill>-<ts>.md` | 無檔依賴 | `~/.codex-pro/profile.yaml` + `.codex-pro/profile.yaml` |
+| 讀什麼 | `~/.codex/auth.json` + 自帶的 producer runtime | `.codex-pro/*.md` | 特定 `.codex-pro/<skill>-<ts>.md` | 無檔依賴 | `~/.codex-pro/profile.yaml` + `.codex-pro/profile.yaml` |
 | Argument | 無 | optional `--skill <name>` filter | 位置 / `--latest [<skill>]` 三 mode | 零 argument | 零 argument |
 | Output | env check result | markdown table summary | verbatim file content | static explainer + 3 remediation | markdown table + 2 行 file 存在性 |
 | File mutation | 無 | 無 | 無 | 無 | 無 |

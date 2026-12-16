@@ -51,10 +51,21 @@ Claude Code plugin 內的 consumer 應使用 host 提供的 plugin root；外部
 
 - `defaults.json` 的路徑（`references/defaults.json` 相對 plugin root）、四個欄位名、profile.yaml 兩層路徑與 per-field 優先序 = **STABLE**，非 major 不動
 - defaults **值**會隨治理決策變動（model 換代）— consumer 不應 pin 值，應 pin 契約
-- executable（codex-call）**不在本 profile 解析契約內**。Codex 原生發布釘選一份
-  bundled snapshot，其來源與呼叫契約由 `codex-call-provenance.json`、
-  `THIRD_PARTY_NOTICES.md` 與 `bin/codex-pro-call` 管理；Claude Code 版則維持 PATH
-  解析。外部 consumer 不應從本檔推論 executable 的位置或穩定性
+- executable（codex-call）**不在本 profile 解析契約內，也沒有任何穩定性保證**。它的旗標、
+  輸出格式與錯誤字樣目前沒有凍結的外部契約（PsychQuant/parallel-ai-agents#35 追蹤；那裡定案後本段改為指向它）。
+  codex-pro 自己的兩種套件（Claude Code plugin 與 Codex 原生 bundle）都釘選同一份 bundled snapshot，
+  來源與雜湊記在 `codex-call-provenance.json`、`THIRD_PARTY_NOTICES.md`，並只經完整性 wrapper
+  `codex-pro-call` 執行（Claude Code plugin 在 `runtime/`，原生 bundle 在 `bin/`）；codex-pro 的 skill
+  不依賴 PATH 上的 `codex-call`，所以 codex-pro 不宣告 parallel-ai-agents 的最低版本
+- **自己呼叫 `codex-call` 的 external consumer 要自行負責三件事**（本檔的治理值不替你保證 executable）：
+  1. **釘選**：以 commit 或內容雜湊（SHA-256）釘住你呼叫的那一份，不要執行「PATH 上剛好有的那一個」；
+     升級是一次明確的改動，連同你用到的旗標一起複驗
+  2. **啟動時先做 smoke check**：不連網、不讀 OAuth，確認檔案存在、可執行、雜湊相符，且 `--help` 列出你用到的
+     每一個旗標（舊版會把不認得的旗標當成 prompt 吞掉）。`codex-pro-call --check` 是這種檢查的範例，
+     它印出 `ok …` 或 `error=<class>`
+  3. **失敗要分類並停下**：找不到或不能執行（runtime unavailable）、雜湊不符或缺檔（package corruption）、
+     缺少需要的旗標（runtime unsupported）各自回報，不靜默退回別的 executable，也不重試
+- 外部 consumer 不應從本檔推論 executable 的位置或穩定性
 
 ## 5. 角色表（`references/roles.yaml`，#20，1.1.0 起）
 

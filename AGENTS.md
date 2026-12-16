@@ -84,13 +84,13 @@ bash tests/codex-skills-parity.sh
 釘選 runtime 的手工來源位於 `plugins/codex-pro/runtime/`，resource manifest 只在生成
 Codex 原生 bundle 時將它映射成 `bin/codex-call` 與 `bin/codex-pro-call`；不需要安裝
 Claude Code 或 `parallel-ai-agents`。手工來源刻意不放在 Claude plugin 自動加入 PATH 的
-根層 `bin/`。Claude Code 版維持舊契約：producer 從外部 PATH 解析 `codex-call`，不會
-改用 Codex bundle。
+根層 `bin/`。Claude Code 版的 producer 從自己的 skill 目錄往上找到 plugin 根目錄，執行
+`runtime/codex-pro-call`（同一份釘選 snapshot），同樣不需要 PATH 上的 `codex-call`。
 
 原生 CLI 安裝：
 
 ```bash
-codex plugin marketplace add PsychQuant/codex-pro --ref main --json
+codex plugin marketplace add PsychQuant/codex-pro --ref v0.11.0 --json   # 穩定版；最新開發版用 --ref main
 codex plugin add codex-pro@codex-pro --json
 ```
 

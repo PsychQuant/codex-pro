@@ -302,6 +302,78 @@ for producer_skill in codex-review codex-adversarial-review codex-rescue; do
   fi
 done
 
+# ── Claude Code producer resolver contract (#15) ─────────────────
+# The source skills resolve the plugin's own runtime/codex-pro-call. Besides the
+# text, the resolver block of each skill is taken from its SKILL.md and run
+# against fixture plugins.
+claude_fixture=$(mktemp -d "${TMPDIR:-/tmp}/codex-runtime-claude.XXXXXX") || claude_fixture=""
+for producer_skill in codex-review codex-adversarial-review codex-rescue; do
+  producer_path="$REPO_ROOT/plugins/codex-pro/skills/$producer_skill/SKILL.md"
+  [ -r "$producer_path" ] || { fail "source producer exists: $producer_skill"; continue; }
+  producer_body=$(<"$producer_path")
+  for required_text in \
+    'CODEX_CALL="$BUNDLE_ROOT/runtime/codex-pro-call"' \
+    '[ -L "$BUNDLE_ROOT/.claude-plugin/plugin.json" ]' \
+    'error=package_corruption' \
+    'legacy PATH fallback' \
+    '"$CODEX_CALL" \'; do
+    assert_contains "$producer_body" "$required_text" "source $producer_skill runtime resolver contains: $required_text"
+  done
+  if grep -q '^codex-call \\' "$producer_path"; then
+    fail "source $producer_skill has no bare codex-call invocation"
+  else
+    pass "source $producer_skill has no bare codex-call invocation"
+  fi
+  case "$producer_body" in
+    *"parallel-ai-agents/bin"*|*'$BUNDLE_ROOT/bin/'*) fail "source $producer_skill does not point at another plugin's or a native bundle's runtime" ;;
+    *) pass "source $producer_skill does not point at another plugin's or a native bundle's runtime" ;;
+  esac
+
+  [ -n "$claude_fixture" ] || { fail "fixture directory for the source resolver of $producer_skill"; continue; }
+  resolver_block="$claude_fixture/$producer_skill.sh"
+  python3 -I - "$producer_path" >"$resolver_block" <<'PY_RESOLVER'
+import re
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+start = text.index("\n### Step 4.2: Resolve bundled Codex runtime\n")
+block = re.search(r"^```bash\n(.*?)^```$", text[start:], flags=re.M | re.S).group(1)
+sys.stdout.write(block)
+sys.stdout.write("printf 'CALL=%s SOURCE=%s ERROR=%s\\n' \"$CODEX_CALL\" \"$CODEX_RUNTIME_SOURCE\" \"$CODEX_RUNTIME_ERROR\"\n")
+PY_RESOLVER
+  plugin_fixture="$claude_fixture/$producer_skill plugin"
+  mkdir -p "$plugin_fixture/skills/$producer_skill" "$plugin_fixture/runtime" "$plugin_fixture/.claude-plugin" "$claude_fixture/path"
+  plugin_fixture=$(cd "$plugin_fixture" && pwd -P)
+  printf '{}\n' >"$plugin_fixture/.claude-plugin/plugin.json"
+  printf '#!/usr/bin/env bash\nprintf invoked >"%s"\n' "$claude_fixture/path-invoked" >"$claude_fixture/path/codex-call"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" = "--check" ] && { echo "ok runtime=fixture"; exit 0; }\nexit 99\n' >"$plugin_fixture/runtime/codex-pro-call"
+  chmod +x "$claude_fixture/path/codex-call" "$plugin_fixture/runtime/codex-pro-call"
+  run_source_resolver() {
+    SKILL_DIR="$plugin_fixture/skills/$producer_skill" PATH="$claude_fixture/path:/usr/bin:/bin" bash "$resolver_block" 2>&1
+  }
+  resolver_out=$(run_source_resolver)
+  assert_contains "$resolver_out" "CALL=$plugin_fixture/runtime/codex-pro-call SOURCE=bundled ERROR=" \
+    "source $producer_skill resolves the plugin's own wrapper"
+  printf '#!/usr/bin/env bash\necho "error=hash_mismatch expected=a actual=b"\nexit 2\n' >"$plugin_fixture/runtime/codex-pro-call"
+  resolver_out=$(run_source_resolver)
+  assert_contains "$resolver_out" "ERROR=package_corruption" "source $producer_skill maps a hash mismatch to package_corruption"
+  printf '#!/usr/bin/env bash\necho "error=unsupported_platform actual=Linux expected=Darwin"\nexit 2\n' >"$plugin_fixture/runtime/codex-pro-call"
+  resolver_out=$(run_source_resolver)
+  assert_contains "$resolver_out" "ERROR=runtime_unavailable" "source $producer_skill maps an unsupported platform to runtime_unavailable"
+  rm -f "$plugin_fixture/runtime/codex-pro-call"
+  resolver_out=$(run_source_resolver)
+  assert_contains "$resolver_out" "ERROR=package_corruption" "source $producer_skill fails closed when a plugin with a manifest has no wrapper"
+  rm -f "$plugin_fixture/.claude-plugin/plugin.json"
+  resolver_out=$(run_source_resolver)
+  assert_contains "$resolver_out" "CALL=$claude_fixture/path/codex-call SOURCE=legacy PATH fallback ERROR=" \
+    "source $producer_skill uses PATH only for a copy without a plugin manifest"
+  if [ -e "$claude_fixture/path-invoked" ]; then
+    fail "source $producer_skill resolver never runs the PATH codex-call"
+  else
+    pass "source $producer_skill resolver never runs the PATH codex-call"
+  fi
+done
+[ -n "$claude_fixture" ] && rm -rf "$claude_fixture"
+
 # Build a controlled Darwin fixture. The wrapper copy receives a fixture-only
 # expected hash; the committed wrapper remains pinned to the real snapshot.
 make_wrapper_fixture() {

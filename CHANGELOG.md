@@ -36,6 +36,31 @@ Issue: [#29](https://github.com/PsychQuant/codex-pro/issues/29)
 - `tests/codex-runtime.sh` 的已知問題清單改為 `35,93,94`，並檢查每一份快照的說明文字列出 `--json-schema FILE`、`--detach`、`--poll`、`--abort`。
 - 這次在 Linux 容器裡換檔，只做了靜態檢查（位元組數、Git blob、SHA-256 與上游 tree 相符）；`tests/codex-runtime.sh --smoke`（需要 macOS 與 Swift）沒有跑。
 
+Issue: [#15](https://github.com/PsychQuant/codex-pro/issues/15)、[#8](https://github.com/PsychQuant/codex-pro/issues/8)
+
+- **Claude Code 版不再需要 `parallel-ai-agents`**：`codex-review`、`codex-rescue`、`codex-adversarial-review` 改用 plugin 自帶的 `runtime/codex-pro-call`（先驗雜湊，再執行釘選的 `codex-call`），從 skill 自己的目錄往上找 plugin 根目錄。plugin 帶有 manifest 卻沒有可用的 wrapper 時回報 `package_corruption`，不退回 PATH；只有不帶 manifest 的舊式鏡像才用 PATH 上的 `codex-call`。三個 skill 的結果檔 `error` 多了 `runtime_unavailable`、`package_corruption` 兩類。
+- `/codex-pro:codex-setup` 的第二項檢查改為自帶 runtime 的 `--check`（平台、Swift、權限、雜湊；不連網、不讀 OAuth），不再要求安裝 `parallel-ai-agents`。
+- 原生 Codex 版的三個 producer skill 現在由來源檔的 resolver 改寫而成（只換宿主說明、runtime 目錄與套件標記三處），產生結果與上一版逐位元相同；產生後若還留有 Claude 套件的字樣，生成會失敗。
+- 契約第 4 節（`references/profile-contract.md`）寫明：`codex-call` 沒有穩定性保證（PsychQuant/parallel-ai-agents#35 追蹤），自己呼叫它的 external consumer 要釘選（commit 或 SHA-256）、啟動時先做不連網的 smoke check、失敗時分類並停下。codex-pro 不依賴 PATH 上的 `codex-call`，所以不宣告 `parallel-ai-agents` 的最低版本。
+- 這次在 Linux 容器裡實作：resolver 以 fixture 測過，自帶 runtime 的實際執行（需要 macOS 與 Swift）沒有跑。
+
+Issue: [#25](https://github.com/PsychQuant/codex-pro/issues/25)
+
+- `/codex-pro:codex-setup` 另外回報 visual-xval 的前置需求：`python3` 3.10 以上、`sips` 與 sRGB 色彩描述檔、runtime 是否支援 `--image`（自帶 runtime 已涵蓋，只有舊式 PATH 退路才探測 `--help`），以及 SAM 2.1 環境是否已安裝（只看檔案在不在，不執行）。這幾行不計入「N 項檢查」，也不改變總結句：缺項時只有 visual-xval 不可用，其他 skill 不受影響。
+
+Issue: [#27](https://github.com/PsychQuant/codex-pro/issues/27)
+
+- **安全性修正（`codex-visual-xval`）**：`ask` 不再執行 run 目錄裡 `runtime.txt` 指定的路徑。runtime 由 `xval.py` 從自己的安裝位置解析（自帶的 `codex-pro-call`，檢查通過才用；套件有標記檔卻沒有 wrapper 是 `package_corruption`；只有沒有標記檔的舊式鏡像才用 PATH，而且只看 PATH 裡的絕對路徑）。skill 不再寫 `runtime.txt`、`runtime_error.txt`，run 目錄裡沒有任何檔決定要執行哪個程式；原生 Codex 版因此不需要另外注入 resolver。
+- **run 目錄必須是使用者自己的**：已存在的 run 目錄不屬於目前帳號，或 group／others 可寫，每一步（含 `init`、`confirm-privacy`、`result`）都拒絕、什麼都不寫，所以別的帳號預先建好的目錄不會被接管。放 run 的那一層目錄以系統實際到達的位置判斷（指到別處的 `.codex-pro` symlink 看目標）：不屬於目前帳號或 root，或 others 可寫又沒有 sticky bit，也拒絕；訊息說明怎麼處理（`chmod go-w` 或換目錄）。`init` 新建的 run 目錄是 0700、途中建的上層目錄是 0755，不受 umask 影響。
+- **使用上的改變**：umask 是 002 時，先前由其他 skill 建出的 `.codex-pro`（775）會讓 visual-xval 拒絕，照訊息 `chmod go-w .codex-pro` 即可。結果檔不再有「跳過 `ask` 時從 `runtime_error.txt` 取錯誤類別」這條路徑：runtime 檢查失敗一律由 `ask` 回報並記在 `error.json`。
+- 測試不再經 `runtime.txt` 注入 stub，改為在 fixture 套件裡執行 scripts 的副本（wrapper 交給 stub）；產品程式沒有任何測試用的設定。這些 orchestrator 測試需要 macOS 的 `sips`，這次是在 Linux 上以本機替身跑過（955 項中 6 項因替身與真 `sips` 的差異未過，與修改前相同），沒有在 macOS 上跑。
+
+Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
+
+- 安裝文件的穩定通道改為版本 tag：README、`AGENTS.md` 與 `tests/e2e-checklist.md` 的穩定安裝指令寫 `--ref v<version>`，最新開發版寫 `--ref main`。e2e checklist 多了三步：確認 tag 已推、記下實際解析到的 ref 與 manifest 版本並核對、另外驗一次 `--ref main`。
+- `tests/codex-plugin.sh` 檢查這些文件裡的 `--ref v<version>` 都是這一版的版本號，所以發版時漏改會失敗。
+- `CLAUDE.md` 的開發流程加上「每次發版推 `v<version>` tag」。**這次沒有推任何 tag**（tag 是公開面，要維護者確認）：`v0.11.0` 目前還不存在，在它推上去之前，文件裡的穩定安裝指令會失敗，請先用 `--ref main`。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

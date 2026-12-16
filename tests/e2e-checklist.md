@@ -47,7 +47,19 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 
 ### N1. Self-hosted marketplace 與安裝
 
-- [ ] 加入 Git marketplace：
+- [ ] 確認這一版的 tag 已推上去（發版步驟：`git tag v0.11.0 <release commit>`、`git push origin v0.11.0`，
+  推之前照例向維護者確認）：`git ls-remote --tags origin v0.11.0` 要印出一行。
+- [ ] 加入 Git marketplace（穩定版，用版本 tag）：
+
+  ```bash
+  codex plugin marketplace add PsychQuant/codex-pro --ref v0.11.0 --json
+  ```
+
+- [ ] 記下實際解析到的 ref 與 manifest 版本：上一個指令的 JSON 輸出裡的 ref／commit，以及
+  `codex plugin list --marketplace codex-pro --available --json` 顯示的 `version`。兩者要對得上
+  （tag `v0.11.0` ↔ 版本 0.11.0）；對不上就停下，不往下驗收。
+- [ ] 另外驗一次最新開發版：移除 marketplace 後改用 `--ref main` 加入，確認能列出 plugin
+  （版本可能比 tag 新），再換回 tag 繼續以下步驟。
 
   ```bash
   codex plugin marketplace add PsychQuant/codex-pro --ref main --json
@@ -100,7 +112,7 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 ### N5. Codex App 視覺 gate
 
 - [ ] 在同一隔離 OS 帳號先以 CLI 執行 `codex plugin marketplace add
-  PsychQuant/codex-pro --ref main --json`；完全結束並重啟 Codex App。
+  PsychQuant/codex-pro --ref v0.11.0 --json`；完全結束並重啟 Codex App。
 - [ ] 開啟 Plugins Directory，選擇 `codex-pro` marketplace，確認 listing 顯示同名 plugin
   0.11.0。不要把「加入 Git marketplace」寫成 App UI 內的操作。
 - [ ] 安裝並啟用 plugin，開新 task，人工確認十個 skill 可見；跑 `$codex-setup` 與一個純

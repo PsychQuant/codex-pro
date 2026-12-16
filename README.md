@@ -35,7 +35,7 @@
 
 - 每個 skill 各自有 circuit breaker
 - 各自有獨立的 profile（max-findings、sandbox、model alias）
-- producer 共用 `codex-call` runtime（Codex 原生版使用套件內的釘選 snapshot；Claude Code 版維持從 PATH 解析）
+- producer 共用 `codex-call` runtime（Claude Code 版與 Codex 原生版都使用套件內的釘選 snapshot，不需要另外安裝 `parallel-ai-agents`）
 - 一個 skill fail 不會把 session 卡死
 
 Marketplace metadata 讓同一份 Git snapshot 可被 Codex CLI／App 或 Claude Code 安裝；本版仍維持 single plugin，沒有新增 MCP server、hook 或 app。
@@ -107,14 +107,23 @@ v0.2 起 codex-pro 把 skill 分四 category 讓使用者一眼看出「跑這�
 - `$codex-status`、`$codex-result`、`$codex-config`、`$codex-cancel` 是純本機 consumer；即使不是 macOS、沒有 Swift 或 producer runtime 不可用，仍可使用。
 - `$codex-batch` 是獨立的 fan-out 例外，使用 `codex exec --full-auto` subprocess，不使用套件內的 Swift runtime；本版不承諾其跨平台可攜性。
 
-安裝 self-hosted Git marketplace：
+安裝 self-hosted Git marketplace。穩定版用版本 tag（每次發版都會推 `v<version>`），固定在那一版、不會跟著 `main` 變動：
 
 ```bash
-codex plugin marketplace add PsychQuant/codex-pro --ref main --json
+codex plugin marketplace add PsychQuant/codex-pro --ref v0.11.0 --json
 codex plugin marketplace list --json
 codex plugin list --marketplace codex-pro --available --json
 codex plugin add codex-pro@codex-pro --json
 ```
+
+要跟最新的開發版本（可能含尚未發版的變更）時，把第一行換成 `--ref main`：
+
+```bash
+codex plugin marketplace add PsychQuant/codex-pro --ref main --json
+```
+
+換版本時先移除 marketplace 再以新的 `--ref` 加入（見下方的移除步驟）。0.8.0 到 0.11.0 當時沒有推 tag；
+某個版本的 tag 是否存在，以 repo 的 tag 列表為準，不存在時 `--ref v<version>` 會失敗而不是退回 `main`。
 
 `plugin list --marketplace ...` 對尚未設定的名稱可能仍以空陣列、exit 0 回應，所以第二行
 的 marketplace listing 是必要驗證，不能只看 exit status。
@@ -144,7 +153,7 @@ codex plugin marketplace remove codex-pro --json
 ```
 
 Codex App 使用者要先在 Terminal 執行 `codex plugin marketplace add
-PsychQuant/codex-pro --ref main --json`，完全結束並重啟 App，再從 Plugins Directory 選擇
+PsychQuant/codex-pro --ref v0.11.0 --json`（或 `--ref main`），完全結束並重啟 App，再從 Plugins Directory 選擇
 `codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查十個 skill。App 的可見性、
 更新與解除安裝仍是發行前的人工 gate。本專案尚未宣稱已進入 OpenAI 官方 plugin
 directory；0.8.0 發布後仍須依[官方 plugin 提交流程](https://developers.openai.com/plugins/deploy/submission)
@@ -163,7 +172,7 @@ directory；0.8.0 發布後仍須依[官方 plugin 提交流程](https://develop
 /codex-pro:codex-setup
 ```
 
-開發時可直接 clone repo 後跑 `claude --plugin-dir <repo>/plugins/codex-pro`（指 plugin 目錄，不是 marketplace root）。Claude Code 版刻意維持從 PATH 尋找 `codex-call`，不會改用 Codex 原生 bundle 的 runtime。
+開發時可直接 clone repo 後跑 `claude --plugin-dir <repo>/plugins/codex-pro`（指 plugin 目錄，不是 marketplace root）。Claude Code 版的 producer 使用 plugin 自帶的 `runtime/codex-pro-call`（先驗雜湊再執行釘選的 `codex-call`），不需要 PATH 上有 `codex-call`；只有不帶 plugin manifest 的舊式鏡像才會退回 PATH。
 
 ## Runtime、OAuth 與已知限制
 
@@ -216,7 +225,7 @@ bash tests/run.sh
 ## Reference
 
 - **Upstream we replace**: <https://github.com/openai/codex-plugin-cc> — 原 OpenAI codex plugin（200+ open issues 是 codex-pro 設計的反例來源）
-- **Runtime provenance**: [`plugins/codex-pro/references/codex-call-provenance.json`](./plugins/codex-pro/references/codex-call-provenance.json) — Codex 原生版分發釘選 snapshot；Claude Code 版維持 PATH 契約
+- **Runtime provenance**: [`plugins/codex-pro/references/codex-call-provenance.json`](./plugins/codex-pro/references/codex-call-provenance.json) — Claude Code 版與 Codex 原生版都分發並使用同一份釘選 snapshot
 - **設計細節 / design rationale**: see [`CLAUDE.md`](./CLAUDE.md)
 - **Spec-driven development**: 走 Spectra SDD — specs 在 `openspec/specs/`、change proposals 在 `openspec/changes/`
 

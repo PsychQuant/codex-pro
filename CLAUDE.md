@@ -87,7 +87,7 @@ Changes can be parked（暫存）— temporarily moved out of `openspec/changes/
 
 - **不是 codex-plugin-cc 的 fork / patch** — 是 architectural redesign，code 完全不共享
 - **不是 multi-plugin marketplace** — marketplace 殼仍在以保留發布結構，但 single-vendor / single-product 設計下底下只有一個 plugin（與 marketplace 同名為 `codex-pro`）；未來所有 capability 直接加為此 plugin 的 skill
-- **不是 parallel-ai-agents 的子集** — 它呼叫 `parallel-ai-agents/bin/codex-call`，但 ensemble logic、command surface、circuit breaker 都獨立
+- **不是 parallel-ai-agents 的子集** — 它自帶一份從 `parallel-ai-agents` 釘選的 `codex-call` snapshot（`plugins/codex-pro/runtime/`，#15），ensemble logic、command surface、circuit breaker 都獨立
 - **不是 OpenAI 官方** — 與 `openai/codex-plugin-cc` 無關，是自家對標版本
 
 ## 核心設計差異 vs openai/codex-plugin-cc
@@ -146,7 +146,7 @@ codex-pro/                                ← marketplace root（自身為 catal
 | Marketplace / Plugin | 關係 | 用途 |
 |---|---|---|
 | [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc) | 對標、要超越；**常態參照**（協定比對基準之一） | 痛點來源、design 反例；它送給 Codex 的請求與處理的事件，是 `codex-call` 必須涵蓋的範圍 |
-| `psychquant/parallel-ai-agents`（plugin） | **runtime dependency** | 提供 `bin/codex-call` Swift wrapper |
+| `psychquant/parallel-ai-agents`（plugin） | **`codex-call` 的上游來源**（不是安裝時的相依） | `codex-call` 的原始碼在那裡維護；codex-pro 釘選一份 snapshot 隨套件分發（`plugins/codex-pro/runtime/`，經 `codex-pro-call` 驗雜湊後執行），使用者不需要安裝它（#15） |
 | `psychquant/codex-batch`（plugin） | sibling | 給 Codex CLI 端用的 plugin（不是 Claude Code 端） |
 
 `parallel-ai-agents/CLAUDE.md` 已記載 `codex-call` 的技術選擇理由（為什麼是 Swift script、為什麼不是 Python、為什麼不走 subprocess）— 那份是 source of truth，本專案不複述。
@@ -176,7 +176,7 @@ codex-pro 不收斂成官方 CLI 的薄殼，全部 skill 保留自帶的 `codex
 
 | codex-plugin-cc command | codex-pro command | 備註 |
 |---|---|---|
-| `/codex:setup` | `/codex-pro:codex-setup` — 已落地 | 檢查 `~/.codex/auth.json` 與 `codex-call` 在 PATH，純 read-only |
+| `/codex:setup` | `/codex-pro:codex-setup` — 已落地 | 檢查 `~/.codex/auth.json`、plugin 自帶的 producer runtime（`runtime/codex-pro-call --check`）與 plugin manifest，另外回報 visual-xval 的前置需求（#25）；純 read-only |
 | （無對應）| `/codex-pro:codex-batch` — 已落地 | `codex exec --full-auto` 平行批次處理大型 reference doc 多 chunk（textbook 解題 / 翻譯 / 摘要）；**Design constraint #1 的 explicit exception**（fan-out shell job control，非 single-shot pipe）；mutating（產生 shell script + 寫 output dir）|
 | `/codex:review` | `/codex-pro:codex-review` — 已落地 v0.4 | 走 codex-call HTTPS direct、Design constraint #1 default rule 範例（與 batch exception 對比）；結果寫 `.codex-pro/review-<ts>.md`；fail-fast 4 類含 v0.2 `target_invalid` pre-flight；**v0.2 untracked-by-default**：`--diff` mode 含 `git diff HEAD` + untracked enumeration、binary path-only、per-file 64KB / aggregate 512KB size cap、`diff (pre-first-commit)` fallback、target_invalid post-filter pre-flight；**v0.3 profile-aware**：`--model` / `--effort` / `--max-time` 從 `~/.codex-pro/profile.yaml` + `.codex-pro/profile.yaml` resolve、frontmatter 加 `profile_source`、未設 profile 100% backward compatible（見 `/codex-pro:codex-config`）；**v0.4 heading-hardened**：Step 3 system instructions 改 literal-token 寫法（命名 `## Summary` / `## Findings` H2 + `### Finding N:` H3、"exactly two H2 sections, in this order" + CRITICAL 開頭條款），解 Codex 偶爾漂移必要 heading（issue #1）；e2e heading 檢查已升 hard 斷言（2026-07-12 12-combo matrix warn=0，issue #1 完結）|
 | `/codex:adversarial-review` | `/codex-pro:codex-adversarial-review` — 已落地 v0.3 | 走 codex-call HTTPS direct、Design constraint #1 default rule（與 review / rescue 同模板、與 batch exception 對比、3:1 default vs exception）；single-oracle hostile reviewer pass；結果寫 `.codex-pro/adversarial-review-<ts>.md` 含 4 mandatory H2 sections（Assumptions Challenged / Failure Modes / Alternative Approaches / Trade-off Counterarguments）各 non-empty；fail-fast 4 類含 adversarial-specific **`target_invalid`** pre-flight class（防空 prompt 浪費 quota、v0.2 延伸 condition：post binary+size filter empty）；**v0.2 untracked-by-default**：`--diff` mode 含 `git diff HEAD` + untracked enumeration、binary path-only、per-file 64KB / aggregate 512KB size cap、`diff (pre-first-commit)` fallback；`--focus <area>` 經 200-char cap + fenced delimiter（`<<<USER_FOCUS_START>>>` / `<<<USER_FOCUS_END>>>`）+ role-protection 防 prompt-injection（解上游 #333）；`--depth shallow\|deep` 控制 adversarial 強度（預設 deep）；**v0.3 profile-aware**：`--model` / `--effort` / `--max-time` + `--focus` 未給時用 profile `focus_default`、frontmatter 加 `profile_source`（見 `/codex-pro:codex-config`）|
@@ -232,7 +232,7 @@ Future skill design：先決定 category 再寫 SKILL.md、prevent 散亂的 ski
 3. 實作 / 變更 SKILL 或 manifest 後跑 `bash tests/run.sh`，確認 Layer 1+2 全綠再 `/spectra-archive`
 4. 重大 namespace / spec 變更（過去 marketplace-pivot、consolidate-naming 級的）archive 後手動跑 `tests/e2e-checklist.md`
 5. 本 marketplace 目前以 local dev 為主；對外發布（push 到 GitHub 並廣告）留待主要 skill（setup / review / rescue）穩定後再評估
-6. `codex-call` runtime 短期內直接 reference `parallel-ai-agents` 的 PATH-exposed binary；穩定後再評估抽成獨立 dependency
+6. `codex-call` runtime 隨套件分發：`plugins/codex-pro/runtime/` 放從 `parallel-ai-agents` 釘選的 snapshot 與完整性 wrapper，Claude Code 版與 Codex 原生版的 skill 都從自己的位置解析它，不依賴 PATH（#15）。更新 snapshot 走 re-vendor（#29 的做法：改 snapshot、provenance、wrapper 的雜湊與 notices，一次 commit）
 7. **IDD 的本機設定 `.claude/.idd/local.json` 不進 git**（#33）：IDD 的本機 CI gate 拒絕讀被追蹤的設定檔（被追蹤的檔案裡的指令會隨任何 commit 改變），所以每個維護者的 clone 自己建這個檔，`.gitignore` 已排除它與 `.claude/.idd/state/`。內容：
 
    ```json
@@ -249,6 +249,7 @@ Future skill design：先決定 category 再寫 SKILL.md、prevent 散亂的 ski
    - `ci.timeout_seconds` 可省略（預設 3600 秒，足夠跑完 `tests/run.sh`）。
    - **gate 保護的是指令設定，不是指令執行的程式**：`bash tests/run.sh` 本身是被追蹤的檔案，跑的是被檢查那個 commit 裡的測試。所以只對自己信任的 commit 跑 gate，不要拿它檢查還沒審過的外部分支。
    - **既有 clone 的遷移**：先把自己的 `local.json` 備份到工作樹之外，再拉移除追蹤的那個 commit。檔案沒改過時 git 會直接刪掉它；改過時（例如已經加了 `ci`）`git pull` 會因本機修改而中止。這時**不要照 git 的提示 stash 或 commit**：stash 會在之後 `git stash pop` 時、commit 會在 merge 時撞上 modify/delete 衝突，解衝突時 `git add` 這個檔就讓它重新被追蹤（`.gitignore` 擋不住已在 index 裡的檔），下一個 commit 又把它帶回 repo。正確做法是備份後用 `git restore --source=HEAD --staged --worktree -- .claude/.idd/local.json` 捨棄本機修改（含已暫存的），再 pull。拉完後照上面重建或放回備份。`git clean -x`／`-X` 與 `git stash -a` 也會刪掉這個被忽略的檔（以及 `state/`），跑之前同樣先備份。之後 checkout 或 bisect 到這個 commit 之前的版本時，git 會用舊的追蹤內容（沒有 `ci`）蓋掉這個被忽略的檔，切回來時再把它刪掉；所以跨過這個 commit 之前同樣先備份。
+8. **每次發版推 `v<version>` tag**（#12）：版本號改完、`tests/run.sh` 全綠、release commit 進 `main` 之後，`git tag v<version> <release commit>` 並 `git push origin v<version>`。tag 是公開面，推之前照例向維護者確認。README 與 `tests/e2e-checklist.md` 的穩定安裝指令寫 `--ref v<version>`（`tests/codex-plugin.sh` 會檢查它與 manifest 版本一致），最新開發版寫 `--ref main`。0.8.0 到 0.11.0 當時沒有推 tag，補不補由維護者決定。
 
 ## Tests
 

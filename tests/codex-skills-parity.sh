@@ -533,12 +533,13 @@ PY
 done
 
 # ── codex-setup 的具名特例 ───────────────────────────────────────
-# Claude Code 版保留 PATH 與專用 manifest self-check；Codex 生成版改從 active
-# SKILL.md 定位 bundled runtime，並以 native markers 判斷套件完整性。
+# 兩個 host 都從 skill 自己的位置定位 bundled runtime（#15）。Claude Code 版另有
+# 專用的 manifest self-check（四項檢查）；Codex 生成版以 native markers 判斷套件
+# 完整性，檢查是三項（OAuth、producer runtime、visual-xval 前置需求）。
 SETUP_MIRROR="$MIRROR_DIR/codex-setup/SKILL.md"
 if [ -r "$SETUP_MIRROR" ]; then
   # 掃描列表只放 Codex 生成版不得依賴的 Claude-only token 與過期報表契約。
-  for token in "CLAUDE_PLUGIN_ROOT" ".claude-plugin" "/plugin update" "三項" "<Check 3"; do
+  for token in "CLAUDE_PLUGIN_ROOT" ".claude-plugin" "/plugin update" "四項" "<Check 3" "Check 4"; do
     if grep -qF "$token" "$SETUP_MIRROR"; then
       fail "codex-setup mirror still references Claude-only '$token'"
     else
@@ -553,10 +554,10 @@ if [ -r "$SETUP_MIRROR" ]; then
     fail "codex-setup mirror does not explain its native bundle integrity check"
   fi
 
-  if grep -qF "兩項" "$SETUP_MIRROR"; then
-    pass "codex-setup mirror's report contract says two checks"
+  if grep -qF "按順序執行以下三項檢查" "$SETUP_MIRROR" && grep -qF "三項檢查完成後" "$SETUP_MIRROR"; then
+    pass "codex-setup mirror's report contract says three checks"
   else
-    fail "codex-setup mirror does not state the two-check contract"
+    fail "codex-setup mirror does not state the three-check contract"
   fi
 fi
 

@@ -12,8 +12,10 @@ one run directory, because each Bash call in the skill starts a fresh shell.
   adjudicate --run RUN
   result --run RUN [--out PATH]
 
-The runtime comes from RUN/runtime.txt and any native preflight error from
-RUN/runtime_error.txt; both are written by the skill's runtime-resolution step.
+`ask` finds codex-call itself, from where this script is installed: the bundled wrapper
+(`runtime/codex-pro-call` in the Claude Code plugin, `bin/codex-pro-call` in a native Codex
+bundle), or a codex-call on PATH only when the tree carries no package marker. Nothing in the
+run directory names a program to run (#27).
 
 Exit status 5 means the step stopped with a structured error: {"error", "detail"} on stdout.
 A --run named with '..', or that is a symbolic link, is refused before anything else and
@@ -76,6 +78,29 @@ def _older_python(argv):
         run = run[:-1] if run.endswith(os.sep) else (run[:-2] or os.sep)
     refusal = ("the --run directory is named with '..'; name it without '..'" if ".." in run.split(os.sep)
                else "the --run directory is a symbolic link; name the directory itself, not a link to it" if os.path.islink(run) else None)
+    if not refusal:   # the owner and permission rule of the main path (#27, B), restated in 3.9 syntax
+        import stat
+        uid = os.geteuid()
+        try:
+            own = os.lstat(run)
+        except OSError:
+            own = None
+        try:
+            holder = os.stat(os.path.dirname(run if os.path.isabs(run) else os.path.join(os.getcwd(), run)))
+        except OSError:
+            holder = None
+        if own is not None and stat.S_ISDIR(own.st_mode) and own.st_uid != uid:
+            refusal = ("the --run directory belongs to another account; use a new directory of your own, such as "
+                       ".codex-pro/visual-xval-run-<timestamp>")
+        elif own is not None and stat.S_ISDIR(own.st_mode) and own.st_mode & 0o022:
+            refusal = ("the --run directory can be written by other accounts; remove that permission (chmod go-w on "
+                       "it) or use a new directory")
+        elif holder is not None and holder.st_uid not in (uid, 0):
+            refusal = ("the folder that holds the --run directory belongs to another account; put the run in a folder "
+                       "of your own")
+        elif holder is not None and holder.st_mode & 0o022 and not holder.st_mode & stat.S_ISVTX:
+            refusal = ("the folder that holds the --run directory can be written by other accounts, who could replace "
+                       "the run; remove that permission (chmod go-w on that folder) or put the run elsewhere")
     if refusal:   # the same rule and words as the main path, for every step, the result step included (round 17, R1)
         print(json.dumps({"error": "target_invalid", "detail": refusal}))
         sys.exit(5)
@@ -427,22 +452,59 @@ def seal_answers(run: str, zoom: bool, files: Step) -> None:
 
 
 # ── ask ─────────────────────────────────────────────────────────
-def preflight_error(run: str) -> None:
-    """Stop on the error the runtime resolution recorded. It comes before the login check: a failed native
-    preflight must not read OAuth state, and its class must not be replaced by oauth_invalid (round 10, C5)."""
-    path = os.path.join(run, "runtime_error.txt")
-    lines = open(path, encoding="utf-8", errors="replace").read().splitlines() if os.path.isfile(path) else []
-    if lines and lines[0].strip():   # the runtime check's own text: kept in the run, not in the result file (round 9)
-        raise Stop(lines[0].strip(), " ".join(lines[1:]).strip() or lines[0].strip(), source="runtime")
+RUNTIME_MARKERS = (os.path.join(".claude-plugin", "plugin.json"), os.path.join(".codex-plugin", "plugin.json"),
+                   ".codex-bundle-files")
+CORRUPT = ("error=runtime_missing", "error=runtime_not_executable", "error=hash_mismatch")
+_RUNTIME: list[str] = []
+
+
+def bundle_root() -> str:
+    """The package this script is installed in: scripts/ -> the skill -> skills/ -> the root."""
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+
+
+def resolve_runtime() -> str:
+    """The codex-call to run, decided from where this script is installed and never from a file in the run
+    directory, which anyone able to write there could point at another program (#27). The bundled wrapper is
+    used when it is there and its own check passes; a package that carries a marker and no usable wrapper is
+    corrupt and does not fall back to PATH; only a tree without a marker (a legacy mirror) uses the codex-call
+    on PATH. It comes before the login check: a failed preflight must not read OAuth state, and its class must
+    not be replaced by oauth_invalid (round 10, C5). The check's own text stays out of the result file (round 9)."""
+    if _RUNTIME:
+        return _RUNTIME[0]
+    root = bundle_root()
+    for folder in ("runtime", "bin"):
+        where = os.path.join(root, folder)
+        wrapper = os.path.join(where, "codex-pro-call")
+        if os.path.islink(where) or not os.path.isdir(where) or os.path.islink(wrapper) \
+                or not os.path.isfile(wrapper) or not os.access(wrapper, os.X_OK):
+            continue
+        try:
+            check = subprocess.run([wrapper, "--check"], capture_output=True, encoding="utf-8", errors="replace",
+                                   timeout=120, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Stop("runtime_unavailable", f"the bundled runtime check failed: {failure(exc)}; nothing was sent")
+        if check.returncode != 0:
+            said = " ".join((check.stderr + " " + check.stdout).split())
+            raise Stop("package_corruption" if said.startswith(CORRUPT) else "runtime_unavailable",
+                       said or "the bundled runtime check failed", source="runtime")
+        _RUNTIME.append(wrapper)
+        return wrapper
+    if any(os.path.lexists(os.path.join(root, marker)) for marker in RUNTIME_MARKERS):
+        raise Stop("package_corruption", "the codex-pro package has no usable codex-pro-call wrapper; reinstall "
+                   "the plugin; nothing was sent")
+    # only absolute PATH entries: an empty or relative one would mean the working directory
+    legacy = next((c for c in (os.path.join(d, "codex-call") for d in os.environ.get("PATH", "").split(os.pathsep)
+                               if os.path.isabs(d)) if os.path.isfile(c) and os.access(c, os.X_OK)), None)
+    if not legacy:
+        raise Stop("runtime_unavailable", "codex-call not found: no bundled runtime with this skill and none on "
+                   "PATH; run codex-setup; nothing was sent")
+    _RUNTIME.append(legacy)
+    return legacy
 
 
 def runtime(run: str) -> str:
-    preflight_error(run)
-    path = open(os.path.join(run, "runtime.txt"), encoding="utf-8").read().strip() \
-        if os.path.isfile(os.path.join(run, "runtime.txt")) else ""   # a FIFO there would stall (round 18, T6)
-    if not path or not os.access(path, os.X_OK):
-        raise Stop("runtime_unavailable", "codex-call not found or not executable"
-                   + (f" ({os.path.basename(path)})" if path else "") + " remediation=install parallel-ai-agents or run codex-setup")
+    path = resolve_runtime()
     try:
         # decoded as UTF-8 whatever the locale, so a Big5 or Shift-JIS terminal does not break the probe (round 8)
         help_text = subprocess.run([path, "--help"], capture_output=True, encoding="utf-8", errors="replace",
@@ -450,7 +512,8 @@ def runtime(run: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Stop("runtime_unavailable", f"codex-call --help failed: {failure(exc)}")
     if "--image" not in help_text:
-        raise Stop("runtime_unsupported", "this codex-call does not accept --image; update parallel-ai-agents (needs 2.24.0 or later)")
+        raise Stop("runtime_unsupported", "this codex-call does not accept --image; it needs codex-call 2.24.0 or "
+                   "later (reinstall codex-pro, or update the codex-call on PATH)")
     return path
 
 
@@ -712,7 +775,7 @@ def before_request(run: str, rnd: str) -> None:
     reads = (("zoom_plan.json", "zoom_prompt.md", "crops/", "comparison.json", "codex_zoom.md") if rnd == "zoom"
              else INPUTS + ("codex_round1.md",))   # D1
     checked(run, (answers, seal, "privacy.json", "requests.json") + reads, then="nothing was sent")
-    preflight_error(run)   # before the login check (round 10, C5)
+    resolve_runtime()   # before the login check (round 10, C5)
     problem = login_problem()   # checked here, since a failed call counts as sent (round 5, V2)
     if problem:
         raise Stop("oauth_invalid", f"{problem}; run /codex-pro:codex-setup to log in; nothing was sent")

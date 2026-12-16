@@ -390,6 +390,9 @@ documentation = {
 required_tokens = {
     "README.md": (
         "codex plugin marketplace add PsychQuant/codex-pro",
+        # #12: the stable install names this release's tag, the latest one names main
+        f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
+        "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
         "codex plugin marketplace upgrade codex-pro",
         "codex plugin remove codex-pro@codex-pro",
         "macOS",
@@ -423,6 +426,10 @@ required_tokens = {
     ),
     "Codex installation e2e checklist": (
         "CODEX_PRO_E2E_WORKDIR",
+        f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
+        "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
+        f"git ls-remote --tags origin v{expected_version}",
+        "記下實際解析到的 ref 與 manifest 版本",
         "codex plugin marketplace list --json",
         "codex plugin add",
         "新 Codex",
@@ -454,6 +461,16 @@ for label, tokens in required_tokens.items():
         f"{label} covers the native distribution documentation contract",
         f"missing={missing!r}",
     )
+
+# #12: no install line pins a version tag other than this release's
+stale_refs = sorted({
+    f"{label}: {ref}"
+    for label in ("README.md", "AGENTS.md", "Codex installation e2e checklist")
+    for ref in re.findall(r"--ref (v[0-9][0-9A-Za-z.+-]*)", documentation[label])
+    if ref != f"v{expected_version}"
+})
+emit(not stale_refs, "every --ref v<version> in the install documentation names this release",
+     f"stale={stale_refs!r}")
 
 profile_text = documentation["profile contract"]
 emit(
