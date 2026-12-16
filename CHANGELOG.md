@@ -20,6 +20,10 @@ Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 - `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
 - 新增模型名稱檢查（`tests/lib/model_literals.py`，由 `tests/static.sh` 執行）：`roles.yaml` 以外，已追蹤檔案裡的每個模型名稱都要列在 `tests/model-literals.allow.json`。清單分兩類，各自一份：`mirror` 是可以出現模型名稱的檔案，裡面的名稱必須等於 `roles.default.model`；`frozen` 是不跟著預設值走的名稱（釘住來源的 runtime、測試裡虛構的值、過去執行的紀錄），每一筆要有同一行上的錨點文字與理由，沒有錨點的同名字串仍然照 `mirror` 檢查。比對不分大小寫。`CHANGELOG.md`、`changelog/`、`openspec/` 與兩份 inventory 列出的產生檔不掃。之後 `default` 換代時，這個檢查會失敗到每一處都更新為止。
 
+Issue: [#42](https://github.com/PsychQuant/codex-pro/issues/42)
+
+- 釘選 schema 檢查的九項低優先修正：案例表讀取器嚴格化（沒有外側 `|` 的列、被空行切開的表、欄數不對的表頭或分隔線都會失敗）；空的 repo-root 引數回 64；gate 計數表與測試的 stub 清單比對；gate 以真的檢查對壞掉的副本驗證它確實檢查收到的目錄；補上 marketplace entry 缺 `name`／`source`／`policy` 三個案例，並由檢查自己的欄位表為每個欄位產生一個型別錯誤案例（43 個）；兩份 manifest 不得含 `[TODO` placeholder（上游文件沒有這條規則，所以放在 `tests/codex-plugin.sh`，不放進 schema 檢查）；import 探測不再留下 `__pycache__`；重複 key 的訊息改用 JSON 跳脫。上一筆 #24 的「逐條釘住每一條規則」到這裡才成立。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)

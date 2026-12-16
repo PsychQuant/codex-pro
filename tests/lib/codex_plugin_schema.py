@@ -35,7 +35,7 @@ Where this check differs from the guide, on purpose:
             plugin.json `name`, and an empty `plugins` array passes: the
             codex-pro specific checks in tests/codex-plugin.sh cover both.
 
-Usage: codex_plugin_schema.py <repo-root>
+Usage: codex_plugin_schema.py <repo-root>   (an empty <repo-root> is a usage error)
 Exit:  0 both manifests conform; 1 one or more violations (each printed with
        its field), including valid JSON that is not an object; 2 a manifest is
        missing, unreadable, or not strict UTF-8 JSON (NaN, Infinity, a repeated key, or nesting
@@ -119,7 +119,7 @@ def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict:
     seen: dict = {}
     for key, value in pairs:
         if key in seen:
-            raise ValueError(f"duplicate key {key!r}")
+            raise ValueError(f"duplicate key {key_label(key)}")
         seen[key] = value
     return seen
 
@@ -281,7 +281,7 @@ def main(argv: list[str]) -> int:
 
 
 def run(argv: list[str]) -> int:
-    if len(argv) != 2:
+    if len(argv) != 2 or not argv[1]:
         print("usage: codex_plugin_schema.py <repo-root>", file=sys.stderr)
         return 64
     root = Path(argv[1])
