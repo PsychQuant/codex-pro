@@ -22,17 +22,30 @@ PINNED_SOURCE_PATH="plugins/parallel-ai-agents/bin/codex-call"
 # shape-checked first — an empty or malformed value would make "contains" checks
 # vacuously pass, so it is replaced by a sentinel that can never match.
 PROVENANCE_SENTINEL="INVALID-PROVENANCE-VALUE"
-read_provenance_field() {
-  local field="$1" pattern="$2" value
-  value=$(python3 - "$SOURCE_PROVENANCE" "$field" 2>/dev/null <<'PY'
+# provenance_field_value <file> <field> <ERE> — print one field of a provenance record and succeed
+# only when the whole value has that shape. The check runs in Python on the value as decoded from
+# the JSON, before bash sees it: grep matched line by line, and bash command substitution drops
+# trailing line feeds and NUL bytes, so a check after $(...) accepted a value of several lines
+# (#44). On a refused value it prints the value in escaped form, for the failure message.
+provenance_field_value() {
+  python3 - "$1" "$2" "$3" 2>/dev/null <<'PY'
 import json
+import re
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
-    print(json.load(handle).get(sys.argv[2], ""))
+    value = json.load(handle).get(sys.argv[2], "")
+text = value if isinstance(value, str) else str(value)
+if re.fullmatch(sys.argv[3], text):
+    sys.stdout.write(text)
+else:
+    sys.stdout.write(ascii(text))
+    sys.exit(1)
 PY
-  ) || value=""
-  if printf '%s' "$value" | grep -Eq "^${pattern}\$"; then
+}
+read_provenance_field() {
+  local field="$1" pattern="$2" value
+  if value=$(provenance_field_value "$SOURCE_PROVENANCE" "$field" "$pattern"); then
     pass "provenance field '$field' is well-formed"
     printf '%s' "$value" > "$PROVENANCE_FIELD_OUT"
   else
@@ -47,6 +60,46 @@ read_provenance_field blob '[0-9a-f]{40}';    PINNED_BLOB=$(<"$PROVENANCE_FIELD_
 read_provenance_field bytes '[1-9][0-9]*';    PINNED_BYTES=$(<"$PROVENANCE_FIELD_OUT")
 read_provenance_field sha256 '[0-9a-f]{64}';  PINNED_SHA256=$(<"$PROVENANCE_FIELD_OUT")
 PINNED_RAW_URL="https://raw.githubusercontent.com/PsychQuant/parallel-ai-agents/$PINNED_COMMIT/$PINNED_SOURCE_PATH"
+
+# The shape check itself (#44). A fixture record holds values of several lines in which one line
+# has the expected shape, a value that ends in line feeds and one that starts with a NUL byte;
+# none of them is well-formed. The single-line value is the control.
+PROVENANCE_FIXTURE=$(mktemp)
+python3 - "$PROVENANCE_FIXTURE" <<'PY'
+import json
+import sys
+
+record = {
+    "commit": "0" * 40 + "\nnot a commit",
+    "sha256": "not a digest\n" + "a" * 64,
+    "bytes": "12\n34",
+    "blob": "b" * 40,
+    "commit_trailing_line_feeds": "0" * 40 + "\n\n",
+    "commit_leading_nul": "\u0000" + "0" * 40,
+}
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(record, handle)
+PY
+assert_provenance_shape() {
+  local field="$1" pattern="$2" expected="$3" msg="$4" value actual=refused
+  if value=$(provenance_field_value "$PROVENANCE_FIXTURE" "$field" "$pattern"); then
+    actual=accepted
+  fi
+  assert_eq "$expected" "$actual" "$msg"
+}
+assert_provenance_shape commit '[0-9a-f]{40}' refused \
+  "a commit value with a well-formed first line and a second line is not well-formed"
+assert_provenance_shape sha256 '[0-9a-f]{64}' refused \
+  "a sha256 value with a well-formed last line after another line is not well-formed"
+assert_provenance_shape bytes '[1-9][0-9]*' refused \
+  "a bytes value of two numeric lines is not well-formed"
+assert_provenance_shape commit_trailing_line_feeds '[0-9a-f]{40}' refused \
+  "a commit value that ends in two line feeds is not well-formed"
+assert_provenance_shape commit_leading_nul '[0-9a-f]{40}' refused \
+  "a commit value that starts with a NUL byte is not well-formed"
+assert_provenance_shape blob '[0-9a-f]{40}' accepted \
+  "a single-line blob value of the expected shape is well-formed"
+rm -f -- "$PROVENANCE_FIXTURE"
 
 case "$TEST_MODE" in
   full|--source-only|--smoke) ;;
