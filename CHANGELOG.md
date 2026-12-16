@@ -10,6 +10,11 @@ Issue: [#14](https://github.com/PsychQuant/codex-pro/issues/14)
 
 - `scripts/generate-codex-skills.sh` 刪掉前一版 inventory 有、這一版沒有的檔案之後，會沿該檔的路徑往上收回因此變空的目錄。此前整個 skill 從 manifest 退休時，`skills/<退休的 skill>/` 會留成空目錄，之後每一次 parity 測試都因為 skill 目錄多出一個而失敗。只用 `rmdir`：目錄裡還有別的檔案（包含使用者自己放的）就保留；`skills/`、`references/`、`bin/` 本身不刪；路徑上有 symlink 就不動。
 
+Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
+
+- 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。
+- `tests/static.sh` 的角色表檢查遇到重複的角色或欄位會失敗並指名（`role <name> appears twice`、`<role>.<field> appears twice`）；讀不到角色表或 `defaults.json` 時印出 `roles.yaml: the registry could not be read`，不再是冒號後空白的訊息。第二項檢查（`proof-hard-ultrafast`）沒有跑到時，訊息分別寫明是讀不到角色表，或是第一項檢查已提早停下。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)
