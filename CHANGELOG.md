@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
+
+- `codex-setup` 的 Check 3（plugin manifest 自我檢查）改用 `plugin_root="${CLAUDE_PLUGIN_ROOT}"`。此前寫成帶預設值的 `${CLAUDE_PLUGIN_ROOT:-$(pwd)}`，Claude Code 載入 skill 時只替換一字不差的 `${CLAUDE_PLUGIN_ROOT}`，帶預設值的寫法原樣留下，執行時又沒有這個變數，所以檢查讀的是目前工作目錄：一般專案裡回報 `not_found`，在別的 plugin 的 repo 裡則回報那個 plugin。Codex 版本本來就不含這項檢查，產生的副本不變。
+- `tests/setup.sh` 從來源 SKILL.md 取出 Check 3 的程式區塊，檢查 `${CLAUDE_PLUGIN_ROOT}` 後面沒有預設值之類的運算子，並照 Claude Code 的方式替換後，在變數未設定、目前目錄另有一份 manifest 的情況下執行，確認讀到的是 plugin 自己的 manifest。另一項檢查確認來源 SKILL.md 只在程式區塊裡寫出這個變數，因為 Claude Code 連說明文字裡的也會替換成路徑。測試裡原本那份 Check 3 的複本也一併改掉。
+
 Issue: [#24](https://github.com/PsychQuant/codex-pro/issues/24)
 
 - `tests/codex-plugin.sh` 不再呼叫 Codex 的 plugin-creator validator（Codex CLI 已不附帶，上游 `openai/skills` 的歷史裡也沒有這支腳本），改用 repo 自帶的 `tests/lib/codex_plugin_schema.py`。規則依上游 `skills/.system/plugin-creator/references/plugin-json-spec.md`，釘在 commit `e940b8a86138adf03972802b990a1dfc57fcbf09`，來源 commit 與檔案 sha256 記在檢查裡；文件沒描述的欄位一律失敗，檢查檔不存在時測試失敗、不跳過。67 個負向案例（58 個違規、9 個缺檔、讀不到或不是 JSON）與 2 個邊界正向案例（128 字的 prompt、含 prerelease 與 build 的版本）逐條釘住每一條規則；gate 的失敗是否計入結束碼由同一支測試直接檢查，spec 的案例表也由測試確認與案例清單一致。結束碼：0 通過、1 違規（非一般識別字的欄位名稱以 JSON 跳脫印出）、2 缺檔或不是嚴格的 UTF-8 JSON（含 NaN、Infinity、重複的 key、過深巢狀）、3 未預期的內部錯誤、64 用法錯誤。上游檔案所在的 skill 目錄是 Apache-2.0；這裡把規則寫成程式，不複製檔案。`openspec/specs/codex-native-plugin` 的 manifest requirement 也改成這個檢查，版本不再寫死。`bash tests/run.sh` 在乾淨的 `main` 上恢復全綠。

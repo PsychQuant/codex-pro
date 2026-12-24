@@ -102,10 +102,12 @@ fi
 
 ### Check 3: Plugin manifest self-check
 
-執行以下純 read-only Bash 解析 plugin 自身 manifest（`python3` 只 parse JSON、不寫檔）：
+執行以下純 read-only Bash 解析 plugin 自身 manifest（`python3` 只 parse JSON、不寫檔）。
+Claude Code 載入 skill 時，plugin 根目錄變數只有不帶預設值的寫法會被替換，帶預設值的寫法（例如加上 `:-`）
+會原樣留下，而執行這段的 shell 沒有這個變數，結果會改讀目前工作目錄，所以這裡不加預設值（#53）：
 
 ```bash
-plugin_root="${CLAUDE_PLUGIN_ROOT:-$(pwd)}"
+plugin_root="${CLAUDE_PLUGIN_ROOT}"
 manifest="$plugin_root/.claude-plugin/plugin.json"
 
 if [ ! -r "$manifest" ]; then

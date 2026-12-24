@@ -137,7 +137,7 @@ codex_runtime_check() {
 
 # ── Check 3: plugin manifest self-check ──────────────────────────
 manifest_self_check() {
-  local plugin_root="${CLAUDE_PLUGIN_ROOT:-$(pwd)}"
+  local plugin_root="${CLAUDE_PLUGIN_ROOT}"
   local manifest="$plugin_root/.claude-plugin/plugin.json"
   if [ ! -r "$manifest" ]; then
     echo "not_found path=$manifest"
@@ -319,6 +319,63 @@ out=$(with_fake_plugin_root '
   manifest_self_check
 ')
 assert_contains "$out" "not_found path=" "manifest_self_check reports not_found when manifest absent"
+
+# ── Check 3 of the Claude Code skill: where the manifest is read (#53) ──
+# Claude Code replaces only the exact text ${CLAUDE_PLUGIN_ROOT} when it loads a
+# skill. A form with a default value, such as ${CLAUDE_PLUGIN_ROOT:-...}, is left
+# as it is, and the shell that runs the block has no such variable, so the
+# default would always run. The block is taken from the source SKILL.md, the
+# text is replaced the way Claude Code does it, and the result runs with the
+# variable unset, from a project that holds a manifest of its own.
+check3_block="$SETUP_TEST_ROOT/claude-check3.sh"
+skill_block "$source_setup" "### Check 3: Plugin manifest self-check" 1 >"$check3_block"
+if [ -s "$check3_block" ] && bash -n "$check3_block" 2>/dev/null; then
+  pass "source setup Check 3 holds one runnable bash block"
+else
+  fail "source setup Check 3 holds one runnable bash block"
+fi
+if /usr/bin/grep -q '\${CLAUDE_PLUGIN_ROOT[^}]' "$check3_block"; then
+  fail "source setup Check 3 uses \${CLAUDE_PLUGIN_ROOT} with no default value (an operator such as :- stops Claude Code from replacing it)"
+else
+  pass "source setup Check 3 uses \${CLAUDE_PLUGIN_ROOT} with no default value"
+fi
+assert_contains "$(cat "$check3_block")" 'plugin_root="${CLAUDE_PLUGIN_ROOT}"' "source setup Check 3 takes the plugin root from \${CLAUDE_PLUGIN_ROOT}"
+# Claude Code replaces the variable everywhere in the loaded skill, prose
+# included, so outside the fenced code blocks the text would turn into a path
+# and the sentence would no longer say anything about the variable.
+prose_hits=$(python3 -I - "$source_setup" <<'PY_PROSE'
+import re
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+prose = re.sub(r"^[ ]*```[^\n]*\n.*?^[ ]*```[ ]*$", "", text, flags=re.M | re.S)
+print(prose.count("${CLAUDE_PLUGIN_ROOT"))
+PY_PROSE
+)
+if [ "$prose_hits" = "0" ]; then
+  pass "source setup names \${CLAUDE_PLUGIN_ROOT} only inside fenced code blocks"
+else
+  fail "source setup names \${CLAUDE_PLUGIN_ROOT} only inside fenced code blocks ($prose_hits outside)"
+fi
+
+check3_plugin="$SETUP_TEST_ROOT/check3 plugin"
+check3_project="$SETUP_TEST_ROOT/check3 project"
+mkdir -p "$check3_plugin/.claude-plugin" "$check3_project/.claude-plugin"
+printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_plugin/.claude-plugin/plugin.json"
+printf '{"name":"another-plugin","version":"0.0.1"}\n' >"$check3_project/.claude-plugin/plugin.json"
+check3_loaded="$SETUP_TEST_ROOT/claude-check3-loaded.sh"
+python3 -I - "$check3_block" "$check3_plugin" >"$check3_loaded" <<'PY_LOAD'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+sys.stdout.write(text.replace("${CLAUDE_PLUGIN_ROOT}", sys.argv[2]))
+PY_LOAD
+out=$(cd "$check3_project" && env -u CLAUDE_PLUGIN_ROOT bash "$check3_loaded" 2>&1)
+assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_plugin/.claude-plugin/plugin.json" \
+  "Check 3 as Claude Code loads it reads the running plugin's manifest, not the current directory's"
+check3_empty="$SETUP_TEST_ROOT/check3 empty project"
+mkdir -p "$check3_empty"
+out=$(cd "$check3_empty" && env -u CLAUDE_PLUGIN_ROOT bash "$check3_loaded" 2>&1)
+assert_contains "$out" "ok name=codex-pro version=9.9.9" \
+  "Check 3 as Claude Code loads it finds the manifest from a project without one"
 
 # ── Codex bundled resolver matrix ───────────────────────────────
 resolver_root="$SETUP_TEST_ROOT/resolver"
