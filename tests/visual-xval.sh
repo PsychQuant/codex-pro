@@ -2248,7 +2248,6 @@ assert_eq "rate_limit" "$(json_get "$(cat "$WORK/run9n/error.json")" 'd["error"]
 
 # Round 9 (A1–A3, B1, B5): the result file carries no text from outside xval, shows only the records the
 # ledger verifies, writes each frontmatter field in its own form, and its last resort is fixed text.
-refute_contains() { case "$1" in *"$2"*) fail "$3" ;; *) pass "$3" ;; esac; }
 result9() {   # result9 <run> — write <run>_result.md from inside $WORK/project
   ( cd "$WORK/project" && HOME="$WORK/home" python3 "$SCRIPTS/xval.py" result --run "$1" --out "$1_result.md" >/dev/null 2>&1 )
 }

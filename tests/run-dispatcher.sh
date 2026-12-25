@@ -101,6 +101,12 @@ run_named() {
 status=0; output=$(run_named good) || status=$?
 assert_eq 0 "$status" "a named layer decides the exit status alone"
 assert_contains "$output" "Layers:     1 pass / 0 fail" "only the named layer runs"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "ran second"' 'echo "second summary: 1 pass / 0 fail / 1 total"' \
+  > "$DISPATCHER_TEST_ROOT/second.sh"
+output=$(CODEX_PRO_RUN_FIXTURE_DIR="$DISPATCHER_TEST_ROOT" CODEX_PRO_RUN_FIXTURE_LAYERS="good second" \
+  bash "$DISPATCHER" second good 2>&1)
+assert_eq "ran second ran good" "$(printf '%s\n' "$output" | sed -n 's/^.*\(ran [a-z]*\)$/\1/p' | tr '\n' ' ' | sed 's/ $//')" \
+  "named layers run in the order given"
 for unknown in nope "" "good fatal-no-summary" "good fatal-no-summary x"; do
   status=0; output=$(run_named good "$unknown") || status=$?
   assert_eq 2 "$status" "the unknown layer '$unknown' stops the run"

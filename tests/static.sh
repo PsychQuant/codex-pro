@@ -134,8 +134,8 @@ jobs:
           persist-credentials: false
       - name: Show the tools of the system
         run: /bin/bash --version | head -1; /usr/bin/python3 --version; python3 --version; /usr/bin/swift --version
-      - name: The layers that run what users run on macOS
-        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static setup codex-runtime batch review rescue adversarial-review status result config verified
+      - name: The layers for the bash and the Python of the system
+        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static codex-plugin setup codex-runtime batch review rescue adversarial-review status result config verified
       - name: visual-xval with the Python of the runner (it needs 3.10)
         if: ${{ !cancelled() }}
         run: bash tests/run.sh visual-xval

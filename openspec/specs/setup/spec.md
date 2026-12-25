@@ -322,6 +322,7 @@ code:
   - skills/codex-setup/SKILL.md
   - tests/codex-plugin.sh
   - tests/codex-runtime.sh
+  - tests/lib/assert.sh
   - tests/run-dispatcher.sh
   - tests/run.sh
   - tests/setup.sh
