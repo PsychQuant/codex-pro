@@ -997,7 +997,8 @@ PY_MUTATE
     fi
     schema_cases_ran=$((schema_cases_ran + 1))
     case_out_file="$case_root.out"
-    # The stack is the same size on every machine, so plugin-deep-nesting gives the same result.
+    # 8 MB of stack where the system lets ulimit set it. Some Pythons on macOS keep 16 MB; a million levels do not
+    # fit in that either, so plugin-deep-nesting gives the same result.
     ( ulimit -S -s 8192 2>/dev/null; exec python3 -I "$SCHEMA_CHECK" "$case_root" ) >"$case_out_file" 2>&1 </dev/null
     case_exit=$?
     case_output=$(cat "$case_out_file")

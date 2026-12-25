@@ -4,7 +4,8 @@
 # and the Python 3.9 of the system; visual-xval, whose cases need `sips` and Python 3.10; and the runtime smoke test,
 # which needs /usr/bin/swift. Two more layers run there for one check each: static, whose `bash -n` shows that bash 3.2
 # can read every script, and codex-plugin, which runs a checker with the Python of the system. The other layers
-# (run-dispatcher, codex-skills-parity, cancel) read files of this repository and give the same result on Linux.
+# stay on Linux: run-dispatcher and codex-skills-parity run bash scripts too, but the maintainers' own (the dispatcher
+# and the skill generator), so a mistake there that only bash 3.2 shows can stay unseen; cancel reads one file.
 #
 # No secret and no Codex sign-in is available here, and nothing in this file calls Codex. Layer 3 (tests/e2e.sh) does,
 # so it stays a manual step per release.
