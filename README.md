@@ -181,7 +181,7 @@ codex plugin list --marketplace codex-pro --json
 - 要改回最新的開發版本，把 `'v<version>'` 換成 `main`。
 - Codex 原生套件從 0.8.0 開始才有，更早的版本不能這樣安裝。
 
-這組步驟、用完整 SHA 固定與啟動時自動更新，都在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。Codex App 與 GitHub 上真的 tag 還沒有。人工測試見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4。
+這組指令、用完整 SHA 固定與啟動時自動更新，都在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。開新 task 載入 skill、Codex App 與 GitHub 上真的 tag 還沒有試過。人工測試見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4。
 
 **完整移除。** 先移除 plugin，再移除 marketplace：
 

@@ -45,7 +45,7 @@ Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
 - `tests/e2e-checklist.md` 的 N1 確認 tag 在 `main` 上，而且不是 annotated tag：Codex 會在每次啟動時重裝那種 tag。N4 加上回到前一版、再換回來的步驟；沒有更早的 tag 時，用較早的 commit 的完整 SHA。新增測試紀錄欄位：`--ref`、解析到的 commit、manifest 版本、runtime SHA-256。原本寫「從 `marketplace add` 的 JSON 輸出讀 ref 與 commit」是錯的，那份輸出沒有這兩項；現在改用 `git rev-parse` 讀。紀錄只抄值本身，不貼整行輸出或 JSON，因為裡面有絕對路徑。
 - 發版規則（`CLAUDE.md` 第 8 項）：用 lightweight tag；推上去的 `v*` tag 永遠不移動，發錯了就發下一版。
 - `tests/codex-plugin.sh` 檢查 README 與檢核表都有切換版本的完整步驟而且順序正確、`--ref` 的 placeholder 有引號、N2 列出的名稱與出貨的 skill 完全相同、安裝說明沒有寫 skill 總數、測試紀錄的每一列都有步驟會填。規格裡的「ten skills」改成「每一個出貨的 skill」。
-- **已實測**：切換版本、回到前一版、啟動時自動更新、用 SHA 固定，在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。**尚未實測**：Codex App，以及 GitHub 上真的 tag。這些由檢核表人工驗收。
+- **已實測**：切換版本、回到前一版、用 SHA 固定的指令，以及啟動時自動更新，在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。**尚未實測**：開新 task 載入 skill、Codex App，以及 GitHub 上真的 tag。這些由檢核表人工驗收。
 
 Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 
