@@ -22,9 +22,11 @@ Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 
 Issue: [#56](https://github.com/PsychQuant/codex-pro/issues/56)
 
-- `codex-status` 的表格恢復有列。建表的程式把檔案清單當成引數收下，卻從標準輸入讀；`python3 -` 的標準輸入就是程式本身，已經讀完，所以不論有哪些結果檔，表格都只有表頭。現在讀 `sys.argv[1]`。
-- 掃描與建表要在同一次 Bash 呼叫裡執行，SKILL.md 寫明這一點；分開執行時建表的程式會停下並說明，不再印出沒有列的表格。檔案裡的 `|` 與控制字元不會改變表格，`.codex-pro` 本身是 symlink 時照樣列出。
-- `tests/status.sh` 改成執行從 SKILL.md 取出的掃描、篩選、建表三個區塊，表頭與兩段訊息也從那裡取。此前測試跑的是另抄的一份邏輯，所以看不出出貨的那一份沒有輸出。
+- `codex-status` 的表格恢復有列。此前建表的程式把檔案清單當成引數收下，卻從標準輸入讀；`python3 -` 的標準輸入就是程式本身，已經讀完，所以不論有哪些結果檔，表格都只有表頭。
+- 整個 skill 現在是一個 Bash 區塊，由它掃描、套用 `--skill`、讀 frontmatter 並印出全部的回答，不再由模型組合片段。區塊用 `python3 -I -B -X utf8` 執行，不載入專案裡與模組同名的檔案，也不留下 `__pycache__`。
+- 只列 `.codex-pro/` 裡的一般檔案，每個檔案一列，依檔名排序；`.codex-pro` 本身可以是 symlink。檔案裡的值與檔名不會改變表格：控制字元換成空白，反斜線與 `|` 會跳脫。空的欄位顯示 `—`。
+- `--skill` 沒有符合的檔案時印出一行說明，結束碼是 0。
+- `tests/status.sh` 執行出貨的 SKILL.md 裡的那個區塊，並比對全部輸出。此前測試跑的是另抄的一份邏輯，所以看不出出貨的那一份沒有輸出。
 
 Issue: [#42](https://github.com/PsychQuant/codex-pro/issues/42)
 

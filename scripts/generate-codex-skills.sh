@@ -757,9 +757,6 @@ HOST_RULES = {
         (r"ask Claude to abort the run", "ask Codex to abort the run", 1, "cancel: who aborts"),
         (r"Claude Code 在 SKILL\.md 內可用 heredoc", "本 skill 可用 heredoc", 1, "cancel: how the text is printed"),
     ],
-    "codex-status": [
-        (r"Claude Code REPL 看 markdown render", "Codex 的介面會 render markdown", 1, "status: where the table is read"),
-    ],
     "codex-config": [
         (r"Claude Code 載入本 skill 時會顯示本 skill 的 base directory，以該實際路徑設定 `SKILL_DIR`",
          "Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑，以該路徑的目錄設定 `SKILL_DIR`",
