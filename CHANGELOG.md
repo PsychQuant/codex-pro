@@ -87,8 +87,8 @@ Issue: [#15](https://github.com/PsychQuant/codex-pro/issues/15)、[#8](https://g
 Issue: [#57](https://github.com/PsychQuant/codex-pro/issues/57)
 
 - `openspec/specs/setup/spec.md` 寫明 `/codex-pro:codex-setup` 的 plugin manifest 自我檢查讀哪一份檔案：正在執行的 plugin 自己的 `.claude-plugin/plugin.json`，目前工作目錄是哪裡都一樣。檢查不從目前工作目錄或 `PYTHONPATH` 載入模組，也不在那裡寫入任何東西。此前規格只要求有這項檢查，把 #53 的修正改回去也不算違反規格。
-- 同一份規格改正一句過時的話。Claude Code 版不再保留原本的 PATH 查找：它從自己的目錄找自帶的 `runtime/codex-pro-call`，只有舊式鏡像才用 PATH 上的 `codex-call`。
-- `tests/setup.sh` 裡檢查這些 scenario 的測試加上 `spectra-scenario` 標記。規格的「passing environment」例子原本沒有測試，現在三項檢查的出貨區塊會在全部就緒的環境裡執行，SKILL.md 的全綠範例也要與規格的例子一致。`codex-setup` 的行為沒有改變。
+- 同一份規格改正一句過時的話。Claude Code 版不再保留原本的 PATH 查找：它從自己的目錄找自帶的 `runtime/codex-pro-call`，只有舊式鏡像（沒有能用的 wrapper，也沒有 plugin manifest）才用 PATH 上的 `codex-call`。
+- `tests/setup.sh` 裡檢查這些 scenario 的測試加上 `spectra-scenario` 標記。「不寫入任何東西」改成比對執行前後的檔案清單，此前只找 `__pycache__` 與 `.pyc`；`$codex-setup` 的 runtime 檢查改成執行產生的 SKILL.md 裡那一段，此前測的是測試檔裡的一份複本。規格的「passing environment」例子原本沒有測試，現在三項檢查的出貨區塊會在全部就緒的環境裡執行，SKILL.md 的全綠範例的檢查項目、狀態、處理方式與總結句也要與規格的例子一致。`codex-setup` 的行為沒有改變。
 
 Issue: [#25](https://github.com/PsychQuant/codex-pro/issues/25)
 

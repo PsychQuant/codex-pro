@@ -9,6 +9,7 @@ issue #57：規格要求 `codex-setup` 自我檢查 plugin manifest，卻沒有�
 - 兩個 scenario 各附一個例子：專案本身是另一個 plugin，以及專案裡有與標準函式庫同名的模組。
 - 「Codex setup reports bundled runtime readiness」裡過時的那一句改成現況：Claude Code 版從自己的目錄找自帶的 runtime，只有舊式鏡像才用 PATH 上的 `codex-call`。
 - `tests/setup.sh` 裡已經在檢查這些 scenario 的測試加上標記。「All checks pass」的例子原本沒有測試，補一個。
+- 「不寫入任何東西」改成比對檔案清單；`$codex-setup` 的 runtime 檢查改成執行產生的那一段，不再測複本。
 
 ## Non-Goals
 
