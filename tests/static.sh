@@ -95,15 +95,54 @@ template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-t
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 
 # ── CI workflow (#60) ────────────────────────────────────────────
-# The workflow itself runs on GitHub; here its required properties are checked, and each is shown to be checked by
-# breaking it in a copy.
-# spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
+# The workflow itself runs on GitHub. Here it is compared with the text that has the required properties, comments and
+# blank lines aside: a filter, a condition or a permission can be written in too many ways to look for each of them.
+# To change the workflow, change this text too, with the requirement at hand (openspec/specs/tests, "Continuous
+# integration runs the automated layers").
 ci_workflow="$REPO_ROOT/.github/workflows/tests.yml"
-ci_check() { python3 -I -B "$SCRIPT_DIR/lib/ci_workflow.py" "$1"; }
-ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
-assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: every required property holds"
 ci_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-ci.XXXXXX")
-# ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names the property
+cat >"$ci_root/expected.yml" <<'YML'
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools the suite uses
+        run: bash --version | head -1; python3 --version; /usr/bin/python3 --version; git --version
+      - name: Layers 1 and 2
+        run: bash tests/run.sh
+      - name: Runtime smoke test (offline)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: bash tests/codex-runtime.sh --smoke
+YML
+# ci_check <file> : prints the lines that differ, "-" for a lost one and "+" for an added one
+ci_check() {
+  [ -r "$1" ] || { echo "the workflow file is missing"; return 1; }
+  diff -u "$ci_root/expected.yml" <(sed -E '/^[[:space:]]*(#|$)/d' "$1") | sed -n '3,$p' | grep '^[-+]'
+  return "${PIPESTATUS[0]}"
+}
+ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
+assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: it is the text with every required property"
+# spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
+# ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names it
 ci_broken() {
   sed -E "$2" "$ci_workflow" > "$ci_root/tests.yml"
   if cmp -s "$ci_workflow" "$ci_root/tests.yml"; then fail "CI workflow: the change for '$1' changed nothing"; return; fi
@@ -119,6 +158,9 @@ ci_broken "secrets" 's/^( +)run: bash tests\/run\.sh$/\1run: TOKEN=${{ secrets.T
 ci_broken "tests/e2e.sh" 's/^( +)run: bash --version.*/\1run: bash tests\/e2e.sh/'
 ci_broken "tests/run.sh" '/run: bash tests\/run\.sh$/d'
 ci_broken "--smoke" '/--smoke$/d'
+ci_broken "if: runner.os == 'Linux'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: runner.os == 'Linux' ; &/"
+ci_broken "continue-on-error" 's/^    timeout-minutes: 60$/    continue-on-error: true/'
+ci_broken "paths" 's/^    branches: \[main\]$/    paths: ["plugins\/**"]/'
 ci_out=$(ci_check "$ci_root/none.yml" 2>&1); ci_rc=$?
 assert_eq 1 "$ci_rc" "CI workflow: a missing file is refused"
 assert_contains "$ci_out" "missing" "CI workflow: and the check says that it is missing"
