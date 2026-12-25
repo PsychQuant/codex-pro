@@ -124,7 +124,7 @@ assert_nonzero_status() {
 }
 
 file_mode() {
-  stat -f '%OLp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%OLp' "$1" 2>/dev/null   # GNU first: GNU stat reads -f as "file system" (#60)
 }
 
 assert_runtime_fingerprint() {
@@ -398,7 +398,7 @@ checks = {
     "start_is_guarded": bool(start) and start[0].startswith('if [ -z "$CODEX_RUNTIME_ERROR" ]; then\n'),
     "max_time_passed": bool(start) and '--max-time "$MAX_TIME"' in start[0],
     "no_sync_call": not re.search(r'^\s*"\$CODEX_CALL" \\$', step, flags=re.M),
-    "states": all(f"| `{t}" in step for t in ("RUNNING", "DONE <path>", "FAILED <reason>", "TIMEOUT")),
+    "states": all("| \x60" + t in step for t in ("RUNNING", "DONE <path>", "FAILED <reason>", "TIMEOUT")),
     "abort_documented": '--abort "<run_id>"' in step,
     "not_a_retry": "這不是 retry" in step,
     "legacy_fallback": "legacy PATH fallback" in step and "--help" in step,

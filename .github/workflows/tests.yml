@@ -1,0 +1,52 @@
+# tests.yml: the automated layers (tests/run.sh) for every pull request and every push to main (#60).
+#
+# Linux runs them all. The macOS job runs only what a Mac can show: the code that users run on macOS, with the bash 3.2
+# and the Python 3.9 of the system; visual-xval, whose cases need `sips` and Python 3.10; and the runtime smoke test,
+# which needs /usr/bin/swift. Two more layers run there for one check each: static, whose `bash -n` shows that bash 3.2
+# can read every script, and codex-plugin, which runs a checker with the Python of the system. The other layers
+# stay on Linux: run-dispatcher and codex-skills-parity run bash scripts too, but the maintainers' own (the dispatcher
+# and the skill generator), so a mistake there that only bash 3.2 shows can stay unseen; cancel reads one file.
+#
+# No secret and no Codex sign-in is available here, and nothing in this file calls Codex. Layer 3 (tests/e2e.sh) does,
+# so it stays a manual step per release.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+# A new commit of a pull request replaces the run of the older one; runs on main are never cancelled.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools the suite uses
+        run: bash --version | head -1; python3 --version; git --version
+      - name: Layers 1 and 2
+        run: bash tests/run.sh
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools of the system
+        run: /bin/bash --version | head -1; /usr/bin/python3 --version; python3 --version; /usr/bin/swift --version
+      - name: The layers for the bash and the Python of the system
+        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static codex-plugin setup codex-runtime batch review rescue adversarial-review status result config verified
+      - name: visual-xval with the Python of the runner (it needs 3.10)
+        if: ${{ !cancelled() }}
+        run: bash tests/run.sh visual-xval
+      - name: Runtime smoke test (offline)
+        if: ${{ !cancelled() }}
+        run: bash tests/codex-runtime.sh --smoke

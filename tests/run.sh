@@ -2,6 +2,7 @@
 # tests/run.sh — codex-pro test dispatcher (Layer 1 + Layer 2 only).
 # Runs Layer 1 (static.sh) and Layer 2 (per-skill behavioral) sequentially,
 # aggregates pass/fail counts, exits non-zero on any failure.
+# `bash tests/run.sh <layer>...` runs only the named layers.
 #
 # Layer 3 e2e (`tests/e2e.sh`) is OPT-IN and NOT dispatched here — it triggers
 # real `claude --print --plugin-dir` sessions, costs ~10 codex-call quota +
@@ -63,6 +64,16 @@ else
     verified
     visual-xval
   )
+fi
+
+# Names on the command line pick some of the layers, in the order given (the macOS job of the CI workflow does).
+if [ "$#" -gt 0 ]; then
+  for layer in "$@"; do
+    known=no
+    for name in "${RUN_LAYERS[@]}"; do [ "$name" != "$layer" ] || known=yes; done
+    [ "$known" = yes ] || { echo "FATAL: unknown layer: '$layer' (known: ${RUN_LAYERS[*]})" >&2; exit 2; }
+  done
+  RUN_LAYERS=("$@")
 fi
 
 # ── Prerequisites ─────────────────────────────────────────────────
