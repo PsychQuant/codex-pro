@@ -4972,7 +4972,8 @@ assert_eq "0" "$RUN_STATUS" "a tree with no package marker falls back to the cod
 assert_file "$WORK/mock.log" "and the request is sent through it"
 # The Python is the one the rest of this file runs, by its full path: the short PATH only hides codex-call. Left to that
 # PATH, macOS gives /usr/bin/python3, which can be 3.9, and xval.py then stops before it looks for a runtime (#58).
-XVAL_PYTHON=$(command -v python3)
+# sys.executable and not command -v: the latter can be a version manager's shim, which looks for Python again in PATH.
+XVAL_PYTHON=$(python3 -c 'import sys; print(sys.executable)')
 SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"
 RUN_OUT=$(HOME="$WORK/home" PATH="/usr/bin:/bin" "$XVAL_PYTHON" "$FIX/skills/codex-visual-xval/scripts/xval.py" ask --run "$WORK/run9" --round 1 2>&1)
 assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "no bundled runtime and none on PATH is runtime_unavailable"
