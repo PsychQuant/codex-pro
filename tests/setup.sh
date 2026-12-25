@@ -86,51 +86,15 @@ skill_block_count() {
 }
 
 # ── Codex-only runtime resolver check ───────────────────────────
-# Mirrors the generated $codex-setup behavior.
+# codex_runtime_check <skill dir> — Check 2 of the generated $codex-setup skill, taken from its SKILL.md.
+codex_check2_block="$SETUP_TEST_ROOT/codex-check2.sh"
+skill_block "$REPO_ROOT/skills/codex-setup/SKILL.md" "### Check 2: Codex producer runtime" 1 >"$codex_check2_block"
 codex_runtime_check() {
-  local skill_dir="$1"
-  local bundle_root wrapper output status=0
-  bundle_root=$(cd "$skill_dir/../.." 2>/dev/null && pwd -P) || {
-    echo "unavailable reason=skill_dir_invalid"
-    return
-  }
-  wrapper="$bundle_root/bin/codex-pro-call"
-
-  if [ ! -L "$bundle_root/bin" ] && [ -d "$bundle_root/bin" ] \
-      && [ ! -L "$wrapper" ] && [ -f "$wrapper" ] && [ -x "$wrapper" ]; then
-    output=$("$wrapper" --check 2>&1) || status=$?
-    if [ "$status" -eq 0 ]; then
-      echo "bundled path=$wrapper $output"
-      return
-    fi
-    case "$output" in
-      error=unsupported_platform*|error=swift_missing*)
-        echo "unavailable source=bundled $output"
-        ;;
-      *)
-        echo "package_corruption path=$wrapper $output"
-        ;;
-    esac
-    return
-  fi
-
-  if [ -e "$bundle_root/.codex-bundle-files" ] \
-      || [ -L "$bundle_root/.codex-bundle-files" ] \
-      || [ -e "$bundle_root/.codex-plugin/plugin.json" ] \
-      || [ -L "$bundle_root/.codex-plugin/plugin.json" ]; then
-    echo "package_corruption path=$wrapper error=wrapper_missing_or_not_executable"
-    return
-  fi
-
-  if cc_path=$(command -v codex-call 2>/dev/null); then
-    echo "legacy_path_fallback path=$cc_path"
-  else
-    echo "unavailable error=runtime_unavailable"
-  fi
+  SKILL_DIR="$1" /bin/bash "$codex_check2_block" </dev/null 2>&1
 }
 
-# Export functions so they survive into subshell wrappers
-export -f oauth_check codex_runtime_check
+# Export the function so that it survives into subshell wrappers
+export -f oauth_check
 
 # ── Tests ────────────────────────────────────────────────────────
 
@@ -478,6 +442,7 @@ check3_run() {
     env -u CLAUDE_PLUGIN_ROOT "$@" /bin/bash "$SETUP_TEST_ROOT/claude-check3-loaded.sh" 2>&1
   done
 }
+# spectra-scenario: setup / The current directory holds the manifest of another plugin / the running plugin is codex-pro 9.9.9
 check3_plugin="$SETUP_TEST_ROOT/check3 plugin"
 check3_project="$SETUP_TEST_ROOT/check3 project"
 check3_empty="$SETUP_TEST_ROOT/check3 empty project"
@@ -511,6 +476,7 @@ assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3
 # imports (json, types, enum, ...) must not change what Check 3 runs, and the
 # check must leave no bytecode behind (the skill promises to write nothing).
 # PYTHONPATH pointing at such a directory is ignored too.
+# spectra-scenario: setup / The current directory holds modules named like the standard library / planted json, types, enum, re and codecs
 check3_planted="$SETUP_TEST_ROOT/check3 planted project"
 check3_pypath="$SETUP_TEST_ROOT/check3 planted pythonpath"
 mkdir -p "$check3_planted" "$check3_pypath"
@@ -518,6 +484,8 @@ for module in json types enum re codecs; do
   printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_planted/$module.py"
   printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_pypath/$module.py"
 done
+check3_files() { find "$check3_planted" "$check3_pypath" "$check3_project" "$check3_empty" "$check3_plugin" -exec ls -ld {} + | LC_ALL=C sort; }
+files_before=$(check3_files)
 out=$(cd "$check3_planted" && PYTHONPATH="$check3_pypath" check3_run "$check3_plugin")
 assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_manifest" \
   "Check 3 does not load modules from the project directory or PYTHONPATH"
@@ -525,8 +493,55 @@ case "$out" in
   *"module was imported"*) fail "Check 3 imports none of the planted modules ($out)" ;;
   *) pass "Check 3 imports none of the planted modules" ;;
 esac
-leftover=$(find "$check3_planted" "$check3_pypath" "$check3_project" "$check3_empty" -name '__pycache__' -o -name '*.pyc' 2>/dev/null)
-assert_eq "" "$leftover" "Check 3 leaves no __pycache__ or .pyc behind"
+assert_eq "$files_before" "$(check3_files)" "Check 3 writes nothing, no bytecode either"
+
+# ── All three checks pass ───────────────────────────────────────
+# The shipped blocks run where everything is in place. Each has to print the output that the
+# table of its check turns into ✓ and N/A, and the report that the skill shows for this case
+# has to have the checks, the statuses, the remediations and the summary of the one in the spec.
+# The Detail cells are not compared: the skill's are in Chinese.
+# spectra-scenario: setup / All checks pass / passing environment
+pass_home="$SETUP_TEST_ROOT/passing home"
+mkdir -p "$pass_home/.codex" "$check3_plugin/runtime" "$check3_plugin/skills/codex-setup"
+printf '{"fake":"token"}\n' >"$pass_home/.codex/auth.json"
+chmod 600 "$pass_home/.codex/auth.json"
+printf '#!/usr/bin/env bash\n[ "${1:-}" = "--check" ] && echo "ok runtime=fixture"\n' >"$check3_plugin/runtime/codex-pro-call"
+chmod +x "$check3_plugin/runtime/codex-pro-call"
+check1_block="$SETUP_TEST_ROOT/claude-check1.sh"
+skill_block "$source_setup" "### Check 1: OAuth token" 1 >"$check1_block"
+while IFS='~' read -r check expected table_row; do
+  case "$check" in
+    1) out=$(HOME="$pass_home" bash "$check1_block" </dev/null 2>&1) ;;
+    2) out=$(SKILL_DIR="$check3_plugin/skills/codex-setup" bash "$claude_block" </dev/null 2>&1) ;;
+    3) out=$(cd "$check3_project" && check3_run "$check3_plugin" </dev/null) ;;
+  esac
+  table_row=$(grep -F -- "$table_row | ✓ |" "$source_setup")
+  # $expected is a pattern.
+  if [[ $out == $expected && $table_row == *'| N/A |' ]]; then
+    pass "Check $check prints the output that its table turns into ✓ and N/A where everything is in place"
+  else
+    fail "Check $check prints the output that its table turns into ✓ and N/A where everything is in place (got '$out', table row '$table_row')"
+  fi
+done <<'PASSING'
+1~readable mode=600~| `readable mode=600`
+2~bundled path=*/runtime/codex-pro-call ok runtime=*~| `bundled path=... ok runtime=...`
+3~ok name=codex-pro version=*~| `ok name=codex-pro version=<v> path=...`
+PASSING
+# passing_report <file> <heading> — check, status and remediation of each row of the report in
+# that section, then its summary sentence.
+passing_report() {
+  python3 -I -B "$MD_FENCES" section "$1" "$2" | awk '
+    /^[|] / && !/^[|] Check / { split($0, cell, / *[|] */); print cell[2] "|" cell[3] "|" cell[5] }
+    /^All checks passed/'
+}
+expected='OAuth token|✓|N/A
+Producer runtime|✓|N/A
+Plugin manifest|✓|N/A
+All checks passed — codex-pro ready.'
+assert_eq "$expected" "$(passing_report "$source_setup" "### 完整輸出範例（全綠路徑）")" \
+  "the skill's report for a passing environment has the three checks at ✓ and says ready"
+assert_eq "$expected" "$(passing_report "$REPO_ROOT/openspec/specs/setup/spec.md" "##### Example: passing environment")" \
+  "the spec's report for a passing environment has the same rows and the same summary"
 
 # ── Codex bundled resolver matrix ───────────────────────────────
 resolver_root="$SETUP_TEST_ROOT/resolver"
@@ -572,6 +587,7 @@ assert_contains "$out" "unavailable source=bundled error=swift_missing" "missing
 
 # A native marker makes missing bundled runtime fail closed even when PATH has
 # a tempting codex-call. The stub writes a marker if it is ever invoked.
+# spectra-scenario: setup / Native package is corrupt
 rm -f "$bundle_root/bin/codex-pro-call"
 mkdir -p "$bundle_root/.codex-plugin" "$resolver_root/path-stub"
 printf '{}\n' > "$bundle_root/.codex-plugin/plugin.json"
@@ -583,7 +599,7 @@ chmod +x "$resolver_root/path-stub/codex-call"
 path_stub_marker="$resolver_root/path-stub-invoked"
 out=$(PATH_STUB_MARKER="$path_stub_marker" PATH="$resolver_root/path-stub:/usr/bin:/bin" \
   codex_runtime_check "$skill_dir")
-assert_contains "$out" "package_corruption" "native marker makes missing wrapper fail closed"
+assert_contains "$out" "package corruption" "native marker makes missing wrapper fail closed"
 assert_no_file "$path_stub_marker" "native corruption does not invoke PATH codex-call"
 
 # A wrapper symlink is not an in-bundle regular executable, even when its
@@ -600,10 +616,10 @@ chmod +x "$symlink_wrapper_target"
 ln -s "$symlink_wrapper_target" "$bundle_root/bin/codex-pro-call"
 out=$(SYMLINK_WRAPPER_MARKER="$symlink_wrapper_marker" \
   PATH="$resolver_root/path-stub:/usr/bin:/bin" codex_runtime_check "$skill_dir")
-assert_contains "$out" "package_corruption" \
+assert_contains "$out" "package corruption" \
   "bundled wrapper symlink is classified as package corruption"
 case "$out" in
-  *"bundled path="*|*"legacy_path_fallback"*)
+  *"bundled path="*|*"legacy PATH fallback"*)
     fail "bundled wrapper symlink is never reported READY or as legacy fallback" ;;
   *)
     pass "bundled wrapper symlink is never reported READY or as legacy fallback" ;;
@@ -630,10 +646,10 @@ rmdir "$bundle_root/bin"
 ln -s "$external_bin" "$bundle_root/bin"
 out=$(PARENT_WRAPPER_MARKER="$parent_wrapper_marker" \
   PATH="$resolver_root/path-stub:/usr/bin:/bin" codex_runtime_check "$skill_dir")
-assert_contains "$out" "package_corruption" \
+assert_contains "$out" "package corruption" \
   "bundled bin parent symlink is classified as package corruption"
 case "$out" in
-  *"bundled path="*|*"legacy_path_fallback"*)
+  *"bundled path="*|*"legacy PATH fallback"*)
     fail "bundled bin parent symlink is never reported READY or as legacy fallback" ;;
   *)
     pass "bundled bin parent symlink is never reported READY or as legacy fallback" ;;
@@ -648,13 +664,13 @@ mkdir "$bundle_root/bin"
 rm -f "$bundle_root/.codex-plugin/plugin.json"
 ln -s "$resolver_root/missing-native-marker" "$bundle_root/.codex-plugin/plugin.json"
 out=$(PATH="$resolver_root/path-stub:/usr/bin:/bin" codex_runtime_check "$skill_dir")
-assert_contains "$out" "package_corruption" "broken native marker symlink still fails closed"
+assert_contains "$out" "package corruption" "broken native marker symlink still fails closed"
 rm -rf "$bundle_root/.codex-plugin"
 
 # Inventory is also a native/generated marker and must fail closed.
 printf 'bin/codex-pro-call\n' > "$bundle_root/.codex-bundle-files"
 out=$(PATH="$resolver_root/path-stub:/usr/bin:/bin" codex_runtime_check "$skill_dir")
-assert_contains "$out" "package_corruption" "bundle inventory makes missing wrapper fail closed"
+assert_contains "$out" "package corruption" "bundle inventory makes missing wrapper fail closed"
 
 # Search permission makes test -x true for a directory on POSIX. The wrapper
 # must be a regular executable file, not merely an executable path.
@@ -665,9 +681,10 @@ assert_contains "$out" "error=wrapper_missing_or_not_executable" \
 rm -rf "$bundle_root/bin/codex-pro-call"
 
 # Only an unmarked legacy mirror may use PATH compatibility.
+# spectra-scenario: setup / Legacy mirror uses PATH compatibility
 rm -f "$bundle_root/.codex-bundle-files"
 out=$(PATH="$resolver_root/path-stub:/usr/bin:/bin" codex_runtime_check "$skill_dir")
-assert_contains "$out" "legacy_path_fallback path=$resolver_root/path-stub/codex-call" "unmarked legacy mirror uses explicit PATH fallback"
+assert_contains "$out" "legacy PATH fallback path=$resolver_root/path-stub/codex-call" "unmarked legacy mirror uses explicit PATH fallback"
 
 out=$(PATH="/usr/bin:/bin" codex_runtime_check "$skill_dir")
 assert_contains "$out" "unavailable error=runtime_unavailable" "resolver reports unavailable when no bundled or PATH runtime exists"
