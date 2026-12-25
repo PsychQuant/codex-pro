@@ -108,7 +108,8 @@ Claude Code 載入 skill 時，plugin 根目錄變數只有一字不差的寫法
 而執行這段的 shell 沒有這個變數：有預設值的寫法會改讀預設值指的目錄，沒有預設值的會從檔案系統的根目錄找起，
 兩種都讀不到這個 plugin 的 manifest，所以這裡只用那個寫法（#53）。
 `python3` 加上 `-I -B`：不從目前工作目錄與 `PYTHON*` 環境變數載入模組，也不寫 `__pycache__`，
-專案裡若有 `json.py` 之類與標準函式庫同名的檔案，不會被載入，也不會留下檔案：
+專案裡若有 `json.py` 之類與標準函式庫同名的檔案，不會被載入，也不會留下檔案。
+`-X utf8` 讓讀 manifest 與印出路徑都用 UTF-8，和 locale 無關：
 
 ```bash
 plugin_root="${CLAUDE_PLUGIN_ROOT}"
@@ -117,7 +118,7 @@ manifest="$plugin_root/.claude-plugin/plugin.json"
 if [ ! -r "$manifest" ]; then
   echo "not_found path=$manifest"
 else
-  python3 -I -B - "$manifest" <<'PY'
+  python3 -I -B -X utf8 - "$manifest" <<'PY'
 import json, sys
 path = sys.argv[1]
 try:

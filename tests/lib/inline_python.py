@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the inline Python programs in shipped files that Python would start without -I -B (#53).
+"""List the inline Python programs in shipped files that are started without -I -B (#53).
 
 A program is inline when Python reads it from standard input (`python3 -`, or no program at all) or from the command
 line (`python3 -c`, `python3 -m`). Python then looks for modules in the current directory first, which is the user's
@@ -7,8 +7,10 @@ project. -I leaves that directory and the PYTHON* variables out; -B writes no __
 its path is not inline: Python looks beside the script.
 
 Usage: inline_python.py FILE...
-Markdown files are read outside and inside their fenced blocks, except blocks marked as another language; every other
-file is read as shell. A comment line is not read. Prints `FILE:LINE: COMMAND` for each program without both flags.
+A Markdown file is read outside its fenced blocks too, except blocks marked as another language than a shell; every
+other file is read as shell. A comment line is not read. Prints `FILE:LINE: COMMAND` for each call that is neither of
+the safe forms below, so a form this script does not know is reported. It does not see an interpreter that is held in a
+variable (`"$PYTHON" -`).
 Exit codes: 0 none, 1 some, 2 a file cannot be read, 64 usage error.
 """
 import os
@@ -19,20 +21,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import md_fences  # noqa: E402  (-I leaves the folder of this file out)
 
 SHELL = ("", "bash", "sh", "shell", "zsh", "console")
-# python, python3, python3.13, /usr/bin/python3, "$bin/python3"; then the options up to the first other word. What
-# follows them is only looked at, so that a second call on the same line is found too.
-CALL = re.compile(r"""(?<![\w.-])python[0-9.]*["']?(?P<options>(?:[ \t]+-(?:[WX][ \t]+\S+|[^\s`'")|;&<>]*))*)(?=(?P<rest>[ \t]*[^\n]*))""")
+# python, python3, python3.13, /usr/bin/python3, "$bin/python3"
+CALL = re.compile(r"""(?<![\w.-])python[0-9.]*(?![\w.-])["']?""")
+# what may follow the word: the two flags first (or after a -X or -W with its value), a script's path, a version option
+SAFE = re.compile(r"""[ \t]+(?:(?:-[XW][ \t]+\S+[ \t]+)*(?:-I[ \t]+-B(?!\w)|-B[ \t]+-I(?!\w)|-(?:IB|BI)[cm]?(?!\w))"""
+                  r"""|(?!\d*[<>])[^\s<>|;&)`-]|-(?:V|VV|h|-version|-help)(?!\w))""")
+# the word as text and not as a command: the name in backticks, or an argument of command -v
+LOOKUP = re.compile(r"(?:command[ \t]+-v|which|type(?:[ \t]+-\w+)?)[ \t]+[\"']?$")
 
 
 def shell_lines(path, text):
-    """(line number, text) of the lines to read, a line that ends in a backslash joined with the next one."""
+    """(line number, text, is it shell) of the lines to read; a line that ends in a backslash is joined with the next."""
     lines = text.split("\n")
-    wanted = [True] * len(lines)
-    if path.endswith(".md"):
+    markdown = path.endswith(".md")
+    wanted, shell = [True] * len(lines), [not markdown] * len(lines)
+    if markdown:
         _lines, items = md_fences.parse(text)
         for kind, start, end, info, _body in items:
-            if kind == "fence" and (info.split() or [""])[0].lower() not in SHELL:
-                wanted[start:end] = [False] * (end - start)
+            if kind == "fence":
+                known = (info.split() or [""])[0].lower() in SHELL
+                wanted[start:end], shell[start:end] = [known] * (end - start), [known] * (end - start)
     number = 0
     while number < len(lines):
         first, line = number, lines[number]
@@ -41,27 +49,18 @@ def shell_lines(path, text):
             line = line[:-1] + " " + lines[number].lstrip()
         number += 1
         if wanted[first] and not line.lstrip().startswith("#"):
-            yield first + 1, line
+            yield first + 1, line, shell[first]
 
 
-def unsafe(line):
-    """The inline Python calls in one line of shell that lack -I or -B."""
+def unsafe(line, shell):
+    """The Python calls in one line that may be inline and lack -I -B."""
     for call in CALL.finditer(line):
-        # -W and -X take a value, which may be the next word
-        options = re.sub(r"-[WX][ \t]+\S+", "", call.group("options")).split()
-        rest = call.group("rest").strip()
-        letters = "".join(o[1:] for o in options if not o.startswith("--"))
-        if any(o in ("-V", "-VV", "--version", "--help", "-h") for o in options):
+        rest = line[call.end():]
+        if SAFE.match(rest) or LOOKUP.search(line[:call.start()]) or rest.startswith("`"):
             continue
-        given = "-" in options or re.search(r"[cm]", letters)
-        # Without a program Python reads its standard input: a here-document, a file or a pipe. The word alone at the
-        # end of a command, with no option and nothing piped into it, is a mention (`command -v python3`) or a shell.
-        piped = re.search(r"\|[ \t]*(?:[\w./$\"'{}-]*/)?$", line[:call.start()])
-        ends = re.match(r"$|[)|;&]", rest)
-        if not given and not rest.startswith("<") and not (ends and (options or piped)):
-            continue
-        if "I" not in letters or "B" not in letters:
-            yield (call.group(0) + call.group("rest")).strip()
+        # outside a shell block the bare word is only a name
+        if shell or re.match(r"[ \t]+(?:-|\d*[<>])", rest):
+            yield line[call.start():].strip()
 
 
 def main(argv):
@@ -76,8 +75,8 @@ def main(argv):
         except (OSError, UnicodeDecodeError) as error:
             sys.stderr.write("%s: %s\n" % (path, error))
             return 2
-        for number, line in shell_lines(path, text):
-            for command in unsafe(line):
+        for number, line, shell in shell_lines(path, text):
+            for command in unsafe(line, shell):
                 print("%s:%d: %s" % (path, number, command))
                 found += 1
     return 1 if found else 0

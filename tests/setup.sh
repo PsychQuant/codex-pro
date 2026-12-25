@@ -137,7 +137,7 @@ manifest_self_check() {
     echo "not_found path=$manifest"
     return
   fi
-  python3 -I -B - "$manifest" <<'PY'
+  python3 -I -B -X utf8 - "$manifest" <<'PY'
 import json, sys
 path = sys.argv[1]
 try:
@@ -381,9 +381,9 @@ fi
 check3_block="$SETUP_TEST_ROOT/claude-check3.sh"
 skill_block "$source_setup" "$check3_heading" 1 >"$check3_block"
 assert_contains "$(cat "$check3_block")" 'plugin_root="${CLAUDE_PLUGIN_ROOT}"' "source setup Check 3 takes the plugin root from \${CLAUDE_PLUGIN_ROOT}"
-# The manifest is UTF-8 whatever the locale is, and -I ignores PYTHONUTF8. A machine need not have
-# a locale with another encoding, so the block itself is checked.
-assert_contains "$(cat "$check3_block")" 'open(path, encoding="utf-8")' "source setup Check 3 reads the manifest as UTF-8"
+# The manifest is UTF-8 and the plugin may lie in a folder with any name, whatever the locale is, and
+# -I ignores PYTHONUTF8. A machine need not have a locale with another encoding, so the block itself is checked.
+assert_contains "$(cat "$check3_block")" 'python3 -I -B -X utf8 - "$manifest"' "source setup Check 3 reads the manifest and prints its path as UTF-8 in any locale"
 
 # The scan reads every block, not only the first: a second block with an old form
 # of the variable or with Python that reads the project's modules is reported, and
@@ -399,6 +399,8 @@ insert = {
     "fourticks": "````bash\n# a heading-like comment\nplugin_root=\"$CLAUDE_PLUGIN_ROOT\"\n````\n\n",
     "python": "```bash\npython3 - <<'PY'\nprint(1)\nPY\n```\n\n",
     "python-no-dash": "```bash\npython3 <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-redirect": "```bash\npython3 2>/dev/null <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-late-flags": "```bash\npython3 - -I -B <<'PY'\nprint(1)\nPY\n```\n\n",
     "python-second-call": "```bash\npython3 -I -B -c 'print(1)' && python3 -c 'import json'\n```\n\n",
     "python-version": "```bash\npython3.12 - <<'PY'\nprint(1)\nPY\n```\n\n",
     "python-sh": "```sh\npython3 - <<'PY'\nprint(1)\nPY\n```\n\n",
@@ -423,6 +425,8 @@ second|a form of ${CLAUDE_PLUGIN_ROOT} with something after the name
 fourticks|the form without braces is left unreplaced
 python|python3 without -I -B:
 python-no-dash|python3 without -I -B:
+python-redirect|python3 without -I -B:
+python-late-flags|python3 without -I -B:
 python-second-call|python3 without -I -B:
 python-version|python3 without -I -B:
 python-sh|python3 without -I -B:
