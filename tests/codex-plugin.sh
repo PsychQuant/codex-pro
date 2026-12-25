@@ -944,7 +944,7 @@ elif case == "plugin-duplicate-key":
     sys.exit(0)
 elif case == "plugin-deep-nesting":
     # Python 3.14 bounds the parser by the stack size, not by a fixed depth: with a 16 MB stack it
-    # reads 100000 levels. A million levels do not fit the 8 MB the case runs with (#60).
+    # reads 100000 levels. A million levels fit neither 8 MB nor 16 MB (#60).
     plugin_path.write_text("[" * 1000000 + "]" * 1000000, encoding="utf-8")
     sys.exit(0)
 elif case == "plugin-not-object":

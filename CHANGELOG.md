@@ -28,7 +28,7 @@ Issue: [#60](https://github.com/PsychQuant/codex-pro/issues/60)
 - `codex-setup` 的 OAuth 檢查先試 `stat -c '%a'`，再試 `stat -f '%OLp'`。原本的順序在 GNU `stat` 上會先印出幾行檔案系統資訊，權限接在後面，所以 `tests/setup.sh` 在 Linux 上有一項固定失敗。macOS 上的結果不變。
 - `tests/verified.sh` 確認子程序在 process group 被殺掉後消失時，最多等 15 秒，不再只在 1 秒後看一次；此前在忙碌的機器上偶爾失敗。
 - `tests/codex-plugin.sh`、`tests/codex-runtime.sh`、`tests/visual-xval.sh` 現在 macOS 內建的 bash 3.2 也讀得懂。此前 `$( )` 裡的 here-document 有落單的引號或反引號，bash 3.2 會在那裡以語法錯誤中止，後面的測試都沒有執行。macOS 的 job 也跑 `static`，用系統的 bash 對每一支腳本做 `bash -n`。
-- `tests/codex-plugin.sh` 的「過深巢狀」案例在每個 Python 與每台機器上結果相同。Python 3.14 的 JSON 解析器依 stack 大小決定深度上限，GitHub 的 Linux runner 讀得完原本的十萬層；案例改成一百萬層，並固定用 8 MB 的 stack 執行。
+- `tests/codex-plugin.sh` 的「過深巢狀」案例在每個 Python 與每台機器上結果相同。Python 3.14 的 JSON 解析器依 stack 大小決定深度上限，GitHub 的 Linux runner 讀得完原本的十萬層；案例改成一百萬層，並把 stack 設成 8 MB；macOS 上有些 Python 固定用 16 MB，一百萬層同樣放不下。
 - `tests/codex-runtime.sh` 的「啟動失敗時不編造 run id」檢查現在會執行。它呼叫的 `refute_contains` 此前只在 `tests/visual-xval.sh` 裡有定義，現在移到 `tests/lib/assert.sh`。
 
 Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
