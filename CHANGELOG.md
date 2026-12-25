@@ -15,6 +15,14 @@ Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。
 - `tests/static.sh` 的角色表檢查遇到重複的角色或欄位會失敗並指名（`role <name> appears twice`、`<role>.<field> appears twice`）；讀不到角色表或 `defaults.json` 時印出 `roles.yaml: the registry could not be read`，不再是冒號後空白的訊息。第二項檢查（`proof-hard-ultrafast`）沒有跑到時，訊息分別寫明是讀不到角色表，或是第一項檢查已提早停下。
 
+Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
+
+- README 新增「更新、切換版本與移除」：說明怎麼換到指定的版本、怎麼回到前一版，不再只有整個移除。已經加入 marketplace 時，Codex CLI 會拒絕另一個 `--ref`，所以步驟是先移除 plugin 與 marketplace，再用新的 `--ref` 加入並重裝。用版本 tag 加入時，`marketplace upgrade` 不會換到新版。
+- README 寫明只有推過 tag 的版本才能用 `--ref v<version>` 安裝，並附上列出 tag 的指令。0.8.0 到 0.11.0 發版時沒有推 tag。
+- `tests/e2e-checklist.md` 的 N4 加上回到前一版、再換回來的步驟，並新增測試紀錄欄位：`--ref`、解析到的 commit、manifest 版本、runtime SHA-256。原本寫「從 `marketplace add` 的 JSON 輸出讀 ref 與 commit」是錯的，那份輸出沒有這兩項；現在改用 `git rev-parse` 讀。skill 數改成十一個，並補上漏列的 `$codex-verified`。
+- `tests/codex-plugin.sh` 檢查 README 與 checklist 都有切換版本的完整步驟而且順序正確，也檢查 checklist 的 N2 列出每一個 skill。
+- **尚未實測**：切換版本的步驟對照過 Codex CLI 0.171.0 與 0.180.0 的原始碼，還沒有在真的 CLI 或 Codex App 上跑過，由 N4 人工驗收。
+
 Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 
 - `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。

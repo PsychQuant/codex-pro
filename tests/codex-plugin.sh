@@ -387,12 +387,23 @@ documentation = {
     ),
 }
 
+# #12: the way to another version, and back. The Codex CLI refuses a second add with
+# another ref, so the marketplace is removed first; the order is part of the contract.
+switch_version_steps = (
+    "codex plugin remove codex-pro@codex-pro --json "
+    "codex plugin marketplace remove codex-pro --json "
+    "codex plugin marketplace add PsychQuant/codex-pro --ref v<version> --json "
+    "codex plugin add codex-pro@codex-pro --json"
+)
+
 required_tokens = {
     "README.md": (
         "codex plugin marketplace add PsychQuant/codex-pro",
         # #12: the stable install names this release's tag, the latest one names main
         f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
         "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
+        switch_version_steps,
+        "git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v<version>'",
         "codex plugin marketplace upgrade codex-pro",
         "codex plugin remove codex-pro@codex-pro",
         "macOS",
@@ -430,6 +441,8 @@ required_tokens = {
         "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
         f"git ls-remote --tags origin v{expected_version}",
         "記下實際解析到的 ref 與 manifest 版本",
+        "| 時機 | `--ref` | 解析到的 commit | manifest 版本 | runtime SHA-256 |",
+        switch_version_steps,
         "codex plugin marketplace list --json",
         "codex plugin add",
         "新 Codex",
@@ -441,7 +454,7 @@ required_tokens = {
         "marketplace upgrade",
         "plugin remove",
         "Codex App",
-        "十個 skill",
+        "十一個 skill",
         "獨立 macOS 登入帳號或 disposable VM",
         "不讀 `CODEX_HOME`",
         "完全結束並重啟 Codex App",
@@ -471,6 +484,16 @@ stale_refs = sorted({
 })
 emit(not stale_refs, "every --ref v<version> in the install documentation names this release",
      f"stale={stale_refs!r}")
+
+# The checklist names every shipped skill, so a new skill cannot be left out of the release check
+checklist_text = documentation["Codex installation e2e checklist"]
+unnamed_skills = [
+    path.parent.name
+    for path in sorted((claude_plugin_root / "skills").glob("*/SKILL.md"))
+    if f"`${path.parent.name}`" not in checklist_text.partition("### N2.")[2].partition("### N3.")[0]
+]
+emit(not unnamed_skills, "the e2e checklist names every shipped skill in N2",
+     f"missing={unnamed_skills!r}")
 
 profile_text = documentation["profile contract"]
 emit(

@@ -19,6 +19,31 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 `~/.codex/auth.json`，不讀 `CODEX_HOME`；在日常 macOS 帳號測 producer 仍可能讀取並更新
 日常 OAuth。不要複製、改名或刪除日常使用者的 auth file。
 
+### 測試紀錄欄位
+
+每次安裝或換版本之後填一列。沒有執行的列寫 skipped 與原因，不要留白，也不要抄上一列的值。
+
+| 時機 | `--ref` | 解析到的 commit | manifest 版本 | runtime SHA-256 |
+|---|---|---|---|---|
+| N1 安裝這一版 | | | | |
+| N4 更新並重裝之後 | | | | |
+| N4 回到前一版之後 | | | | |
+| N4 換回這一版之後 | | | | |
+| N5 從 App 安裝之後 | | | | |
+
+各欄這樣取得：
+
+- **`--ref`**：執行 `marketplace add` 時給的值。
+- **解析到的 commit**：`git -C "<installedRoot>" rev-parse HEAD`。`installedRoot` 在 `codex plugin
+  marketplace add ... --json` 的輸出裡；那份輸出沒有 ref，也沒有 commit。
+- **manifest 版本**：`codex plugin list --marketplace codex-pro --json` 印出的 `version`。
+- **runtime SHA-256**：`"<installedPath>/bin/codex-pro-call" --check` 印出的 `sha256=`。`installedPath`
+  在 `codex plugin add ... --json` 的輸出裡。這個值要等於同一個目錄下
+  `references/codex-call-provenance.json` 的 `sha256`。從 App 安裝時沒有這份輸出，改用
+  `$codex-setup` 檢查 runtime 時印出的 `sha256=`。
+
+`installedRoot` 與 `installedPath` 含有帳號的 home 路徑，不要貼進公開的紀錄。
+
 ### N0. Disposable CLI 環境
 
 - [ ] 登入專用 macOS 測試帳號或啟動 disposable macOS VM；記錄 `whoami` 與 home 路徑，
@@ -55,9 +80,10 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
   codex plugin marketplace add PsychQuant/codex-pro --ref v0.11.0 --json
   ```
 
-- [ ] 記下實際解析到的 ref 與 manifest 版本：上一個指令的 JSON 輸出裡的 ref／commit，以及
-  `codex plugin list --marketplace codex-pro --available --json` 顯示的 `version`。兩者要對得上
-  （tag `v0.11.0` ↔ 版本 0.11.0）；對不上就停下，不往下驗收。
+- [ ] 記下實際解析到的 ref 與 manifest 版本，取得方式見「測試紀錄欄位」。這時還沒安裝 plugin，
+  `plugin list` 要加 `--available` 才看得到 `version`。commit 要等於第一步的 tag 指到的 commit
+  （tag 是 annotated tag 時，看 `git ls-remote` 印出的 `^{}` 那一行），版本要等於 tag 去掉 `v`。
+  任何一項對不上就停下，不往下驗收。
 - [ ] 另外驗一次最新開發版：移除 marketplace 後改用 `--ref main` 加入，確認能列出 plugin
   （版本可能比 tag 新），再換回 tag 繼續以下步驟。
 
@@ -70,15 +96,15 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 - [ ] 跑 `codex plugin list --marketplace codex-pro --available --json`，確認看到未安裝的
   `codex-pro` 0.11.0。
 - [ ] 安裝：`codex plugin add codex-pro@codex-pro --json`。再以 `codex plugin list
-  --marketplace codex-pro --json` 確認 installed 與 enabled 狀態。
+  --marketplace codex-pro --json` 確認 installed 與 enabled 狀態，並填好紀錄的「N1 安裝這一版」。
 
-### N2. 新 task、十個 skills 與 setup
+### N2. 新 task、十一個 skills 與 setup
 
 - [ ] 在相同隔離 OS 帳號內，以限縮 PATH 與已清除的 Claude variables 啟動一個**新
   Codex task**。安裝前已存在的 task 不算驗收證據。
-- [ ] 在新 task 確認可探索以下十個名稱：`$codex-setup`、`$codex-review`、
+- [ ] 在新 task 確認可探索以下十一個名稱：`$codex-setup`、`$codex-review`、
   `$codex-adversarial-review`、`$codex-rescue`、`$codex-batch`、`$codex-status`、
-  `$codex-result`、`$codex-config`、`$codex-cancel`、`$codex-visual-xval`。
+  `$codex-result`、`$codex-config`、`$codex-cancel`、`$codex-visual-xval`、`$codex-verified`。
 - [ ] 跑 `$codex-setup`。預期 OAuth 可讀，runtime source 為 bundled wrapper，SHA-256 與
   provenance 相符，producer readiness 為 ready；輸出不得提議安裝 Claude Code 或
   `parallel-ai-agents`。
@@ -99,10 +125,41 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 ### N4. 更新、重新安裝與 CLI rollback
 
 - [ ] 跑 `codex plugin marketplace upgrade codex-pro --json`，確認 Git snapshot refresh 成功。
+  這時的 marketplace 是用這一版的 tag 加入的，所以 commit 不能改變。
 - [ ] 跑 `codex plugin remove codex-pro@codex-pro --json` 後，再跑 `codex plugin add
-  codex-pro@codex-pro --json`；開**另一個新 task**，再確認版本、十個 skill 與
-  `$codex-setup`。
-- [ ] 驗證 rollback 順序：先跑 `codex plugin remove codex-pro@codex-pro --json`，再跑
+  codex-pro@codex-pro --json`；開**另一個新 task**，再確認版本、十一個 skill 與
+  `$codex-setup`，並填好紀錄的「N4 更新並重裝之後」。
+
+回到前一版。這組步驟對照過 Codex CLI 0.171.0 與 0.180.0 的原始碼，還沒有在真的 CLI 上跑過；
+以下就是它的人工測試，也是 README「切換到指定版本，或回到前一版」的驗收：
+
+- [ ] 跑 `git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'`，選出比這一版早、
+  而且有 tag 的版本，以下寫成 `v<version>`。0.8.0 到 0.11.0 發版時沒有推 tag。沒有更早的
+  tag 時，以下到「換回這一版」為止都不能執行；在紀錄寫 skipped 與原因，不能算通過。
+- [ ] 先不移除，直接跑 `codex plugin marketplace add PsychQuant/codex-pro --ref v<version> --json`。
+  預期：被拒絕，訊息含 `already added from a different source`，而且原本的安裝沒有改變。
+  如果 CLI 改成直接換 ref，記下 CLI 版本並更新 README 的說明；先照「完整移除」移除乾淨，
+  重裝這一版，再往下走。
+- [ ] 照順序換到前一版：
+
+  ```bash
+  codex plugin remove codex-pro@codex-pro --json
+  codex plugin marketplace remove codex-pro --json
+  codex plugin marketplace add PsychQuant/codex-pro --ref v<version> --json
+  codex plugin add codex-pro@codex-pro --json
+  codex plugin list --marketplace codex-pro --json
+  ```
+
+- [ ] 確認列出的 `version` 是前一版，commit 是那個 tag 指到的 commit。開**另一個新 task**，確認
+  載入的是前一版：skill 清單以那一版的 CHANGELOG 為準，可能少於十一個；`$codex-setup` 仍為
+  ready。填好紀錄的「N4 回到前一版之後」。runtime SHA-256 要對那一版自己的 provenance，
+  不是這一版的。
+- [ ] 用這一版的 tag 再走一次同一組步驟，開**另一個新 task**，確認版本與十一個 skill 都回來了。
+  填好紀錄的「N4 換回這一版之後」。
+
+完整移除：
+
+- [ ] 驗證移除順序：先跑 `codex plugin remove codex-pro@codex-pro --json`，再跑
   `codex plugin marketplace remove codex-pro --json`。確認 listing 與已安裝狀態消失，但
   fixture 下既有 `.codex-pro/review-*.md` 保留。
 - [ ] 保留測試紀錄後，僅清理 `$CODEX_PRO_E2E_WORKDIR`；先驗證實際路徑位於系統暫存
@@ -115,9 +172,9 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
   PsychQuant/codex-pro --ref v0.11.0 --json`；完全結束並重啟 Codex App。
 - [ ] 開啟 Plugins Directory，選擇 `codex-pro` marketplace，確認 listing 顯示同名 plugin
   0.11.0。不要把「加入 Git marketplace」寫成 App UI 內的操作。
-- [ ] 安裝並啟用 plugin，開新 task，人工確認十個 skill 可見；跑 `$codex-setup` 與一個純
+- [ ] 安裝並啟用 plugin，開新 task，人工確認十一個 skill 可見；跑 `$codex-setup` 與一個純
   本機 consumer。App 仍需遵守 macOS＋Swift 與 OAuth 前提。
-- [ ] 走一次 update 或 reinstall UI，開新 task 確認仍載入 0.11.0。
+- [ ] 走一次 update 或 reinstall UI，開新 task 確認仍載入 0.11.0，並填好紀錄的「N5 從 App 安裝之後」。
 - [ ] 從 App 解除安裝 plugin，必要時移除 marketplace；確認新 task 不再列出 skills，既有
   專案 result files 不被刪除。
 - [ ] 記錄官方 directory 狀態為「尚未提交／審核中的外部步驟」；不得把 self-hosted smoke
@@ -176,7 +233,7 @@ bash tests/e2e.sh --skill adversarial-review --scenario with-profile
 
 - [ ] **Marketplace add**：在新 Claude Code session 跑 `/plugin marketplace add psychquant/codex-pro`（GitHub source；或 `/plugin marketplace add <local repo path>` 走 local dev）。預期：marketplace `codex-pro` 出現在 `/plugin` 命令清單。
 
-- [ ] **Plugin install**：跑 `/plugin install codex-pro@codex-pro`。預期：plugin `codex-pro` 顯示為 installed、`/help` 列出 `/codex-pro:codex-setup` 與 `/codex-pro:codex-batch` 兩個 skill。
+- [ ] **Plugin install**：跑 `/plugin install codex-pro@codex-pro`。預期：plugin `codex-pro` 顯示為 installed、`/help` 列出十一個 `/codex-pro:codex-*` skill。
 
 ## B. Setup skill（已落地）
 
