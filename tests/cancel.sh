@@ -140,11 +140,11 @@ else
 fi
 
 # Verify the extracted block contains all required substrings
-if echo "$EXTRACT1" | grep -q 'codex-pro cancel — informational only' && \
-   echo "$EXTRACT1" | grep -q 'stateless' && \
-   echo "$EXTRACT1" | grep -q 'Ctrl-C' && \
-   echo "$EXTRACT1" | grep -q -- '--max-time 600' && \
-   echo "$EXTRACT1" | grep -q 'not an error'; then
+if grep -q 'codex-pro cancel — informational only' <<<"$EXTRACT1" && \
+   grep -q 'stateless' <<<"$EXTRACT1" && \
+   grep -q 'Ctrl-C' <<<"$EXTRACT1" && \
+   grep -q -- '--max-time 600' <<<"$EXTRACT1" && \
+   grep -q 'not an error' <<<"$EXTRACT1"; then
   pass "behavioral: explainer block contains all required substrings (informational header + stateless + Ctrl-C + --max-time 600 + not an error)"
 else
   fail "behavioral: explainer block missing required substrings"

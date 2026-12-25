@@ -81,7 +81,7 @@ fi
 if grep -qE 'review\|rescue\|adversarial-review' "$RESULT_SKILL" \
    && grep -q 'must be one of' "$RESULT_SKILL" \
    && grep -q 'case "${LATEST_SKILL' "$RESULT_SKILL" \
-   && grep -A6 'case "${LATEST_SKILL' "$RESULT_SKILL" | grep -q 'exit 2'; then
+   && enum_case=$(grep -A6 'case "${LATEST_SKILL' "$RESULT_SKILL") && grep -q 'exit 2' <<<"$enum_case"; then
   pass "SKILL.md enforces --latest <skill> enum with fail-fast reject"
 else
   fail "SKILL.md missing --latest <skill> enum validation (bash case + reject message)"
@@ -227,7 +227,7 @@ TMP_POS=$(mktemp -d)
 write_fixture "$TMP_POS"
 POS_OUT=$(cd "$TMP_POS" && run_result review-20260601T120000Z.md)
 POS_RC=$?
-if echo "$POS_OUT" | grep -q '# Review 1' && [ "$POS_RC" -eq 0 ]; then
+if grep -q '# Review 1' <<<"$POS_OUT" && [ "$POS_RC" -eq 0 ]; then
   pass "behavioral: positional <filename> displays specific file"
 else
   fail "behavioral: positional <filename> failed (rc=$POS_RC out='$POS_OUT')"
@@ -236,7 +236,7 @@ fi
 # ── (i) --latest <skill> lexical order ───────────────────────────
 LATEST_REVIEW_OUT=$(cd "$TMP_POS" && run_result --latest review)
 LATEST_REVIEW_RC=$?
-if echo "$LATEST_REVIEW_OUT" | grep -q '# Review 2 (later)' && [ "$LATEST_REVIEW_RC" -eq 0 ]; then
+if grep -q '# Review 2 (later)' <<<"$LATEST_REVIEW_OUT" && [ "$LATEST_REVIEW_RC" -eq 0 ]; then
   pass "behavioral: --latest review picks lexical-newest review (20260601T133000Z)"
 else
   fail "behavioral: --latest review selection wrong (out='$LATEST_REVIEW_OUT')"
@@ -244,7 +244,7 @@ fi
 
 LATEST_ADV_OUT=$(cd "$TMP_POS" && run_result --latest adversarial-review)
 LATEST_ADV_RC=$?
-if echo "$LATEST_ADV_OUT" | grep -q '# Adversarial Review' && [ "$LATEST_ADV_RC" -eq 0 ]; then
+if grep -q '# Adversarial Review' <<<"$LATEST_ADV_OUT" && [ "$LATEST_ADV_RC" -eq 0 ]; then
   pass "behavioral: --latest adversarial-review picks the adversarial-review file"
 else
   fail "behavioral: --latest adversarial-review wrong (out='$LATEST_ADV_OUT')"
@@ -256,7 +256,7 @@ touch -t 202001010000 "$TMP_POS/.codex-pro/adversarial-review-20260601T140000Z.m
 LATEST_ALL_OUT=$(cd "$TMP_POS" && run_result --latest)
 LATEST_ALL_RC=$?
 # adversarial-review-20260601T140000Z.md is lexically max regardless of mtime
-if echo "$LATEST_ALL_OUT" | grep -q '# Adversarial Review' && [ "$LATEST_ALL_RC" -eq 0 ]; then
+if grep -q '# Adversarial Review' <<<"$LATEST_ALL_OUT" && [ "$LATEST_ALL_RC" -eq 0 ]; then
   pass "behavioral: --latest (no arg) uses lexical filename order, ignores mtime"
 else
   fail "behavioral: --latest (no arg) wrong (out='$LATEST_ALL_OUT')"
@@ -275,7 +275,7 @@ assert_eq "$before" "$(cd "$TMP_POS" && find . -print | sort)" "behavioral: no b
 # ── (k) Mutex argument rejection ─────────────────────────────────
 MUTEX_OUT=$(cd "$TMP_POS" && run_result review-20260601T120000Z.md --latest 2>&1)
 MUTEX_RC=$?
-if echo "$MUTEX_OUT" | grep -qE 'mutually exclusive|互斥' && [ "$MUTEX_RC" -eq 2 ]; then
+if grep -qE 'mutually exclusive|互斥' <<<"$MUTEX_OUT" && [ "$MUTEX_RC" -eq 2 ]; then
   pass "behavioral: positional + --latest rejected as mutually exclusive (exit 2)"
 else
   fail "behavioral: mutex check failed (rc=$MUTEX_RC out='$MUTEX_OUT')"
@@ -284,7 +284,7 @@ fi
 # ── (l) Unknown filename fail-fast with status remediation ───────
 UNKNOWN_OUT=$(cd "$TMP_POS" && run_result bogus-20260601T120000Z.md 2>&1)
 UNKNOWN_RC=$?
-if echo "$UNKNOWN_OUT" | grep -q '/codex-pro:codex-status' && [ "$UNKNOWN_RC" -eq 2 ]; then
+if grep -q '/codex-pro:codex-status' <<<"$UNKNOWN_OUT" && [ "$UNKNOWN_RC" -eq 2 ]; then
   pass "behavioral: unknown filename fails fast with /codex-pro:codex-status remediation"
 else
   fail "behavioral: unknown filename handling wrong (rc=$UNKNOWN_RC out='$UNKNOWN_OUT')"
@@ -295,7 +295,7 @@ fi
 rm -f "$TMP_POS/.codex-pro/adversarial-review-"*.md
 ZERO_OUT=$(cd "$TMP_POS" && run_result --latest adversarial-review 2>&1)
 ZERO_RC=$?
-if echo "$ZERO_OUT" | grep -q '/codex-pro:codex-adversarial-review' && [ "$ZERO_RC" -eq 2 ]; then
+if grep -q '/codex-pro:codex-adversarial-review' <<<"$ZERO_OUT" && [ "$ZERO_RC" -eq 2 ]; then
   pass "behavioral: --latest <skill> zero-match references producer skill in remediation"
 else
   fail "behavioral: zero-match handling wrong (rc=$ZERO_RC out='$ZERO_OUT')"
@@ -306,7 +306,7 @@ rm -rf "$TMP_POS"
 TMP_MISS=$(mktemp -d)
 MISS_OUT=$(cd "$TMP_MISS" && run_result --latest 2>&1)
 MISS_RC=$?
-if echo "$MISS_OUT" | grep -q 'not yet created' && [ "$MISS_RC" -eq 2 ]; then
+if grep -q 'not yet created' <<<"$MISS_OUT" && [ "$MISS_RC" -eq 2 ]; then
   pass "behavioral: missing .codex-pro/ fails fast with producer creation remediation"
 else
   fail "behavioral: missing .codex-pro/ handling wrong (rc=$MISS_RC out='$MISS_OUT')"
@@ -335,7 +335,7 @@ printf -- '---\nskill: visual-xval\n---\n\n# Visual earlier\n' > "$TMP_VX/.codex
 printf -- '---\nskill: visual-xval\n---\n\n# Visual later\n' > "$TMP_VX/.codex-pro/visual-xval-20261007T130000Z.md"
 printf -- '---\ntarget: diff\n---\n\n# Review newest\n' > "$TMP_VX/.codex-pro/review-20261007T150000Z.md"
 VX_OUT=$(cd "$TMP_VX" && run_result --latest visual-xval)
-if echo "$VX_OUT" | grep -q '# Visual later'; then
+if grep -q '# Visual later' <<<"$VX_OUT"; then
   pass "behavioral: --latest visual-xval picks the newest visual-xval file (run directories ignored)"
 else
   fail "behavioral: --latest visual-xval wrong (out='$VX_OUT')"

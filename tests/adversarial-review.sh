@@ -349,6 +349,7 @@ fi
 
 # Equivalent of SKILL.md Step 1 collection logic for adversarial-review.
 # Mirrors the contract in plugins/codex-pro/skills/codex-adversarial-review/SKILL.md.
+# The skill pipes into `grep -q`, which is safe there because its blocks do not set pipefail; this script does (#31).
 collect_adv_review_target() {
   local per_file_cap=$((64 * 1024))
   local agg_cap=$((512 * 1024))
@@ -360,7 +361,7 @@ collect_adv_review_target() {
   local diff_rc=$?
   local target_marker="diff"
   local diff_body=""
-  if [ $diff_rc -eq 128 ] && echo "$diff_out" | grep -qE "unknown revision|ambiguous argument 'HEAD'"; then
+  if [ $diff_rc -eq 128 ] && grep -qE "unknown revision|ambiguous argument 'HEAD'" <<<"$diff_out"; then
     target_marker="diff (pre-first-commit)"
     diff_body=$( { git diff --cached 2>/dev/null; git diff 2>/dev/null; } )
   else
@@ -383,8 +384,8 @@ collect_adv_review_target() {
   while IFS= read -r f; do
     [ -z "$f" ] && continue
     [ ! -f "$f" ] && continue
-    local binary=0
-    if git check-attr binary "$f" 2>/dev/null | grep -q 'binary: set'; then
+    local binary=0 attr
+    if attr=$(git check-attr binary "$f" 2>/dev/null) && grep -q 'binary: set' <<<"$attr"; then
       binary=1
     elif python3 -c "import sys; sys.exit(0 if b'\x00' in open(sys.argv[1],'rb').read(8192) else 1)" "$f" 2>/dev/null; then
       binary=1
@@ -469,9 +470,9 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_adv_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "adv behavioral mixed: collect exit 0" || fail "adv behavioral mixed: exit non-zero"
-echo "$OUT" | grep -q '+modified line' && pass "adv behavioral mixed: tracked diff present" || fail "adv behavioral mixed: tracked diff missing"
-echo "$OUT" | grep -qE '### Untracked file: \.?/?untracked_normal\.txt' && pass "adv behavioral mixed: untracked heading present" || fail "adv behavioral mixed: untracked heading missing"
-echo "$OUT" | grep -q 'fresh content' && pass "adv behavioral mixed: untracked content injected" || fail "adv behavioral mixed: untracked content missing"
+grep -q '+modified line' <<<"$OUT" && pass "adv behavioral mixed: tracked diff present" || fail "adv behavioral mixed: tracked diff missing"
+grep -qE '### Untracked file: \.?/?untracked_normal\.txt' <<<"$OUT" && pass "adv behavioral mixed: untracked heading present" || fail "adv behavioral mixed: untracked heading missing"
+grep -q 'fresh content' <<<"$OUT" && pass "adv behavioral mixed: untracked content injected" || fail "adv behavioral mixed: untracked content missing"
 rm -rf "$TMP"
 
 # ── (l) Behavioral: binary ──
@@ -480,9 +481,9 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_adv_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "adv behavioral binary: collect exit 0" || fail "adv behavioral binary: exit non-zero"
-echo "$OUT" | grep -q '### Untracked binaries omitted' && pass "adv behavioral binary: omit section present" || fail "adv behavioral binary: omit section missing"
-echo "$OUT" | grep -q 'untracked_image.png' && pass "adv behavioral binary: png path listed" || fail "adv behavioral binary: png path missing"
-echo "$OUT" | grep -q 'binary data' && fail "adv behavioral binary: content injected (should be path-only)" || pass "adv behavioral binary: content NOT injected"
+grep -q '### Untracked binaries omitted' <<<"$OUT" && pass "adv behavioral binary: omit section present" || fail "adv behavioral binary: omit section missing"
+grep -q 'untracked_image.png' <<<"$OUT" && pass "adv behavioral binary: png path listed" || fail "adv behavioral binary: png path missing"
+grep -q 'binary data' <<<"$OUT" && fail "adv behavioral binary: content injected (should be path-only)" || pass "adv behavioral binary: content NOT injected"
 rm -rf "$TMP"
 
 # ── (m) Behavioral: oversize ──
@@ -491,7 +492,7 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_adv_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "adv behavioral oversize: collect exit 0" || fail "adv behavioral oversize: exit non-zero"
-echo "$OUT" | grep -q 'truncated at 64KB of 100000 bytes' && pass "adv behavioral oversize: truncation marker present" || fail "adv behavioral oversize: truncation marker missing"
+grep -q 'truncated at 64KB of 100000 bytes' <<<"$OUT" && pass "adv behavioral oversize: truncation marker present" || fail "adv behavioral oversize: truncation marker missing"
 rm -rf "$TMP"
 
 # ── (n) Behavioral: empty-repo ──
@@ -500,8 +501,8 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_adv_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "adv behavioral empty-repo: collect exit 0" || fail "adv behavioral empty-repo: exit non-zero (rc=$RC)"
-echo "$OUT" | grep -q 'target=diff (pre-first-commit)' && pass "adv behavioral empty-repo: target marker present" || fail "adv behavioral empty-repo: target marker missing"
-echo "$OUT" | grep -q 'fresh untracked' && pass "adv behavioral empty-repo: untracked content collected" || fail "adv behavioral empty-repo: untracked content missing"
+grep -q 'target=diff (pre-first-commit)' <<<"$OUT" && pass "adv behavioral empty-repo: target marker present" || fail "adv behavioral empty-repo: target marker missing"
+grep -q 'fresh untracked' <<<"$OUT" && pass "adv behavioral empty-repo: untracked content collected" || fail "adv behavioral empty-repo: untracked content missing"
 rm -rf "$TMP"
 
 # ── (o) Behavioral: all-empty (binary-only → target_invalid) ──

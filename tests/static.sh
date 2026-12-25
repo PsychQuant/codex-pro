@@ -72,7 +72,7 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
   # or YAML block list). Extract frontmatter (between the first two `---`
   # delimiters), then grep inside for "Bash".
   fm_block=$(awk '/^---$/{count++; next} count==1' "$skill_md")
-  if printf '%s\n' "$fm_block" | grep -q "Bash"; then
+  if grep -q "Bash" <<<"$fm_block"; then
     pass "SKILL.md '$skill_name' allowed-tools contains Bash"
   else
     fail "SKILL.md '$skill_name' allowed-tools missing Bash"
@@ -123,6 +123,117 @@ done
 # ── 4. Batch template pinned by sha256 ──────────────────────────
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
+
+# ── No check pipes into a quiet grep (#31) ───────────────────────
+# Under pipefail, `grep -q` ends at its first match and the writer gets SIGPIPE, so a match can read as "no match".
+# tests/lib/pipe_grep.py finds such pipes; the spec's table says which forms it knows (#43: the forms it does not).
+# A script that it cannot read to its end fails this section too: what was not looked at is not clean.
+pipe_grep() { python3 -I -B "$SCRIPT_DIR/lib/pipe_grep.py" "$1" 2>&1; }
+pipe_out=$(pipe_grep "$REPO_ROOT"); pipe_rc=$?
+case "$pipe_rc" in
+  0) pass "no check in tests/ pipes into a quiet grep" ;;
+  1) fail "a check in tests/ pipes into a quiet grep; write grep -q PATTERN <<<\"\$text\" instead:
+$pipe_out" ;;
+  *) fail "the scan for pipes into a quiet grep did not finish (exit $pipe_rc):
+$pipe_out" ;;
+esac
+
+pipe_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-pipe-grep.XXXXXX") || { echo "FATAL: no temporary directory for the scan of quiet greps" >&2; exit 1; }
+trap 'rm -rf -- "$pipe_root"' EXIT
+# The rows are read from the spec itself: from the change that holds them while it is open, then from the main spec.
+# spectra-scenario: tests / A pipe into a quiet grep fails the static layer / forms the scan knows
+pipe_spec=""
+for f in "$REPO_ROOT"/openspec/changes/*/specs/tests/spec.md "$REPO_ROOT/openspec/specs/tests/spec.md"; do
+  if grep -qF '##### Example: forms the scan knows' "$f" 2>/dev/null; then pipe_spec="$f"; break; fi
+done
+mkdir -p "$pipe_root/rows/tests"
+# pipe_rows <spec file> <directory>: write one script per row, print what the scan has to print for the caught ones.
+pipe_rows() {
+  python3 -I - "$1" "$2" <<'PIPE_ROWS'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+table = text.split("##### Example: forms the scan knows\n", 1)[1].lstrip("\n").split("\n\n", 1)[0].splitlines()
+rows = [re.fullmatch(r"\| `(.+)` \| (caught|not caught) \|", line) for line in table[2:]]
+if table[0] != "| Line of a test script | Result |" or None in rows \
+        or {row.group(2) for row in rows} != {"caught", "not caught"}:
+    sys.exit("the table of the spec cannot be read")
+for number, row in enumerate(rows, 1):
+    code = row.group(1).replace("\\|", "|")
+    with open("%s/row-%02d.sh" % (sys.argv[2], number), "w", encoding="utf-8") as script:
+        script.write(code + "\n")
+    if row.group(2) == "caught":
+        print("tests/row-%02d.sh:1: %s" % (number, code))
+PIPE_ROWS
+}
+pipe_want=$(pipe_rows "$pipe_spec" "$pipe_root/rows/tests"); pipe_rc=$?
+assert_eq 0 "$pipe_rc" "quiet grep scan: the table of the spec is readable"
+pipe_out=$(pipe_grep "$pipe_root/rows"); pipe_rc=$?
+if [ "$pipe_rc" -eq 1 ] && [ "$pipe_out" = "$pipe_want" ]; then
+  pass "quiet grep scan: every row marked caught is reported, and no row marked not caught"
+else
+  fail "quiet grep scan: every row marked caught is reported, and no row marked not caught (exit $pipe_rc; < expected, > reported):
+$(diff <(printf '%s\n' "$pipe_want") <(printf '%s\n' "$pipe_out"))"
+fi
+
+# spectra-scenario: tests / A pipe into a quiet grep fails the static layer / two pipes on one line
+mkdir -p "$pipe_root/two/tests/lib"
+printf '%s\n' ':' 'echo a | grep -q b && echo c | grep -q d' >"$pipe_root/two/tests/lib/two.sh"
+pipe_out=$(pipe_grep "$pipe_root/two"); pipe_rc=$?
+pipe_want='tests/lib/two.sh:2: echo a | grep -q b && echo c | grep -q d'
+assert_eq "1:$pipe_want
+$pipe_want" "$pipe_rc:$pipe_out" "quiet grep scan: two pipes on one line are two reports"
+
+# spectra-scenario: tests / A pipe into a quiet grep fails the static layer / text that is not code
+mkdir -p "$pipe_root/text/tests"
+cat >"$pipe_root/text/tests/text.sh" <<'PIPE_TEXT'
+x='first
+a | grep -q b'
+y="$(echo "it's" # a "quote"
+)
+a | grep -q b"
+z=$'it\'s | grep -q b' w="${x#'"'} | grep -q b" v="`echo "it's | grep -q b"`"
+cat <<'END' >/dev/null
+it's | grep -q b
+END
+echo a | grep -q b
+PIPE_TEXT
+pipe_out=$(pipe_grep "$pipe_root/text"); pipe_rc=$?
+assert_eq "1:tests/text.sh:10: echo a | grep -q b" "$pipe_rc:$pipe_out" \
+  "quiet grep scan: quoted text and a here-document are not code, and the code after them still is"
+
+# spectra-scenario: tests / A script that was not looked at fails the static layer / scripts the scan refuses
+pipe_refused() {   # pipe_refused <entry under tests/> <what the scan names>
+  pipe_out=$(pipe_grep "$pipe_root/refused"); pipe_rc=$?
+  assert_eq 2 "$pipe_rc" "quiet grep scan: exit 2 for tests/$1 ($2)"
+  assert_contains "$pipe_out" "tests/$1: $2" "quiet grep scan: and tests/$1 is named"
+  rm -f -- "$pipe_root/refused/tests/$1"
+}
+mkdir -p "$pipe_root/refused/tests"
+ln -s "$pipe_root/two/tests/lib/two.sh" "$pipe_root/refused/tests/link.sh"
+pipe_refused link.sh "not a regular file"
+ln -s "$pipe_root/two/tests/lib" "$pipe_root/refused/tests/link"
+pipe_refused link "not a regular file"
+printf 'echo \377\n' >"$pipe_root/refused/tests/bytes.sh"
+pipe_refused bytes.sh "UnicodeDecodeError"
+printf 'echo "open\n' >"$pipe_root/refused/tests/open.sh"
+pipe_refused open.sh "ends inside a quote"
+printf 'cat <<EOF\nno end\n' >"$pipe_root/refused/tests/here.sh"
+pipe_refused here.sh "ends inside a here-document"
+
+# What the rule is for: a text that is larger than a pipe holds. The old form's failures are printed and not asserted,
+# because they depend on the system's pipe and shell.
+# spectra-scenario: tests / The size of a text does not change a check / 256 KB behind the match
+if [[ -o pipefail ]]; then pass "pipefail is on in this script"; else fail "pipefail is on in this script"; fi
+pipe_text="match line
+$(python3 -I -c 'print("x" * 262144)')"
+pipe_right=0 pipe_old=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  if grep -q match <<<"$pipe_text"; then pipe_right=$((pipe_right + 1)); fi
+  if ! grep -q match <<<"$pipe_text"; then :; else pipe_right=$((pipe_right + 1)); fi
+  if echo "$pipe_text" | grep -q match; then :; else pipe_old=$((pipe_old + 1)); fi # pipe-grep: allowed (shows the old form)
+done 2>/dev/null
+assert_eq 40 "$pipe_right" "256 KB behind the match: every here-string check gives the right answer"
+printf '  - the same check as a pipe missed the match in %s of 20 runs on this system (not asserted)\n' "$pipe_old"
 
 # ── CI workflow (#60) ────────────────────────────────────────────
 # The workflow itself runs on GitHub. Here it is compared with the text that has the required properties, comments and

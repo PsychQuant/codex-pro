@@ -55,7 +55,7 @@ invoke_skill_via_claude_print() {
     # Only retry on Anthropic API server-side throttle. Other failures
     # (codex-call rate_limit, oauth_invalid, timeout, target_invalid) are
     # SKILL-internal fail-fast and are valid e2e results.
-    if echo "$INVOKE_OUTPUT" | grep -q 'Server is temporarily limiting requests'; then
+    if grep -q 'Server is temporarily limiting requests' <<<"$INVOKE_OUTPUT"; then
       if [ "$attempt" -lt 3 ]; then
         local backoff=$((30 * (1 << (attempt - 1))))   # 30s, 60s, 120s
         echo "  [rate limit] attempt $attempt — sleeping ${backoff}s before retry" >&2
