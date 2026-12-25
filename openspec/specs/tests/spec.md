@@ -29,6 +29,12 @@ The plugin SHALL provide an executable Bash test runner at `tests/run.sh` that, 
 - **THEN** the script runs only its own assertions
 - **AND** the script reports its own pass/fail summary and exit code
 
+#### Scenario: Some layers are named on the command line
+
+- **WHEN** a developer executes `bash tests/run.sh` with one or more layer names
+- **THEN** the runner runs only those layers, in the order given, and its summary and exit code cover only them
+- **AND** a name that is not a layer makes the runner exit with code 2 before any layer runs
+
 ---
 ### Requirement: Static layer enforces structural invariants
 
@@ -865,12 +871,12 @@ code:
 ---
 ### Requirement: Continuous integration runs the automated layers
 
-The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.yml` that runs `bash tests/run.sh` for every pull request and for every push to `main`, once on a standard GitHub-hosted Linux runner and once on a standard GitHub-hosted macOS runner. A failure on one system SHALL NOT cancel the run on the other. On macOS the workflow SHALL also run `bash tests/codex-runtime.sh --smoke`, also when the suite before it failed. The workflow SHALL give its token no permission beyond reading the repository contents, SHALL use no secret, SHALL NOT use the `pull_request_target` event, and SHALL NOT run `tests/e2e.sh` or any other command that calls Codex. `tests/static.sh` SHALL compare the file, without its comments and blank lines, with the text that has these properties, so that any other change to it fails too.
+The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.yml` for every pull request and for every push to `main`. It SHALL run `bash tests/run.sh` on a standard GitHub-hosted Linux runner. On a standard GitHub-hosted macOS runner it SHALL run what only a Mac can show: the layers `setup`, `codex-runtime`, `batch`, `review`, `rescue`, `adversarial-review`, `status`, `result`, `config`, `verified` and `visual-xval`, with the `bash` and the `python3` of the system, and `bash tests/codex-runtime.sh --smoke`, also when the layers before it failed. A failure on one system SHALL NOT cancel the run on the other. The workflow SHALL give its token no permission beyond reading the repository contents, SHALL use no secret, SHALL NOT use the `pull_request_target` event, and SHALL NOT run `tests/e2e.sh` or any other command that calls Codex. `tests/static.sh` SHALL compare the file, without its comments and blank lines, with the text that has these properties, so that any other change to it fails too.
 
 #### Scenario: A pull request gets both results
 
 - **WHEN** a commit is pushed to a pull request
-- **THEN** the workflow runs the suite on Linux and on macOS and reports one result for each
+- **THEN** the workflow runs every layer on Linux and the layers for macOS on macOS, and reports one result for each system
 
 #### Scenario: A weakened workflow fails the static layer
 
@@ -881,15 +887,17 @@ The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.
 
 | Change to a copy of the workflow | The check names |
 | -------------------------------- | --------------- |
-| the `macos-latest` entry is removed | `macos-latest` |
-| the `ubuntu-latest` entry is removed | `ubuntu-latest` |
+| the macOS job moves to Linux | `macos-latest` |
+| the Linux job moves to another runner | `ubuntu-latest` |
 | `pull_request:` becomes `pull_request_target:` | `pull_request` |
 | `contents: read` becomes `contents: write` | `contents: read` |
 | a step reads `secrets.TOKEN` | `secrets` |
 | a step runs `bash tests/e2e.sh` | `tests/e2e.sh` |
 | the step that runs `bash tests/run.sh` is removed | `tests/run.sh` |
+| a layer is taken off the macOS job | `visual-xval` |
+| the macOS job no longer uses the tools of the system | `PATH=/usr/bin` |
 | the smoke test step is removed | `--smoke` |
-| the step that runs the suite gets a condition | `if: runner.os == 'Linux'` |
+| a step gets a condition | `if: github.event_name == 'push'` |
 | the job may fail without a red result | `continue-on-error` |
 | an event gets a filter on paths | `paths` |
 | the file is missing | `missing` |

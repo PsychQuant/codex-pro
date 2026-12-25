@@ -90,6 +90,26 @@ run_fixture_case fatal-no-summary 17 "fatal layer without summary"
 run_fixture_case passing-summary-nonzero 23 "zero-failure summary followed by non-zero exit"
 run_fixture_case zero-no-summary 0 "zero-exit layer without summary"
 
+# Layer names on the command line pick from the list; a name that is not in it stops the run before any layer.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "ran good"' 'echo "good summary: 1 pass / 0 fail / 1 total"' \
+  > "$DISPATCHER_TEST_ROOT/good.sh"
+run_named() {
+  CODEX_PRO_RUN_FIXTURE_DIR="$DISPATCHER_TEST_ROOT" CODEX_PRO_RUN_FIXTURE_LAYERS="good fatal-no-summary" \
+    bash "$DISPATCHER" "$@" 2>&1
+}
+status=0; output=$(run_named good) || status=$?
+assert_eq 0 "$status" "a named layer decides the exit status alone"
+assert_contains "$output" "Layers:     1 pass / 0 fail" "only the named layer runs"
+for unknown in nope "" "good fatal-no-summary x"; do
+  status=0; output=$(run_named good "$unknown") || status=$?
+  assert_eq 2 "$status" "the unknown layer '$unknown' stops the run"
+  assert_contains "$output" "unknown layer: '$unknown'" "the message names the unknown layer '$unknown'"
+  case "$output" in
+    *"ran good"*) fail "no layer runs when '$unknown' is unknown" ;;
+    *) pass "no layer runs when '$unknown' is unknown" ;;
+  esac
+done
+
 if ! cleanup_dispatcher_test_root; then
   fail "dispatcher regression cleans only its validated temporary root"
 fi

@@ -115,22 +115,31 @@ concurrency:
   cancel-in-progress: true
 jobs:
   suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Show the tools the suite uses
-        run: bash --version | head -1; python3 --version; /usr/bin/python3 --version; git --version
+        run: bash --version | head -1; python3 --version; git --version
       - name: Layers 1 and 2
         run: bash tests/run.sh
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools of the system
+        run: /bin/bash --version | head -1; /usr/bin/python3 --version; /usr/bin/swift --version
+      - name: The layers that run what users run on macOS
+        run: >-
+          PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh
+          setup codex-runtime batch review rescue adversarial-review status result config verified visual-xval
       - name: Runtime smoke test (offline)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         run: bash tests/codex-runtime.sh --smoke
 YML
 # ci_check <file> : prints the lines that differ, "-" for a lost one and "+" for an added one
@@ -150,16 +159,18 @@ ci_broken() {
   assert_eq 1 "$ci_rc" "CI workflow: a copy that breaks '$1' is refused"
   assert_contains "$ci_out" "$1" "CI workflow: and the check names '$1'"
 }
-ci_broken "macos-latest" 's/, macos-latest\]/]/'
-ci_broken "ubuntu-latest" 's/\[ubuntu-latest, /[/'
+ci_broken "macos-latest" 's/^    runs-on: macos-latest$/    runs-on: ubuntu-latest/'
+ci_broken "ubuntu-latest" 's/^    runs-on: ubuntu-latest$/    runs-on: self-hosted/'
 ci_broken "pull_request" 's/^  pull_request:/  pull_request_target:/'
 ci_broken "contents: read" 's/^  contents: read/  contents: write/'
 ci_broken "secrets" 's/^( +)run: bash tests\/run\.sh$/\1run: TOKEN=${{ secrets.TOKEN }} bash tests\/run.sh/'
 ci_broken "tests/e2e.sh" 's/^( +)run: bash --version.*/\1run: bash tests\/e2e.sh/'
 ci_broken "tests/run.sh" '/run: bash tests\/run\.sh$/d'
+ci_broken "visual-xval" 's/ visual-xval$//'
+ci_broken "PATH=/usr/bin" 's/PATH=[^ ]+ //'
 ci_broken "--smoke" '/--smoke$/d'
-ci_broken "if: runner.os == 'Linux'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: runner.os == 'Linux' ; &/"
-ci_broken "continue-on-error" 's/^    timeout-minutes: 60$/    continue-on-error: true/'
+ci_broken "if: github.event_name == 'push'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: github.event_name == 'push'/"
+ci_broken "continue-on-error" 's/^    timeout-minutes: 30$/    continue-on-error: true/'
 ci_broken "paths" 's/^    branches: \[main\]$/    paths: ["plugins\/**"]/'
 ci_out=$(ci_check "$ci_root/none.yml" 2>&1); ci_rc=$?
 assert_eq 1 "$ci_rc" "CI workflow: a missing file is refused"

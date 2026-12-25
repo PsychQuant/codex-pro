@@ -1,7 +1,8 @@
 # tests.yml: the automated layers (tests/run.sh) for every pull request and every push to main (#60).
 #
-# Linux and macOS both run, because each shows what the other cannot: visual-xval's orchestrator cases need `sips` and
-# are skipped on Linux, and the runtime smoke test needs /usr/bin/swift.
+# Linux runs them all. The macOS job runs only what a Mac can show: the code that users run on macOS, with the bash 3.2
+# and the Python 3.9 of the system, visual-xval's cases that need `sips`, and the runtime smoke test that needs
+# /usr/bin/swift. The other layers read files of this repository and give the same result on Linux.
 #
 # No secret and no Codex sign-in is available here, and nothing in this file calls Codex. Layer 3 (tests/e2e.sh) does,
 # so it stays a manual step per release.
@@ -19,20 +20,29 @@ concurrency:
   cancel-in-progress: true
 jobs:
   suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Show the tools the suite uses
-        run: bash --version | head -1; python3 --version; /usr/bin/python3 --version; git --version
+        run: bash --version | head -1; python3 --version; git --version
       - name: Layers 1 and 2
         run: bash tests/run.sh
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools of the system
+        run: /bin/bash --version | head -1; /usr/bin/python3 --version; /usr/bin/swift --version
+      - name: The layers that run what users run on macOS
+        run: >-
+          PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh
+          setup codex-runtime batch review rescue adversarial-review status result config verified visual-xval
       - name: Runtime smoke test (offline)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         run: bash tests/codex-runtime.sh --smoke

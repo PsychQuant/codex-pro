@@ -6,5 +6,6 @@
 ## 2. Workflow
 
 - [x] 2.1 Requirement「Continuous integration runs the automated layers」：新增 `.github/workflows/tests.yml`。
-- [x] 2.2 `tests/static.sh` 把 workflow 去掉註解後與具備每一項性質的文字比對，並對十二種改壞的副本確認檢查會印出那一行。驗證：`bash tests/static.sh`。
-- [x] 2.3 CLAUDE.md 的 Tests 一節與 CHANGELOG 寫明 CI 跑什麼、不跑什麼。
+- [x] 2.2 `tests/static.sh` 把 workflow 去掉註解後與具備每一項性質的文字比對，並對十四種改壞的副本確認檢查會印出那一行。驗證：`bash tests/static.sh`。
+- [x] 2.3 Requirement「Test runner entry point」：`tests/run.sh` 接受 layer 名稱，macOS 的 job 只跑需要的那些。驗證：`bash tests/run-dispatcher.sh`。
+- [x] 2.4 CLAUDE.md 的 Tests 一節與 CHANGELOG 寫明 CI 跑什麼、不跑什麼。
