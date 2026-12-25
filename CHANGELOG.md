@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
+
+- `codex-setup` 的 Check 3（plugin manifest 自我檢查）改用 `plugin_root="${CLAUDE_PLUGIN_ROOT}"`。此前寫成帶預設值的 `${CLAUDE_PLUGIN_ROOT:-$(pwd)}`，Claude Code 載入 skill 時只替換一字不差的 `${CLAUDE_PLUGIN_ROOT}`，帶預設值的寫法原樣留下，執行時又沒有這個變數，所以檢查讀的是目前工作目錄：一般專案裡回報 `not_found`，在別的 plugin 的 repo 裡則回報那個 plugin。Codex 版本本來就不含這項檢查，產生的副本不變。
+- `tests/setup.sh` 從來源 SKILL.md 取出 Check 3 的程式區塊，檢查 `${CLAUDE_PLUGIN_ROOT}` 後面沒有預設值之類的運算子，並照 Claude Code 的方式替換後，在變數未設定、目前目錄另有一份 manifest 的情況下執行，確認讀到的是 plugin 自己的 manifest。另一項檢查確認來源 SKILL.md 只在程式區塊裡寫出這個變數，因為 Claude Code 連說明文字裡的也會替換成路徑。
+- Check 3 的 `python3` 改成 `python3 -I -B -`（PR #54 的審查第 1 項）。此前沒有這兩個旗標，Python 會先從目前工作目錄找模組，專案裡若有 `json.py`、`types.py` 或 `enum.py`，Check 3 就以結果表沒有涵蓋的 traceback 結束，還留下 `__pycache__`，違反 skill 不寫檔的承諾。這一行比 #53 早，但改成讀 plugin 自己的 manifest 之後，它在每個專案裡都會執行。`tests/setup.sh` 在放了這些檔案的專案目錄裡、並讓 `PYTHONPATH` 指向另一個放了同樣檔案的目錄，照 Claude Code 的方式執行 Check 3，確認讀到 plugin 的 manifest、沒有載入任何一個檔案、也沒有留下 `__pycache__` 或 `.pyc`。
+- `tests/setup.sh` 檢查 Check 3 的每一個 bash 區塊，不再只看第一個（第 2 項）：每個區塊都要是合法的 bash，整節之中這個變數只能以一字不差的寫法出現，帶 `:-` 之類運算子、沒有大括號、從環境變數讀取的寫法都會被抓到。內嵌的 Python（程式從標準輸入或指令列讀進來）都要在程式之前帶 `-I -B`，由新的 `tests/lib/inline_python.py` 逐個呼叫檢查：只放行已知安全的寫法，其他一律回報，所以 `python3 <<'PY'`、`python3 2>/dev/null <<'PY'`、旗標放在 `-` 後面、加了引號的 `"-"`、放在變數裡的旗標、`"$(command -v python3)" -c`、同一行的第二個呼叫、`python3.12`、`sh` 區塊都會被抓到；直譯器放在變數裡的呼叫看不到。另有十四個變造過的 SKILL.md 副本，確認檢查會回報它們，而且只為了預期的那個原因。
+- 程式區塊改由新的 `tests/lib/md_fences.py` 依 CommonMark 的規則讀取（第 3 項）：四個以上反引號的 fence 要遇到至少同樣長度、縮排不超過三格的結束行才結束，波浪號的 fence 也算 fence，區塊裡像標題的行（例如 shell 註解）不會結束一節。說明文字的檢查與 `skill_block` 都改用它，並以小型範例檔確認：四個反引號的 fence 裡包著三個反引號的區塊、後面再接一個區塊時，fence 之後的說明文字仍算說明文字；波浪號 fence 裡的變數不算說明文字。
+- SKILL.md 的說明改正（第 4 項）：會被替換的條件是一字不差的寫法，也就是錢字號加大括號、大括號裡只有變數名稱；大括號裡多了任何東西，或是沒有大括號，都會原樣留下。先前的說法只提到「不帶預設值」，而沒有大括號的寫法同樣不帶預設值，卻不會被替換。沒有被替換時讀到哪裡也分開寫明：有預設值的讀預設值指的目錄，沒有預設值的從檔案系統的根目錄找起。
+- `tests/setup.sh` 對 Check 3 的每一項測試都執行 SKILL.md 裡的那一份程式。此前測試裡另有一份複本，SKILL.md 改了什麼測試都看不到；唯讀檢查也沒有給 plugin 根目錄，每次都在找不到 manifest 時就結束。
+- Check 3 以 `-X utf8` 執行，讀 manifest 與印出路徑都用 UTF-8。此前在 Big5 之類的 locale 下，正常的 manifest 會被回報成格式錯誤，plugin 所在目錄的名稱不能用該編碼表示時則以 traceback 結束；加上 `-I` 之後，`PYTHONUTF8=1` 也救不了。
+- 沒有 `python3`，或它不能執行時（例如沒有安裝 Command Line Tools 的 macOS，`/usr/bin/python3` 只會要求安裝），Check 3 回報 `python_missing`（⚠），不再以結果表沒有涵蓋的訊息結束。
+
 Issue: [#24](https://github.com/PsychQuant/codex-pro/issues/24)
 
 - `tests/codex-plugin.sh` 不再呼叫 Codex 的 plugin-creator validator（Codex CLI 已不附帶，上游 `openai/skills` 的歷史裡也沒有這支腳本），改用 repo 自帶的 `tests/lib/codex_plugin_schema.py`。規則依上游 `skills/.system/plugin-creator/references/plugin-json-spec.md`，釘在 commit `e940b8a86138adf03972802b990a1dfc57fcbf09`，來源 commit 與檔案 sha256 記在檢查裡；文件沒描述的欄位一律失敗，檢查檔不存在時測試失敗、不跳過。67 個負向案例（58 個違規、9 個缺檔、讀不到或不是 JSON）與 2 個邊界正向案例（128 字的 prompt、含 prerelease 與 build 的版本）逐條釘住每一條規則；gate 的失敗是否計入結束碼由同一支測試直接檢查，spec 的案例表也由測試確認與案例清單一致。結束碼：0 通過、1 違規（非一般識別字的欄位名稱以 JSON 跳脫印出）、2 缺檔或不是嚴格的 UTF-8 JSON（含 NaN、Infinity、重複的 key、過深巢狀）、3 未預期的內部錯誤、64 用法錯誤。上游檔案所在的 skill 目錄是 Apache-2.0；這裡把規則寫成程式，不複製檔案。`openspec/specs/codex-native-plugin` 的 manifest requirement 也改成這個檢查，版本不再寫死。`bash tests/run.sh` 在乾淨的 `main` 上恢復全綠。
