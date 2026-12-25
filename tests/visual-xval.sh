@@ -4970,10 +4970,13 @@ fixture_pkg "$FIX" other none
 SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"; ask_in "$FIX" "$WORK/run9"
 assert_eq "0" "$RUN_STATUS" "a tree with no package marker falls back to the codex-call on PATH"
 assert_file "$WORK/mock.log" "and the request is sent through it"
+# The Python is the one the rest of this file runs, by its full path: the short PATH only hides codex-call. Left to that
+# PATH, macOS gives /usr/bin/python3, which can be 3.9, and xval.py then stops before it looks for a runtime (#58).
+XVAL_PYTHON=$(command -v python3)
 SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"
-RUN_OUT=$(HOME="$WORK/home" PATH="/usr/bin:/bin" python3 "$FIX/skills/codex-visual-xval/scripts/xval.py" ask --run "$WORK/run9" --round 1 2>&1)
+RUN_OUT=$(HOME="$WORK/home" PATH="/usr/bin:/bin" "$XVAL_PYTHON" "$FIX/skills/codex-visual-xval/scripts/xval.py" ask --run "$WORK/run9" --round 1 2>&1)
 assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "no bundled runtime and none on PATH is runtime_unavailable"
-assert_contains "$RUN_OUT" "nothing was sent" "and it says nothing was sent"
+assert_contains "$RUN_OUT" "none on PATH; run codex-setup; nothing was sent" "and it says that none is on PATH and nothing was sent"
 
 else
   skip "xval.py orchestrator, result file, input-handling and native-bundle cases" "they need macOS sips (found $(uname -s))"
