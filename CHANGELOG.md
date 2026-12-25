@@ -10,6 +10,12 @@ Issue: [#14](https://github.com/PsychQuant/codex-pro/issues/14)
 
 - `scripts/generate-codex-skills.sh` 刪掉前一版 inventory 有、這一版沒有的檔案之後，會沿該檔的路徑往上收回因此變空的目錄。此前整個 skill 從 manifest 退休時，`skills/<退休的 skill>/` 會留成空目錄，之後每一次 parity 測試都因為 skill 目錄多出一個而失敗。只用 `rmdir`：目錄裡還有別的檔案（包含使用者自己放的）就保留；`skills/`、`references/`、`bin/` 本身不刪；路徑上有 symlink 就不動。
 
+Issue: [#60](https://github.com/PsychQuant/codex-pro/issues/60)
+
+- 新增 `.github/workflows/tests.yml`：每個 PR 與每次 push 到 `main`，在 GitHub 標準的 Linux 與 macOS runner 上各跑一次 `bash tests/run.sh`；macOS 另跑離線的 `bash tests/codex-runtime.sh --smoke`。token 只能讀 repo，沒有 secret，不呼叫 Codex；`tests/e2e.sh` 仍是每次發版的手動步驟。`tests/static.sh` 檢查 workflow 的這些性質，並用改壞的副本確認檢查會抓到。
+- `codex-setup` 的 OAuth 檢查先試 `stat -c '%a'`，再試 `stat -f '%OLp'`。原本的順序在 GNU `stat` 上會先印出幾行檔案系統資訊，權限接在後面，所以 `tests/setup.sh` 在 Linux 上有一項固定失敗。macOS 上的結果不變。
+- `tests/verified.sh` 確認子程序在 process group 被殺掉後消失時，最多等 15 秒，不再只在 1 秒後看一次；此前在忙碌的機器上偶爾失敗。
+
 Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。

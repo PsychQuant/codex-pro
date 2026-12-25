@@ -1,0 +1,38 @@
+# tests.yml: the automated layers (tests/run.sh) for every pull request and every push to main (#60).
+#
+# Linux and macOS both run, because each shows what the other cannot: visual-xval's orchestrator cases need `sips` and
+# are skipped on Linux, and the runtime smoke test needs /usr/bin/swift.
+#
+# No secret and no Codex sign-in is available here, and nothing in this file calls Codex. Layer 3 (tests/e2e.sh) does,
+# so it stays a manual step per release.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+# A new commit of a pull request replaces the run of the older one; runs on main are never cancelled.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools the suite uses
+        run: bash --version | head -1; python3 --version; /usr/bin/python3 --version; git --version
+      - name: Layers 1 and 2
+        run: bash tests/run.sh
+      - name: Runtime smoke test (offline)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: bash tests/codex-runtime.sh --smoke

@@ -33,7 +33,7 @@ allowed-tools:
 
 ```bash
 if [ -r "$HOME/.codex/auth.json" ]; then
-  mode=$(stat -f '%OLp' "$HOME/.codex/auth.json" 2>/dev/null || stat -c '%a' "$HOME/.codex/auth.json" 2>/dev/null)
+  mode=$(stat -c '%a' "$HOME/.codex/auth.json" 2>/dev/null || stat -f '%OLp' "$HOME/.codex/auth.json" 2>/dev/null)
   echo "readable mode=$mode"
 elif [ -e "$HOME/.codex/auth.json" ]; then
   echo "exists_but_not_readable"

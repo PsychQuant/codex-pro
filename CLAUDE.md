@@ -270,6 +270,8 @@ Future skill design：先決定 category 再寫 SKILL.md、prevent 散亂的 ski
 bash tests/run.sh
 ```
 
+GitHub Actions（`.github/workflows/tests.yml`，#60）在每個 PR 與每次 push 到 `main` 時，於標準的 Linux 與 macOS runner 上各跑一次這條命令；macOS 另跑離線的 `bash tests/codex-runtime.sh --smoke`。它沒有 secret、不呼叫 Codex，所以 Layer 3 仍是每次發版的手動步驟。workflow 該有的性質由 `tests/static.sh` 檢查。
+
 跑完顯示 aggregate「N pass / N fail / N total」與 layer-level pass/fail count、exit 0 表全綠。詳見 [openspec/specs/tests/spec.md](openspec/specs/tests/spec.md)。
 
 ## References

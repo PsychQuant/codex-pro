@@ -124,7 +124,7 @@ assert_nonzero_status() {
 }
 
 file_mode() {
-  stat -f '%OLp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%OLp' "$1" 2>/dev/null   # GNU first: GNU stat reads -f as "file system" (#60)
 }
 
 assert_runtime_fingerprint() {

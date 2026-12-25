@@ -94,6 +94,36 @@ done
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 
+# ── CI workflow (#60) ────────────────────────────────────────────
+# The workflow itself runs on GitHub; here its required properties are checked, and each is shown to be checked by
+# breaking it in a copy.
+# spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
+ci_workflow="$REPO_ROOT/.github/workflows/tests.yml"
+ci_check() { python3 -I -B "$SCRIPT_DIR/lib/ci_workflow.py" "$1"; }
+ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
+assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: every required property holds"
+ci_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-ci.XXXXXX")
+# ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names the property
+ci_broken() {
+  sed -E "$2" "$ci_workflow" > "$ci_root/tests.yml"
+  if cmp -s "$ci_workflow" "$ci_root/tests.yml"; then fail "CI workflow: the change for '$1' changed nothing"; return; fi
+  ci_out=$(ci_check "$ci_root/tests.yml" 2>&1); ci_rc=$?
+  assert_eq 1 "$ci_rc" "CI workflow: a copy that breaks '$1' is refused"
+  assert_contains "$ci_out" "$1" "CI workflow: and the check names '$1'"
+}
+ci_broken "macos-latest" 's/, macos-latest\]/]/'
+ci_broken "ubuntu-latest" 's/\[ubuntu-latest, /[/'
+ci_broken "pull_request" 's/^  pull_request:/  pull_request_target:/'
+ci_broken "contents: read" 's/^  contents: read/  contents: write/'
+ci_broken "secrets" 's/^( +)run: bash tests\/run\.sh$/\1run: TOKEN=${{ secrets.TOKEN }} bash tests\/run.sh/'
+ci_broken "tests/e2e.sh" 's/^( +)run: bash --version.*/\1run: bash tests\/e2e.sh/'
+ci_broken "tests/run.sh" '/run: bash tests\/run\.sh$/d'
+ci_broken "--smoke" '/--smoke$/d'
+ci_out=$(ci_check "$ci_root/none.yml" 2>&1); ci_rc=$?
+assert_eq 1 "$ci_rc" "CI workflow: a missing file is refused"
+assert_contains "$ci_out" "missing" "CI workflow: and the check says that it is missing"
+rm -rf -- "$ci_root"
+
 # ── Model names outside the role registry (#22) ─────────────────
 # roles.yaml is the one place that names a model. Every other name in a tracked file must be
 # on the allow-list (tests/model-literals.allow.json): either a copy of the default role's
