@@ -90,6 +90,7 @@ run_fixture_case fatal-no-summary 17 "fatal layer without summary"
 run_fixture_case passing-summary-nonzero 23 "zero-failure summary followed by non-zero exit"
 run_fixture_case zero-no-summary 0 "zero-exit layer without summary"
 
+# spectra-scenario: tests / Some layers are named on the command line
 # Layer names on the command line pick from the list; a name that is not in it stops the run before any layer.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "ran good"' 'echo "good summary: 1 pass / 0 fail / 1 total"' \
   > "$DISPATCHER_TEST_ROOT/good.sh"
