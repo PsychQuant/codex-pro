@@ -22,6 +22,15 @@ Issue: [#14](https://github.com/PsychQuant/codex-pro/issues/14)
 
 - `scripts/generate-codex-skills.sh` 刪掉前一版 inventory 有、這一版沒有的檔案之後，會沿該檔的路徑往上收回因此變空的目錄。此前整個 skill 從 manifest 退休時，`skills/<退休的 skill>/` 會留成空目錄，之後每一次 parity 測試都因為 skill 目錄多出一個而失敗。只用 `rmdir`：目錄裡還有別的檔案（包含使用者自己放的）就保留；`skills/`、`references/`、`bin/` 本身不刪；路徑上有 symlink 就不動。
 
+Issue: [#60](https://github.com/PsychQuant/codex-pro/issues/60)
+
+- 新增 `.github/workflows/tests.yml`：每個 PR 與每次 push 到 `main`，在 GitHub 標準的 Linux runner 上跑 `bash tests/run.sh`；標準的 macOS runner 只跑非 Mac 不可的部分：使用者會在 macOS 上執行的那些 layer，以及各有一項檢查需要系統 bash 或 Python 的 `static` 與 `codex-plugin`（用系統內建的 bash 3.2 與 Python 3.9；`visual-xval` 需要 3.10，用 runner 自己的 Python），以及離線的 `bash tests/codex-runtime.sh --smoke`。為此 `bash tests/run.sh <layer>...` 可以只跑指定的 layer。token 只能讀 repo，沒有 secret，不呼叫 Codex；`tests/e2e.sh` 仍是每次發版的手動步驟。`tests/static.sh` 把 workflow 去掉註解後，與具備這些性質的文字逐行比對，並用改壞的副本確認檢查會抓到。
+- `codex-setup` 的 OAuth 檢查先試 `stat -c '%a'`，再試 `stat -f '%OLp'`。原本的順序在 GNU `stat` 上會先印出幾行檔案系統資訊，權限接在後面，所以 `tests/setup.sh` 在 Linux 上有一項固定失敗。macOS 上的結果不變。
+- `tests/verified.sh` 確認子程序在 process group 被殺掉後消失時，最多等 15 秒，不再只在 1 秒後看一次；此前在忙碌的機器上偶爾失敗。
+- `tests/codex-plugin.sh`、`tests/codex-runtime.sh`、`tests/visual-xval.sh` 現在 macOS 內建的 bash 3.2 也讀得懂。此前 `$( )` 裡的 here-document 有落單的引號或反引號，bash 3.2 會在那裡以語法錯誤中止，後面的測試都沒有執行。macOS 的 job 也跑 `static`，用系統的 bash 對每一支腳本做 `bash -n`。
+- `tests/codex-plugin.sh` 的「過深巢狀」案例在每個 Python 與每台機器上結果相同。Python 3.14 的 JSON 解析器依 stack 大小決定深度上限，GitHub 的 Linux runner 讀得完原本的十萬層；案例改成一百萬層，並把 stack 設成 8 MB；macOS 上有些 Python 固定用 16 MB，一百萬層同樣放不下。
+- `tests/codex-runtime.sh` 的「啟動失敗時不編造 run id」檢查現在會執行。它呼叫的 `refute_contains` 此前只在 `tests/visual-xval.sh` 裡有定義，現在移到 `tests/lib/assert.sh`。
+
 Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。

@@ -2248,7 +2248,6 @@ assert_eq "rate_limit" "$(json_get "$(cat "$WORK/run9n/error.json")" 'd["error"]
 
 # Round 9 (A1–A3, B1, B5): the result file carries no text from outside xval, shows only the records the
 # ledger verifies, writes each frontmatter field in its own form, and its last resort is fixed text.
-refute_contains() { case "$1" in *"$2"*) fail "$3" ;; *) pass "$3" ;; esac; }
 result9() {   # result9 <run> — write <run>_result.md from inside $WORK/project
   ( cd "$WORK/project" && HOME="$WORK/home" python3 "$SCRIPTS/xval.py" result --run "$1" --out "$1_result.md" >/dev/null 2>&1 )
 }
@@ -2956,7 +2955,7 @@ def start(*a, **k):
 xval.runtime = lambda r: stub
 xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
-try:   # main() prints its own answer first; the last line is this probe's
+try:   # main() prints its own answer first; the last line comes from this probe
     xval.main(["ask", "--run", run, "--round", "1"])
 except SystemExit:
     pass
@@ -3319,7 +3318,7 @@ def scan(source, skip_fn=None):
         target = None
         if isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and f.func.id == "getattr" and len(f.args) >= 2 \
                 and isinstance(f.args[0], ast.Name) and names.get(f.args[0].id, (None,))[0] in WRITES:
-            found.append(node.lineno)   # getattr(os, "remove")(...): a module's attribute by its name
+            found.append(node.lineno)   # getattr(os, "remove")(...): an attribute of a module, by its name
             continue
         if isinstance(f, ast.Name):
             target = names.get(f.id, ("builtins", f.id) if f.id == "open" else None)
@@ -3673,7 +3672,7 @@ xval.runtime = lambda r: stub
 xval.resolve_runtime = lambda: stub
 original = run_files.enter
 calls = []
-def enter(*a, **k):   # the ledger cannot take the request's commit once, then works again
+def enter(*a, **k):   # the ledger cannot take the commit of the request once, then works again
     calls.append(1)
     if len(calls) == 1:
         raise OSError(28, "No space left on device")
@@ -4972,7 +4971,8 @@ assert_eq "0" "$RUN_STATUS" "a tree with no package marker falls back to the cod
 assert_file "$WORK/mock.log" "and the request is sent through it"
 # The Python is the one the rest of this file runs, by its full path: the short PATH only hides codex-call. Left to that
 # PATH, macOS gives /usr/bin/python3, which can be 3.9, and xval.py then stops before it looks for a runtime (#58).
-XVAL_PYTHON=$(command -v python3)
+# sys.executable and not command -v: the latter can be a version manager's shim, which looks for Python again in PATH.
+XVAL_PYTHON=$(python3 -c 'import sys; print(sys.executable)')
 SEQ= new_run "$WORK/run9"; rm -f "$WORK/mock.log"
 RUN_OUT=$(HOME="$WORK/home" PATH="/usr/bin:/bin" "$XVAL_PYTHON" "$FIX/skills/codex-visual-xval/scripts/xval.py" ask --run "$WORK/run9" --round 1 2>&1)
 assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "no bundled runtime and none on PATH is runtime_unavailable"

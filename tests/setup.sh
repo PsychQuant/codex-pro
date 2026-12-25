@@ -62,8 +62,8 @@ trap 'exit 130' HUP INT TERM
 oauth_check() {
   if [ -r "$HOME/.codex/auth.json" ]; then
     local mode
-    mode=$(stat -f '%OLp' "$HOME/.codex/auth.json" 2>/dev/null \
-        || stat -c '%a' "$HOME/.codex/auth.json" 2>/dev/null)
+    mode=$(stat -c '%a' "$HOME/.codex/auth.json" 2>/dev/null \
+        || stat -f '%OLp' "$HOME/.codex/auth.json" 2>/dev/null)
     echo "readable mode=$mode"
   elif [ -e "$HOME/.codex/auth.json" ]; then
     echo "exists_but_not_readable"
@@ -145,6 +145,16 @@ printf '{"fake":"token"}\n' > "$fake_home/.codex/auth.json"
 chmod 600 "$fake_home/.codex/auth.json"
 out=$(HOME="$fake_home" bash -c 'oauth_check')
 assert_contains "$out" "readable mode=600" "OAuth check reports readable mode=600 for fake token"
+
+# The same through the shipped block, not the copy above: the mode is the whole answer, on macOS and on Linux (#60).
+# spectra-scenario: setup / The mode is reported alone / GNU and BSD stat
+oauth_block=$(skill_block "$REPO_ROOT/plugins/codex-pro/skills/codex-setup/SKILL.md" "### Check 1: OAuth token" 1)
+for oauth_mode in 600 644; do
+  chmod "$oauth_mode" "$fake_home/.codex/auth.json"
+  out=$(HOME="$fake_home" bash -c "$oauth_block" 2>&1)
+  assert_eq "readable mode=$oauth_mode" "$out" "the shipped OAuth check prints only the mode of a $oauth_mode token file"
+done
+chmod 600 "$fake_home/.codex/auth.json"
 
 # ── Check 2 of the Claude Code skill: the bundled runtime (#15) ──
 # The block is taken from the source SKILL.md and run against fixture plugins.
