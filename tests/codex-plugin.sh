@@ -948,7 +948,9 @@ elif case == "plugin-duplicate-key":
     plugin_path.write_text('{"name": "Bad Name", "name": "codex-pro"}', encoding="utf-8")
     sys.exit(0)
 elif case == "plugin-deep-nesting":
-    plugin_path.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    # Python 3.14 bounds the parser by the stack size, not by a fixed depth: with a 16 MB stack it
+    # reads 100000 levels. A million levels do not fit the 8 MB the case runs with (#60).
+    plugin_path.write_text("[" * 1000000 + "]" * 1000000, encoding="utf-8")
     sys.exit(0)
 elif case == "plugin-not-object":
     plugin_path.write_text("[]", encoding="utf-8")
@@ -1000,7 +1002,8 @@ PY_MUTATE
     fi
     schema_cases_ran=$((schema_cases_ran + 1))
     case_out_file="$case_root.out"
-    python3 -I "$SCHEMA_CHECK" "$case_root" >"$case_out_file" 2>&1 </dev/null
+    # The stack is the same size on every machine, so plugin-deep-nesting gives the same result.
+    ( ulimit -S -s 8192 2>/dev/null; exec python3 -I "$SCHEMA_CHECK" "$case_root" ) >"$case_out_file" 2>&1 </dev/null
     case_exit=$?
     case_output=$(cat "$case_out_file")
     case_absent=$(absent_for "$case_name")
