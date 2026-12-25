@@ -100,7 +100,7 @@ assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matche
 # To change the workflow, change this text too, with the requirement at hand (openspec/specs/tests, "Continuous
 # integration runs the automated layers").
 ci_workflow="$REPO_ROOT/.github/workflows/tests.yml"
-ci_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-ci.XXXXXX")
+ci_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-ci.XXXXXX") || { echo "FATAL: no temporary directory for the workflow check" >&2; exit 1; }
 cat >"$ci_root/expected.yml" <<'YML'
 name: tests
 on:
@@ -135,9 +135,7 @@ jobs:
       - name: Show the tools of the system
         run: /bin/bash --version | head -1; /usr/bin/python3 --version; python3 --version; /usr/bin/swift --version
       - name: The layers that run what users run on macOS
-        run: >-
-          PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh
-          static setup codex-runtime batch review rescue adversarial-review status result config verified
+        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static setup codex-runtime batch review rescue adversarial-review status result config verified
       - name: visual-xval with the Python of the runner (it needs 3.10)
         if: ${{ !cancelled() }}
         run: bash tests/run.sh visual-xval
@@ -153,6 +151,9 @@ ci_check() {
 }
 ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
 assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: it is the text with every required property"
+# A "#" line inside a command of several lines ("run: |", "run: >-") belongs to the command: it can switch the command
+# off, and ci_check would take it for a comment. So every command stands on one line.
+assert_eq "" "$(grep -nE '[|>][-+0-9]*$' "$ci_root/expected.yml")" "CI workflow: no command spans several lines"
 # spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
 # ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names it
 ci_broken() {

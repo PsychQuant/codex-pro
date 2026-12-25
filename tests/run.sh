@@ -69,10 +69,9 @@ fi
 # Names on the command line pick some of the layers, in the order given (the macOS job of the CI workflow does).
 if [ "$#" -gt 0 ]; then
   for layer in "$@"; do
-    case " ${RUN_LAYERS[*]} " in
-      *" $layer "*) ;;
-      *) echo "FATAL: unknown layer: '$layer' (known: ${RUN_LAYERS[*]})" >&2; exit 2 ;;
-    esac
+    known=no
+    for name in "${RUN_LAYERS[@]}"; do [ "$name" != "$layer" ] || known=yes; done
+    [ "$known" = yes ] || { echo "FATAL: unknown layer: '$layer' (known: ${RUN_LAYERS[*]})" >&2; exit 2; }
   done
   RUN_LAYERS=("$@")
 fi

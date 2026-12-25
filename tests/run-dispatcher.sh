@@ -101,7 +101,7 @@ run_named() {
 status=0; output=$(run_named good) || status=$?
 assert_eq 0 "$status" "a named layer decides the exit status alone"
 assert_contains "$output" "Layers:     1 pass / 0 fail" "only the named layer runs"
-for unknown in nope "" "good fatal-no-summary x"; do
+for unknown in nope "" "good fatal-no-summary" "good fatal-no-summary x"; do
   status=0; output=$(run_named good "$unknown") || status=$?
   assert_eq 2 "$status" "the unknown layer '$unknown' stops the run"
   assert_contains "$output" "unknown layer: '$unknown'" "the message names the unknown layer '$unknown'"
