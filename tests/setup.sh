@@ -141,7 +141,7 @@ manifest_self_check() {
 import json, sys
 path = sys.argv[1]
 try:
-    d = json.load(open(path))
+    d = json.load(open(path, encoding="utf-8"))
     print(f"ok name={d.get('name','?')} version={d.get('version','?')} path={path}")
 except json.JSONDecodeError as e:
     print(f"parse_error: line {e.lineno} col {e.colno}: {e.msg} (path={path})")
@@ -381,6 +381,9 @@ fi
 check3_block="$SETUP_TEST_ROOT/claude-check3.sh"
 skill_block "$source_setup" "$check3_heading" 1 >"$check3_block"
 assert_contains "$(cat "$check3_block")" 'plugin_root="${CLAUDE_PLUGIN_ROOT}"' "source setup Check 3 takes the plugin root from \${CLAUDE_PLUGIN_ROOT}"
+# The manifest is UTF-8 whatever the locale is, and -I ignores PYTHONUTF8. A machine need not have
+# a locale with another encoding, so the block itself is checked.
+assert_contains "$(cat "$check3_block")" 'open(path, encoding="utf-8")' "source setup Check 3 reads the manifest as UTF-8"
 
 # The scan reads every block, not only the first: a second block with an old form
 # of the variable or with Python that reads the project's modules is reported, and
@@ -516,7 +519,7 @@ out=$(cd "$check3_planted" && env -u CLAUDE_PLUGIN_ROOT PYTHONPATH="$check3_pypa
 assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_plugin/.claude-plugin/plugin.json" \
   "Check 3 does not load modules from the project directory or PYTHONPATH"
 case "$out" in
-  *planted*) fail "Check 3 imports none of the planted modules ($out)" ;;
+  *"module was imported"*) fail "Check 3 imports none of the planted modules ($out)" ;;
   *) pass "Check 3 imports none of the planted modules" ;;
 esac
 leftover=$(find "$check3_planted" "$check3_pypath" "$check3_project" "$check3_empty" -name '__pycache__' -o -name '*.pyc' 2>/dev/null)

@@ -11,6 +11,7 @@ Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
 - 程式區塊改由新的 `tests/lib/md_fences.py` 依 CommonMark 的規則讀取（第 3 項）：四個以上反引號的 fence 要遇到至少同樣長度、縮排不超過三格的結束行才結束，波浪號的 fence 也算 fence，區塊裡像標題的行（例如 shell 註解）不會結束一節。說明文字的檢查與 `skill_block` 都改用它，並以兩份小型範例檔確認：四個反引號的 fence 裡包著三個反引號的區塊、後面再接一個區塊時，fence 之後的說明文字仍算說明文字；波浪號 fence 裡的變數不算說明文字。
 - SKILL.md 的說明改正（第 4 項）：會被替換的條件是一字不差的寫法，也就是錢字號加大括號、大括號裡只有變數名稱；大括號裡多了任何東西，或是沒有大括號，都會原樣留下。先前的說法只提到「不帶預設值」，而沒有大括號的寫法同樣不帶預設值，卻不會被替換。沒有被替換時讀到哪裡也分開寫明：有預設值的讀預設值指的目錄，沒有預設值的從檔案系統的根目錄找起。
 - `tests/setup.sh` 的唯讀檢查現在真的執行到 Check 3 的 Python 部分：此前沒有給 plugin 根目錄，每次都在找不到 manifest 時就結束。
+- Check 3 一律以 UTF-8 讀 manifest。此前在 Big5 之類的 locale 下，正常的 manifest 會被回報成格式錯誤；加上 `-I` 之後，`PYTHONUTF8=1` 也救不了。
 
 Issue: [#24](https://github.com/PsychQuant/codex-pro/issues/24)
 
