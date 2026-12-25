@@ -129,29 +129,8 @@ codex_runtime_check() {
   fi
 }
 
-# ── Check 3: plugin manifest self-check ──────────────────────────
-manifest_self_check() {
-  local plugin_root="${CLAUDE_PLUGIN_ROOT}"
-  local manifest="$plugin_root/.claude-plugin/plugin.json"
-  if [ ! -r "$manifest" ]; then
-    echo "not_found path=$manifest"
-    return
-  fi
-  python3 -I -B -X utf8 - "$manifest" <<'PY'
-import json, sys
-path = sys.argv[1]
-try:
-    d = json.load(open(path, encoding="utf-8"))
-    print(f"ok name={d.get('name','?')} version={d.get('version','?')} path={path}")
-except json.JSONDecodeError as e:
-    print(f"parse_error: line {e.lineno} col {e.colno}: {e.msg} (path={path})")
-except Exception as e:
-    print(f"parse_error: {type(e).__name__}: {e} (path={path})")
-PY
-}
-
 # Export functions so they survive into subshell wrappers
-export -f oauth_check codex_runtime_check manifest_self_check
+export -f oauth_check codex_runtime_check
 
 # ── Tests ────────────────────────────────────────────────────────
 
@@ -291,28 +270,6 @@ assert_eq "image ok" "$out" "a PATH codex-call whose help lists --image is ok"
 printf '#!/bin/sh\necho "usage: codex-call --output FILE"\nexit 1\n' >"$vx_bin/codex-call"
 out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
 assert_eq "image unsupported" "$out" "a PATH codex-call without --image is reported as unsupported"
-
-# Manifest self-check with valid manifest
-out=$(with_fake_plugin_root '
-  printf "{\"name\":\"fake\",\"version\":\"0.1\"}\n" > "$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
-  manifest_self_check
-')
-assert_contains "$out" "ok name=fake" "manifest_self_check reports ok for valid manifest"
-
-# Manifest self-check with corrupted JSON
-out=$(with_fake_plugin_root '
-  printf "{ this is not valid json\n" > "$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
-  manifest_self_check
-')
-assert_contains "$out" "parse_error" "manifest_self_check reports parse_error for corrupted JSON"
-assert_contains "$out" "line " "parse_error message includes line number"
-
-# Manifest self-check with missing manifest file
-out=$(with_fake_plugin_root '
-  # leave .claude-plugin/ empty — no plugin.json
-  manifest_self_check
-')
-assert_contains "$out" "not_found path=" "manifest_self_check reports not_found when manifest absent"
 
 # ── Check 3 of the Claude Code skill: where the manifest is read (#53) ──
 # Claude Code replaces only the exact text ${CLAUDE_PLUGIN_ROOT} (braces with the
@@ -488,24 +445,32 @@ assert_eq "1" "$(prose_plugin_root_count "$indent_fixture")" \
 assert_eq "unreadable" "$(prose_plugin_root_count "$SETUP_TEST_ROOT/no-such-file.md" 2>/dev/null)" \
   "the prose scan says so when it cannot read the file"
 
+# check3_run <plugin root> — every bash block of the shipped Check 3 the way Claude Code runs it: the exact form is
+# replaced, the shell has no such variable, and the current directory is the caller's.
+check3_run() {
+  local i
+  for ((i = 1; i <= check3_count; i++)); do
+    skill_block "$source_setup" "$check3_heading" "$i" |
+      python3 -I -B -X utf8 -c 'import sys; sys.stdout.write(sys.stdin.read().replace("${CLAUDE_PLUGIN_ROOT}", sys.argv[1]))' "$1" \
+        >"$SETUP_TEST_ROOT/claude-check3-loaded.sh"
+    env -u CLAUDE_PLUGIN_ROOT bash "$SETUP_TEST_ROOT/claude-check3-loaded.sh" 2>&1
+  done
+}
 check3_plugin="$SETUP_TEST_ROOT/check3 plugin"
 check3_project="$SETUP_TEST_ROOT/check3 project"
-mkdir -p "$check3_plugin/.claude-plugin" "$check3_project/.claude-plugin"
-printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_plugin/.claude-plugin/plugin.json"
-printf '{"name":"another-plugin","version":"0.0.1"}\n' >"$check3_project/.claude-plugin/plugin.json"
-check3_loaded="$SETUP_TEST_ROOT/claude-check3-loaded.sh"
-python3 -I -B - "$check3_block" "$check3_plugin" >"$check3_loaded" <<'PY_LOAD'
-import sys
-text = open(sys.argv[1], encoding="utf-8").read()
-sys.stdout.write(text.replace("${CLAUDE_PLUGIN_ROOT}", sys.argv[2]))
-PY_LOAD
-out=$(cd "$check3_project" && env -u CLAUDE_PLUGIN_ROOT bash "$check3_loaded" 2>&1)
-assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_plugin/.claude-plugin/plugin.json" \
-  "Check 3 as Claude Code loads it reads the running plugin's manifest, not the current directory's"
 check3_empty="$SETUP_TEST_ROOT/check3 empty project"
-mkdir -p "$check3_empty"
-out=$(cd "$check3_empty" && env -u CLAUDE_PLUGIN_ROOT bash "$check3_loaded" 2>&1)
-assert_contains "$out" "ok name=codex-pro version=9.9.9" \
+check3_manifest="$check3_plugin/.claude-plugin/plugin.json"
+mkdir -p "$check3_plugin/.claude-plugin" "$check3_project/.claude-plugin" "$check3_empty"
+printf '{"name":"another-plugin","version":"0.0.1"}\n' >"$check3_project/.claude-plugin/plugin.json"
+assert_eq "not_found path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
+  "Check 3 reports not_found for a plugin without a manifest, whatever the current directory holds"
+printf '{ this is not valid json\n' >"$check3_manifest"
+out=$(cd "$check3_project" && check3_run "$check3_plugin")
+assert_contains "$out" "parse_error: line 1 col " "Check 3 reports parse_error with the line for a manifest that is not JSON"
+printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_manifest"
+assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
+  "Check 3 as Claude Code loads it reads the running plugin's manifest, not the current directory's"
+assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin")" \
   "Check 3 as Claude Code loads it finds the manifest from a project without one"
 
 # A project that holds modules named like the standard library ones the check
@@ -519,8 +484,8 @@ for module in json types enum re codecs; do
   printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_planted/$module.py"
   printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_pypath/$module.py"
 done
-out=$(cd "$check3_planted" && env -u CLAUDE_PLUGIN_ROOT PYTHONPATH="$check3_pypath" bash "$check3_loaded" 2>&1)
-assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_plugin/.claude-plugin/plugin.json" \
+out=$(cd "$check3_planted" && PYTHONPATH="$check3_pypath" check3_run "$check3_plugin")
+assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_manifest" \
   "Check 3 does not load modules from the project directory or PYTHONPATH"
 case "$out" in
   *"module was imported"*) fail "Check 3 imports none of the planted modules ($out)" ;;
@@ -816,8 +781,8 @@ chmod +x "$readonly_home/.codex-pro/sam-env/bin/python"
 
 home_snapshot "$readonly_home" > "$readonly_before"
 readonly_oauth=$(HOME="$readonly_home" bash -c 'oauth_check')
-readonly_manifest=$(HOME="$readonly_home" CLAUDE_PLUGIN_ROOT="$REPO_ROOT/plugins/codex-pro" bash -c 'manifest_self_check')
-# The runtime check and the visual-xval check are the skill's own blocks. The seeded home also
+readonly_manifest=$(cd "$readonly_home" && HOME="$readonly_home" check3_run "$REPO_ROOT/plugins/codex-pro")
+# The manifest check, the runtime check and the visual-xval check are the skill's own blocks. The seeded home also
 # holds a SAM environment, so the "installed" branch is the one that runs.
 HOME="$readonly_home" SKILL_DIR="$claude_root/skills/codex-setup" bash "$claude_block" >/dev/null 2>&1
 HOME="$readonly_home" bash "$vx_block" >/dev/null 2>&1

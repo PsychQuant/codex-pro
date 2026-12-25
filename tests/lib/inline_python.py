@@ -10,7 +10,7 @@ Usage: inline_python.py FILE...
 A Markdown file is read outside its fenced blocks too, except blocks marked as another language than a shell; every
 other file is read as shell. A comment line is not read. Prints `FILE:LINE: COMMAND` for each call that is neither of
 the safe forms below, so a form this script does not know is reported. It does not see an interpreter that is held in a
-variable (`"$PYTHON" -`).
+variable (`"$PYTHON" -`, `"${PYTHON:-python3}" -`).
 Exit codes: 0 none, 1 some, 2 a file cannot be read, 64 usage error.
 """
 import os
@@ -44,11 +44,14 @@ def shell_lines(path, text):
     number = 0
     while number < len(lines):
         first, line = number, lines[number]
+        if line.lstrip().startswith("#"):  # a comment does not go on to the next line
+            number += 1
+            continue
         while line.endswith("\\") and number + 1 < len(lines):
             number += 1
             line = line[:-1] + " " + lines[number].lstrip()
         number += 1
-        if wanted[first] and not line.lstrip().startswith("#"):
+        if wanted[first]:
             yield first + 1, line, shell[first]
 
 
