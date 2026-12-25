@@ -310,13 +310,9 @@ check3_problems() {
     1) echo "python3 without -I -B: ${inline##*check3-section.md:}" ;;
     *) echo "the scan for inline Python did not run: $inline" ;;
   esac
-  section=$(cat "$section")
-  if /usr/bin/grep -q '\${CLAUDE_PLUGIN_ROOT[^}]' <<<"$section"; then
-    echo "a form of \${CLAUDE_PLUGIN_ROOT} with something after the name (such as :-) is left unreplaced"
-  fi
-  if /usr/bin/grep -Eq '\$CLAUDE_PLUGIN_ROOT([^A-Za-z0-9_]|$)' <<<"$section"; then
-    echo "the form without braces is left unreplaced"
-  fi
+  # The name in any other form: with :- or another operator, without braces, read from the environment.
+  inline=$(sed 's/\${CLAUDE_PLUGIN_ROOT}//g' "$section" | /usr/bin/grep 'CLAUDE_PLUGIN_ROOT')
+  [ -z "$inline" ] || echo "a form of \${CLAUDE_PLUGIN_ROOT} that is left unreplaced: $inline"
 }
 
 # prose_plugin_root_count <SKILL.md> — how often the variable is written outside
@@ -354,6 +350,7 @@ heading = sys.argv[3] + "\n"
 insert = {
     "second": "```bash\nplugin_root=\"${CLAUDE_PLUGIN_ROOT:-$(pwd)}\"\necho \"$plugin_root\"\n```\n\n",
     "fourticks": "````bash\n# a heading-like comment\nplugin_root=\"$CLAUDE_PLUGIN_ROOT\"\n````\n\n",
+    "environment": "```bash\nplugin_root=$(printenv CLAUDE_PLUGIN_ROOT || pwd)\n```\n\n",
     "python": "```bash\npython3 - <<'PY'\nprint(1)\nPY\n```\n\n",
     "python-no-dash": "```bash\npython3 <<'PY'\nprint(1)\nPY\n```\n\n",
     "python-redirect": "```bash\npython3 2>/dev/null <<'PY'\nprint(1)\nPY\n```\n\n",
@@ -378,8 +375,9 @@ while IFS='|' read -r mutation reason; do
     fail "a Check 3 with an extra block ($mutation) is reported, and only for that (got: '$(tr '\n' ';' <<<"$problems")')"
   fi
 done <<'MUTATIONS'
-second|a form of ${CLAUDE_PLUGIN_ROOT} with something after the name
-fourticks|the form without braces is left unreplaced
+second|a form of ${CLAUDE_PLUGIN_ROOT} that is left unreplaced: plugin_root="${CLAUDE_PLUGIN_ROOT:-
+fourticks|a form of ${CLAUDE_PLUGIN_ROOT} that is left unreplaced: plugin_root="$CLAUDE_PLUGIN_ROOT"
+environment|a form of ${CLAUDE_PLUGIN_ROOT} that is left unreplaced: plugin_root=$(printenv
 python|python3 without -I -B:
 python-no-dash|python3 without -I -B:
 python-redirect|python3 without -I -B:
@@ -445,15 +443,15 @@ assert_eq "1" "$(prose_plugin_root_count "$indent_fixture")" \
 assert_eq "unreadable" "$(prose_plugin_root_count "$SETUP_TEST_ROOT/no-such-file.md" 2>/dev/null)" \
   "the prose scan says so when it cannot read the file"
 
-# check3_run <plugin root> — every bash block of the shipped Check 3 the way Claude Code runs it: the exact form is
+# check3_run <plugin root> [NAME=value] — every bash block of the shipped Check 3 the way Claude Code runs it: the exact form is
 # replaced, the shell has no such variable, and the current directory is the caller's.
 check3_run() {
-  local i
+  local i root="$1"; shift
   for ((i = 1; i <= check3_count; i++)); do
     skill_block "$source_setup" "$check3_heading" "$i" |
-      python3 -I -B -X utf8 -c 'import sys; sys.stdout.write(sys.stdin.read().replace("${CLAUDE_PLUGIN_ROOT}", sys.argv[1]))' "$1" \
+      python3 -I -B -X utf8 -c 'import sys; sys.stdout.write(sys.stdin.read().replace("${CLAUDE_PLUGIN_ROOT}", sys.argv[1]))' "$root" \
         >"$SETUP_TEST_ROOT/claude-check3-loaded.sh"
-    env -u CLAUDE_PLUGIN_ROOT bash "$SETUP_TEST_ROOT/claude-check3-loaded.sh" 2>&1
+    env -u CLAUDE_PLUGIN_ROOT "$@" /bin/bash "$SETUP_TEST_ROOT/claude-check3-loaded.sh" 2>&1
   done
 }
 check3_plugin="$SETUP_TEST_ROOT/check3 plugin"
@@ -470,6 +468,10 @@ assert_contains "$out" "parse_error: line 1 col " "Check 3 reports parse_error w
 printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_manifest"
 assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
   "Check 3 as Claude Code loads it reads the running plugin's manifest, not the current directory's"
+check3_nopython="$SETUP_TEST_ROOT/check3 no python"
+mkdir -p "$check3_nopython"
+assert_eq "python_missing path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin" PATH="$check3_nopython")" \
+  "Check 3 says so when there is no python3 to read the manifest with"
 assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin")" \
   "Check 3 as Claude Code loads it finds the manifest from a project without one"
 
