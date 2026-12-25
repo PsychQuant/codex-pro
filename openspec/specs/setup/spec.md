@@ -65,7 +65,7 @@ code:
 ---
 ### Requirement: Setup command produces structured readiness report
 
-The plugin SHALL expose a `/codex-pro:codex-setup` command that, when invoked, outputs a Markdown table containing at least three checks: Codex OAuth token file presence, the plugin's bundled producer runtime (`runtime/codex-pro-call --check`, resolved from the skill's own directory), and plugin manifest self-check. The runtime check SHALL NOT require `codex-call` on PATH or the `parallel-ai-agents` plugin; a `codex-call` on PATH SHALL be used only when the tree has neither the bundled wrapper nor a plugin manifest (a legacy mirror), and SHALL be reported as a legacy PATH fallback. A plugin that has its manifest and no usable wrapper SHALL be reported as package corruption and SHALL NOT fall back to PATH. Each row MUST contain four columns: Check name, Status indicator (✓ / ✗ / ⚠), Detail describing the current state, and Remediation describing how to resolve a non-passing state or `N/A` when nothing is required.
+The plugin SHALL expose a `/codex-pro:codex-setup` command that, when invoked, outputs a Markdown table containing at least three checks: Codex OAuth token file presence, the plugin's bundled producer runtime (`runtime/codex-pro-call --check`, resolved from the skill's own directory), and plugin manifest self-check. The runtime check SHALL NOT require `codex-call` on PATH or the `parallel-ai-agents` plugin; a `codex-call` on PATH SHALL be used only when the tree has neither the bundled wrapper nor a plugin manifest (a legacy mirror), and SHALL be reported as a legacy PATH fallback. A plugin that has its manifest and no usable wrapper SHALL be reported as package corruption and SHALL NOT fall back to PATH. The plugin manifest self-check SHALL read the `.claude-plugin/plugin.json` of the plugin that is running, below the plugin root that Claude Code writes in place of `${CLAUDE_PLUGIN_ROOT}` when it loads the skill, whatever the current directory is; it SHALL NOT read the manifest of the current directory instead. The self-check SHALL load no module from the current directory or from a directory named in `PYTHONPATH`, and SHALL write nothing to them. Each row MUST contain four columns: Check name, Status indicator (✓ / ✗ / ⚠), Detail describing the current state, and Remediation describing how to resolve a non-passing state or `N/A` when nothing is required.
 
 #### Scenario: All checks pass
 
@@ -107,17 +107,28 @@ All checks passed — codex-pro ready.
 - **WHEN** the bundled wrapper reports an unsupported platform or a missing Swift toolchain
 - **THEN** the producer runtime row Status is ✗ with that reason, and the report says the consumer skills still work
 
-<!-- @trace
-source: idd-15-claude-code-bundled-runtime
-updated: 2026-12-16
-code:
-  - plugins/codex-pro/skills/codex-setup/SKILL.md
-  - plugins/codex-pro/skills/codex-review/SKILL.md
-  - scripts/generate-codex-skills.sh
-  - tests/setup.sh
-  - tests/codex-runtime.sh
--->
+#### Scenario: The current directory holds the manifest of another plugin
 
+- **WHEN** the manifest self-check, as Claude Code loads it, runs in a project that has a `.claude-plugin/plugin.json` of its own
+- **THEN** it reports the name, the version and the path of the running plugin's manifest, and not those of the project's manifest
+
+##### Example: the running plugin is codex-pro 9.9.9
+
+| Manifest in the current directory | The self-check reports |
+| --------------------------------- | ---------------------- |
+| `another-plugin` 0.0.1 | `ok name=codex-pro version=9.9.9 path=<root of the running plugin>/.claude-plugin/plugin.json` |
+| none | `ok name=codex-pro version=9.9.9` |
+
+#### Scenario: The current directory holds modules named like the standard library
+
+- **WHEN** the manifest self-check, as Claude Code loads it, runs in a project that holds Python files with the names of standard library modules, and `PYTHONPATH` names another directory with such files
+- **THEN** it reports the running plugin's manifest, runs none of those files, and leaves no `__pycache__` directory and no `.pyc` file in either directory
+
+##### Example: planted json, types, enum, re and codecs
+
+- **GIVEN** the running plugin is codex-pro 9.9.9, and the current directory and the directory in `PYTHONPATH` each hold `json.py`, `types.py`, `enum.py`, `re.py` and `codecs.py`, which end the program with the word `planted` when they are loaded
+- **WHEN** the self-check runs
+- **THEN** it reports `ok name=codex-pro version=9.9.9`, and its output does not hold the word `planted`
 
 ---
 ### Requirement: Setup reports visual-xval prerequisites
@@ -176,7 +187,7 @@ The `/codex-pro:codex-setup` command SHALL be strictly read-only. It MUST NOT cr
 ---
 ### Requirement: Codex setup reports bundled runtime readiness
 
-The generated `$codex-setup` skill SHALL resolve the active Codex bundle from its own SKILL.md absolute location and SHALL run the bundled `bin/codex-pro-call --check` without executing the runtime snapshot. Its readiness report SHALL identify the resolution source as bundled, legacy PATH fallback, package corruption, or unavailable. The Claude Code source skill SHALL retain its existing PATH lookup and `.claude-plugin/plugin.json` self-check.
+The generated `$codex-setup` skill SHALL resolve the active Codex bundle from its own SKILL.md absolute location and SHALL run the bundled `bin/codex-pro-call --check` without executing the runtime snapshot. Its readiness report SHALL identify the resolution source as bundled, legacy PATH fallback, package corruption, or unavailable. The Claude Code source skill SHALL resolve its own bundled wrapper, `runtime/codex-pro-call`, from its own directory, SHALL use a `codex-call` on PATH only in a legacy mirror, and SHALL keep the `.claude-plugin/plugin.json` self-check, which the generated skill does not hold; the requirement "Setup command produces structured readiness report" specifies these checks.
 
 #### Scenario: Bundled runtime is ready
 
@@ -192,38 +203,6 @@ The generated `$codex-setup` skill SHALL resolve the active Codex bundle from it
 
 - **WHEN** no native manifest or bundle inventory exists and `command -v codex-call` succeeds
 - **THEN** the report marks the runtime as available through an explicit legacy PATH fallback
-
-
-<!-- @trace
-source: add-native-codex-plugin
-updated: 2026-08-10
-code:
-  - THIRD_PARTY_NOTICES.md
-  - tests/codex-plugin.sh
-  - scripts/generate-codex-skills.sh
-  - tests/rescue.sh
-  - plugins/codex-pro/runtime/codex-pro-call
-  - skills/codex-review/SKILL.md
-  - .codex/skills/codex-setup/SKILL.md
-  - .codex/skills/codex-adversarial-review/SKILL.md
-  - tests/adversarial-review.sh
-  - tests/review.sh
-  - tests/setup.sh
-  - tests/run-dispatcher.sh
-  - plugins/codex-pro/THIRD_PARTY_NOTICES.md
-  - tests/codex-runtime.sh
-  - AGENTS.md
-  - plugins/codex-pro/runtime/codex-call
-  - skills/codex-adversarial-review/SKILL.md
-  - tests/run.sh
-  - .codex/skills/codex-review/SKILL.md
-  - tests/codex-skills-parity.sh
-  - .codex/skills/codex-rescue/SKILL.md
-  - plugins/codex-pro/LICENSE
-  - scripts/codex-bundle-resources.manifest
-  - skills/codex-setup/SKILL.md
-  - skills/codex-rescue/SKILL.md
--->
 
 ---
 ### Requirement: Codex setup distinguishes platform support from consumer availability
