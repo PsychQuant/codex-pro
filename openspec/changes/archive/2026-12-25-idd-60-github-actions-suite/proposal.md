@@ -4,7 +4,7 @@ issue #60：repo 沒有 GitHub Actions workflow，`bash tests/run.sh` 只在有�
 
 ## What Changes
 
-- 新增 `.github/workflows/tests.yml`：每個 PR 與每次 push 到 `main`，在標準的 Linux runner 上跑 `bash tests/run.sh`；標準的 macOS runner 只跑非 Mac 不可的部分：使用者會在 macOS 上執行的那些 layer（用系統內建的 bash 3.2 與 Python 3.9），以及離線的 `bash tests/codex-runtime.sh --smoke`。token 只有讀取權，不使用任何 secret，不呼叫 Codex，不跑 `tests/e2e.sh`。
+- 新增 `.github/workflows/tests.yml`：每個 PR 與每次 push 到 `main`，在標準的 Linux runner 上跑 `bash tests/run.sh`；標準的 macOS runner 只跑非 Mac 不可的部分：使用者會在 macOS 上執行的那些 layer（用系統內建的 bash 3.2 與 Python 3.9；`visual-xval` 需要 3.10，用 runner 自己的 Python），以及離線的 `bash tests/codex-runtime.sh --smoke`。token 只有讀取權，不使用任何 secret，不呼叫 Codex，不跑 `tests/e2e.sh`。
 - `tests/static.sh` 檢查這個 workflow 的上述性質，改掉任何一項測試就失敗。
 - `bash tests/run.sh <layer>...` 只跑指定的 layer；名稱不在清單裡就以 2 結束、一個都不跑。
 - `codex-setup` 的 OAuth 檢查先用 `stat -c '%a'`、再用 `stat -f '%OLp'`。原本的順序在 GNU `stat` 上會先印出幾行檔案系統資訊，權限接在後面。

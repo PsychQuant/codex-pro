@@ -12,7 +12,7 @@ Issue: [#14](https://github.com/PsychQuant/codex-pro/issues/14)
 
 Issue: [#60](https://github.com/PsychQuant/codex-pro/issues/60)
 
-- 新增 `.github/workflows/tests.yml`：每個 PR 與每次 push 到 `main`，在 GitHub 標準的 Linux runner 上跑 `bash tests/run.sh`；標準的 macOS runner 只跑非 Mac 不可的部分：使用者會在 macOS 上執行的那些 layer（用系統內建的 bash 3.2 與 Python 3.9），以及離線的 `bash tests/codex-runtime.sh --smoke`。為此 `bash tests/run.sh <layer>...` 可以只跑指定的 layer。token 只能讀 repo，沒有 secret，不呼叫 Codex；`tests/e2e.sh` 仍是每次發版的手動步驟。`tests/static.sh` 把 workflow 去掉註解後，與具備這些性質的文字逐行比對，並用改壞的副本確認檢查會抓到。
+- 新增 `.github/workflows/tests.yml`：每個 PR 與每次 push 到 `main`，在 GitHub 標準的 Linux runner 上跑 `bash tests/run.sh`；標準的 macOS runner 只跑非 Mac 不可的部分：使用者會在 macOS 上執行的那些 layer（用系統內建的 bash 3.2 與 Python 3.9；`visual-xval` 需要 3.10，用 runner 自己的 Python），以及離線的 `bash tests/codex-runtime.sh --smoke`。為此 `bash tests/run.sh <layer>...` 可以只跑指定的 layer。token 只能讀 repo，沒有 secret，不呼叫 Codex；`tests/e2e.sh` 仍是每次發版的手動步驟。`tests/static.sh` 把 workflow 去掉註解後，與具備這些性質的文字逐行比對，並用改壞的副本確認檢查會抓到。
 - `codex-setup` 的 OAuth 檢查先試 `stat -c '%a'`，再試 `stat -f '%OLp'`。原本的順序在 GNU `stat` 上會先印出幾行檔案系統資訊，權限接在後面，所以 `tests/setup.sh` 在 Linux 上有一項固定失敗。macOS 上的結果不變。
 - `tests/verified.sh` 確認子程序在 process group 被殺掉後消失時，最多等 15 秒，不再只在 1 秒後看一次；此前在忙碌的機器上偶爾失敗。
 - `tests/codex-plugin.sh` 的「過深巢狀」案例在每個 Python 與每台機器上結果相同。Python 3.14 的 JSON 解析器依 stack 大小決定深度上限，GitHub 的 Linux runner 讀得完原本的十萬層；案例改成一百萬層，並固定用 8 MB 的 stack 執行。

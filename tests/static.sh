@@ -133,11 +133,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Show the tools of the system
-        run: /bin/bash --version | head -1; /usr/bin/python3 --version; /usr/bin/swift --version
+        run: /bin/bash --version | head -1; /usr/bin/python3 --version; python3 --version; /usr/bin/swift --version
       - name: The layers that run what users run on macOS
         run: >-
           PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh
-          setup codex-runtime batch review rescue adversarial-review status result config verified visual-xval
+          setup codex-runtime batch review rescue adversarial-review status result config verified
+      - name: visual-xval with the Python of the runner (it needs 3.10)
+        if: ${{ !cancelled() }}
+        run: bash tests/run.sh visual-xval
       - name: Runtime smoke test (offline)
         if: ${{ !cancelled() }}
         run: bash tests/codex-runtime.sh --smoke
@@ -166,7 +169,8 @@ ci_broken "contents: read" 's/^  contents: read/  contents: write/'
 ci_broken "secrets" 's/^( +)run: bash tests\/run\.sh$/\1run: TOKEN=${{ secrets.TOKEN }} bash tests\/run.sh/'
 ci_broken "tests/e2e.sh" 's/^( +)run: bash --version.*/\1run: bash tests\/e2e.sh/'
 ci_broken "tests/run.sh" '/run: bash tests\/run\.sh$/d'
-ci_broken "visual-xval" 's/ visual-xval$//'
+ci_broken "verified" 's/ config verified$/ config/'
+ci_broken "tests/run.sh visual-xval" '/tests\/run\.sh visual-xval$/d'
 ci_broken "PATH=/usr/bin" 's/PATH=[^ ]+ //'
 ci_broken "--smoke" '/--smoke$/d'
 ci_broken "if: github.event_name == 'push'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: github.event_name == 'push'/"
