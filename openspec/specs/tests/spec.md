@@ -35,6 +35,27 @@ The plugin SHALL provide an executable Bash test runner at `tests/run.sh` that, 
 - **THEN** the runner runs only those layers, in the order given, and its summary and exit code cover only them
 - **AND** a name that is not a layer makes the runner exit with code 2 before any layer runs
 
+
+<!-- @trace
+source: idd-60-github-actions-suite
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .github/workflows/tests.yml
+  - CHANGELOG.md
+  - CLAUDE.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - skills/codex-setup/SKILL.md
+  - tests/codex-plugin.sh
+  - tests/codex-runtime.sh
+  - tests/run-dispatcher.sh
+  - tests/run.sh
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->
+
 ---
 ### Requirement: Static layer enforces structural invariants
 
@@ -902,3 +923,24 @@ The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.
 | the job may fail without a red result | `continue-on-error` |
 | an event gets a filter on paths | `paths` |
 | the file is missing | `missing` |
+
+
+<!-- @trace
+source: idd-60-github-actions-suite
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .github/workflows/tests.yml
+  - CHANGELOG.md
+  - CLAUDE.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - skills/codex-setup/SKILL.md
+  - tests/codex-plugin.sh
+  - tests/codex-runtime.sh
+  - tests/run-dispatcher.sh
+  - tests/run.sh
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->

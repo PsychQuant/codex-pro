@@ -308,3 +308,24 @@ For a readable `~/.codex/auth.json` the OAuth check of the setup skill, in the C
 | --------------------------------- | ------------ |
 | 600 | `readable mode=600` |
 | 644 | `readable mode=644` |
+
+
+<!-- @trace
+source: idd-60-github-actions-suite
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .github/workflows/tests.yml
+  - CHANGELOG.md
+  - CLAUDE.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - skills/codex-setup/SKILL.md
+  - tests/codex-plugin.sh
+  - tests/codex-runtime.sh
+  - tests/run-dispatcher.sh
+  - tests/run.sh
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->
