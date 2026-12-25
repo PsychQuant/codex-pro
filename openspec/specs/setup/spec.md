@@ -292,3 +292,41 @@ code:
   - tests/config.sh
 -->
 
+---
+### Requirement: OAuth check reports the file mode alone
+
+For a readable `~/.codex/auth.json` the OAuth check of the setup skill, in the Claude Code plugin and in the generated Codex bundles alike, SHALL print one line, `readable mode=<octal permission bits>`, and nothing else, with BSD `stat` and with GNU `stat`.
+
+#### Scenario: The mode is reported alone
+
+- **WHEN** the check's block runs with a readable token file
+- **THEN** its whole output is `readable mode=` followed by the permission bits of the file
+
+##### Example: GNU and BSD stat
+
+| Permission bits of the token file | Whole output |
+| --------------------------------- | ------------ |
+| 600 | `readable mode=600` |
+| 644 | `readable mode=644` |
+
+
+<!-- @trace
+source: idd-60-github-actions-suite
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .github/workflows/tests.yml
+  - CHANGELOG.md
+  - CLAUDE.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - skills/codex-setup/SKILL.md
+  - tests/codex-plugin.sh
+  - tests/codex-runtime.sh
+  - tests/lib/assert.sh
+  - tests/run-dispatcher.sh
+  - tests/run.sh
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->

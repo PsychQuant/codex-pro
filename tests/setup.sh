@@ -2,8 +2,8 @@
 # tests/setup.sh — Layer 2: behavioral simulation of the setup skill's
 # checks (OAuth token / bundled producer runtime / plugin manifest self-check /
 # visual-xval prerequisites) in isolated environments, plus the read-only
-# discipline verification. The runtime and visual-xval checks run the code
-# blocks of the skill itself, taken from SKILL.md, not a copy of them.
+# discipline verification. The runtime, manifest and visual-xval checks run the
+# code blocks of the skill itself, taken from SKILL.md, not a copy of them.
 
 set -uo pipefail
 
@@ -62,8 +62,8 @@ trap 'exit 130' HUP INT TERM
 oauth_check() {
   if [ -r "$HOME/.codex/auth.json" ]; then
     local mode
-    mode=$(stat -f '%OLp' "$HOME/.codex/auth.json" 2>/dev/null \
-        || stat -c '%a' "$HOME/.codex/auth.json" 2>/dev/null)
+    mode=$(stat -c '%a' "$HOME/.codex/auth.json" 2>/dev/null \
+        || stat -f '%OLp' "$HOME/.codex/auth.json" 2>/dev/null)
     echo "readable mode=$mode"
   elif [ -e "$HOME/.codex/auth.json" ]; then
     echo "exists_but_not_readable"
@@ -74,21 +74,15 @@ oauth_check() {
 
 # skill_block <SKILL.md> <heading> <n> — the n-th fenced bash block (1-based)
 # under the given heading line, up to the next heading of the same or a higher level.
+# tests/lib/md_fences.py reads the fences the way CommonMark does: a fence of four or
+# more backticks or of tildes, and a heading-like line inside a block, are handled (#53).
+MD_FENCES="$SCRIPT_DIR/lib/md_fences.py"
+INLINE_PYTHON="$SCRIPT_DIR/lib/inline_python.py"
 skill_block() {
-  python3 -I - "$1" "$2" "$3" <<'PY_BLOCK'
-import re
-import sys
-text = open(sys.argv[1], encoding="utf-8").read()
-heading, index = sys.argv[2], int(sys.argv[3])
-start = text.index("\n" + heading + "\n") + 1
-level = len(heading) - len(heading.lstrip("#"))
-end = len(text)
-for match in re.finditer(r"^(#{1,%d}) " % level, text[start + len(heading):], flags=re.M):
-    end = start + len(heading) + match.start()
-    break
-blocks = re.findall(r"^[ ]*```bash\n(.*?)^[ ]*```$", text[start:end], flags=re.M | re.S)
-sys.stdout.write(blocks[index - 1])
-PY_BLOCK
+  python3 -I -B "$MD_FENCES" block "$1" "$2" bash "$3"
+}
+skill_block_count() {
+  python3 -I -B "$MD_FENCES" count "$1" "$2" bash
 }
 
 # ── Codex-only runtime resolver check ───────────────────────────
@@ -135,29 +129,8 @@ codex_runtime_check() {
   fi
 }
 
-# ── Check 3: plugin manifest self-check ──────────────────────────
-manifest_self_check() {
-  local plugin_root="${CLAUDE_PLUGIN_ROOT:-$(pwd)}"
-  local manifest="$plugin_root/.claude-plugin/plugin.json"
-  if [ ! -r "$manifest" ]; then
-    echo "not_found path=$manifest"
-    return
-  fi
-  python3 - "$manifest" <<'PY'
-import json, sys
-path = sys.argv[1]
-try:
-    d = json.load(open(path))
-    print(f"ok name={d.get('name','?')} version={d.get('version','?')} path={path}")
-except json.JSONDecodeError as e:
-    print(f"parse_error: line {e.lineno} col {e.colno}: {e.msg} (path={path})")
-except Exception as e:
-    print(f"parse_error: {type(e).__name__}: {e} (path={path})")
-PY
-}
-
 # Export functions so they survive into subshell wrappers
-export -f oauth_check codex_runtime_check manifest_self_check
+export -f oauth_check codex_runtime_check
 
 # ── Tests ────────────────────────────────────────────────────────
 
@@ -172,6 +145,16 @@ printf '{"fake":"token"}\n' > "$fake_home/.codex/auth.json"
 chmod 600 "$fake_home/.codex/auth.json"
 out=$(HOME="$fake_home" bash -c 'oauth_check')
 assert_contains "$out" "readable mode=600" "OAuth check reports readable mode=600 for fake token"
+
+# The same through the shipped block, not the copy above: the mode is the whole answer, on macOS and on Linux (#60).
+# spectra-scenario: setup / The mode is reported alone / GNU and BSD stat
+oauth_block=$(skill_block "$REPO_ROOT/plugins/codex-pro/skills/codex-setup/SKILL.md" "### Check 1: OAuth token" 1)
+for oauth_mode in 600 644; do
+  chmod "$oauth_mode" "$fake_home/.codex/auth.json"
+  out=$(HOME="$fake_home" bash -c "$oauth_block" 2>&1)
+  assert_eq "readable mode=$oauth_mode" "$out" "the shipped OAuth check prints only the mode of a $oauth_mode token file"
+done
+chmod 600 "$fake_home/.codex/auth.json"
 
 # ── Check 2 of the Claude Code skill: the bundled runtime (#15) ──
 # The block is taken from the source SKILL.md and run against fixture plugins.
@@ -298,27 +281,244 @@ printf '#!/bin/sh\necho "usage: codex-call --output FILE"\nexit 1\n' >"$vx_bin/c
 out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
 assert_eq "image unsupported" "$out" "a PATH codex-call without --image is reported as unsupported"
 
-# Manifest self-check with valid manifest
-out=$(with_fake_plugin_root '
-  printf "{\"name\":\"fake\",\"version\":\"0.1\"}\n" > "$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
-  manifest_self_check
-')
-assert_contains "$out" "ok name=fake" "manifest_self_check reports ok for valid manifest"
+# ── Check 3 of the Claude Code skill: where the manifest is read (#53) ──
+# Claude Code replaces only the exact text ${CLAUDE_PLUGIN_ROOT} (braces with the
+# name and nothing else inside) when it loads a skill. A form with a default
+# value, such as ${CLAUDE_PLUGIN_ROOT:-...}, and the form without braces are left
+# as they are, and the shell that runs the block has no such variable: the first
+# always gives its default, the second gives an empty text and the path starts at
+# the root of the file system. The blocks are taken from the source SKILL.md, the
+# text is replaced the way Claude Code does it, and the result runs with the
+# variable unset, from a project that holds a manifest of its own.
+check3_heading="### Check 3: Plugin manifest self-check"
 
-# Manifest self-check with corrupted JSON
-out=$(with_fake_plugin_root '
-  printf "{ this is not valid json\n" > "$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
-  manifest_self_check
-')
-assert_contains "$out" "parse_error" "manifest_self_check reports parse_error for corrupted JSON"
-assert_contains "$out" "line " "parse_error message includes line number"
+# check3_problems <SKILL.md> — one line per problem in every bash block of
+# Check 3 and in the rest of that section; prints nothing when all is well.
+check3_problems() {
+  local file="$1" count i block section inline status
+  count=$(skill_block_count "$file" "$check3_heading" 2>/dev/null) || count=""
+  case "$count" in
+    ''|*[!0-9]*) echo "Check 3 section not found"; return ;;
+    0) echo "Check 3 holds no bash block"; return ;;
+  esac
+  block="$SETUP_TEST_ROOT/check3-scan.sh"
+  for ((i = 1; i <= count; i++)); do
+    skill_block "$file" "$check3_heading" "$i" >"$block" 2>/dev/null
+    if ! [ -s "$block" ] || ! bash -n "$block" 2>/dev/null; then
+      echo "bash block $i is empty or not valid bash"
+    fi
+  done
+  section="$SETUP_TEST_ROOT/check3-section.md"
+  if ! python3 -I -B "$MD_FENCES" section "$file" "$check3_heading" >"$section"; then
+    echo "the section could not be read"; return
+  fi
+  inline=$(python3 -I -B "$INLINE_PYTHON" "$section" 2>&1); status=$?
+  case "$status" in
+    0) ;;
+    1) echo "python3 without -I -B: ${inline##*check3-section.md:}" ;;
+    *) echo "the scan for inline Python did not run: $inline" ;;
+  esac
+  # The name in any other form: with :- or another operator, without braces, read from the environment.
+  inline=$(sed 's/\${CLAUDE_PLUGIN_ROOT}//g' "$section" | /usr/bin/grep 'CLAUDE_PLUGIN_ROOT')
+  [ -z "$inline" ] || echo "a form of \${CLAUDE_PLUGIN_ROOT} that is left unreplaced: $inline"
+}
 
-# Manifest self-check with missing manifest file
-out=$(with_fake_plugin_root '
-  # leave .claude-plugin/ empty — no plugin.json
-  manifest_self_check
-')
-assert_contains "$out" "not_found path=" "manifest_self_check reports not_found when manifest absent"
+# prose_plugin_root_count <SKILL.md> — how often the variable is written outside
+# fenced code blocks. Prints "unreadable" when the prose cannot be read, which is
+# not the same as none.
+prose_plugin_root_count() {
+  local prose
+  prose=$(python3 -I -B "$MD_FENCES" prose "$1") && [ -n "$prose" ] || { echo unreadable; return; }
+  python3 -I -B -c 'import sys; print(sys.stdin.read().count("${CLAUDE_PLUGIN_ROOT"))' <<<"$prose"
+}
+
+check3_count=$(skill_block_count "$source_setup" "$check3_heading")
+problems=$(check3_problems "$source_setup")
+if [ -z "$problems" ]; then
+  pass "every bash block of source setup Check 3 ($check3_count) is valid bash, its inline Python has -I -B, and Check 3 uses \${CLAUDE_PLUGIN_ROOT} only in the exact form"
+else
+  fail "every bash block of source setup Check 3 is valid bash, its inline Python has -I -B, and Check 3 uses \${CLAUDE_PLUGIN_ROOT} only in the exact form ($(printf '%s' "$problems" | tr '\n' ';'))"
+fi
+check3_block="$SETUP_TEST_ROOT/claude-check3.sh"
+skill_block "$source_setup" "$check3_heading" 1 >"$check3_block"
+assert_contains "$(cat "$check3_block")" 'plugin_root="${CLAUDE_PLUGIN_ROOT}"' "source setup Check 3 takes the plugin root from \${CLAUDE_PLUGIN_ROOT}"
+# The manifest is UTF-8 and the plugin may lie in a folder with any name, whatever the locale is, and
+# -I ignores PYTHONUTF8. A machine need not have a locale with another encoding, so the block itself is checked.
+assert_contains "$(cat "$check3_block")" 'python3 -I -B -X utf8 - "$manifest"' "source setup Check 3 reads the manifest and prints its path as UTF-8 in any locale"
+
+# The scan reads every block, not only the first: a second block with an old form
+# of the variable or with Python that reads the project's modules is reported, and
+# for that reason, not for another one.
+check3_mutant="$SETUP_TEST_ROOT/check3-mutant.md"
+check3_mutate() {
+  python3 -I -B - "$source_setup" "$1" "$check3_heading" >"$check3_mutant" <<'PY_MUTATE'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+heading = sys.argv[3] + "\n"
+insert = {
+    "second": "```bash\nplugin_root=\"${CLAUDE_PLUGIN_ROOT:-$(pwd)}\"\necho \"$plugin_root\"\n```\n\n",
+    "fourticks": "````bash\n# a heading-like comment\nplugin_root=\"$CLAUDE_PLUGIN_ROOT\"\n````\n\n",
+    "environment": "```bash\nplugin_root=$(printenv CLAUDE_PLUGIN_ROOT || pwd)\n```\n\n",
+    "python": "```bash\npython3 - <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-no-dash": "```bash\npython3 <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-redirect": "```bash\npython3 2>/dev/null <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-late-flags": "```bash\npython3 - -I -B <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-second-call": "```bash\npython3 -I -B -c 'print(1)' && python3 -c 'import json'\n```\n\n",
+    "python-version": "```bash\npython3.12 - <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-sh": "```sh\npython3 - <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-quoted-dash": "```bash\npython3 \"-\" <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-variable-flags": "```bash\npython3 $flags -c 'print(1)'\n```\n\n",
+    "python-looked-up": "```bash\n\"$(command -v python3)\" -c 'print(1)'\n```\n\n",
+    "python-backticks": "```bash\nout=`cat x.py | python3`\n```\n\n",
+}[sys.argv[2]]
+# Put the extra block after the first block of the section.
+start = text.index(heading)
+first_close = text.index("\n```\n", text.index("```bash\n", start)) + len("\n```\n")
+sys.stdout.write(text[:first_close] + "\n" + insert + text[first_close:])
+PY_MUTATE
+}
+while IFS='|' read -r mutation reason; do
+  : >"$check3_mutant"
+  check3_mutate "$mutation"
+  problems=$(check3_problems "$check3_mutant")
+  if [ "$(grep -c . <<<"$problems")" = 1 ] && [[ $problems == "$reason"* ]]; then
+    pass "a Check 3 with an extra block ($mutation) is reported, and only for that"
+  else
+    fail "a Check 3 with an extra block ($mutation) is reported, and only for that (got: '$(tr '\n' ';' <<<"$problems")')"
+  fi
+done <<'MUTATIONS'
+second|a form of ${CLAUDE_PLUGIN_ROOT} that is left unreplaced: plugin_root="${CLAUDE_PLUGIN_ROOT:-
+fourticks|a form of ${CLAUDE_PLUGIN_ROOT} that is left unreplaced: plugin_root="$CLAUDE_PLUGIN_ROOT"
+environment|a form of ${CLAUDE_PLUGIN_ROOT} that is left unreplaced: plugin_root=$(printenv
+python|python3 without -I -B:
+python-no-dash|python3 without -I -B:
+python-redirect|python3 without -I -B:
+python-late-flags|python3 without -I -B:
+python-second-call|python3 without -I -B:
+python-version|python3 without -I -B:
+python-sh|python3 without -I -B:
+python-quoted-dash|python3 without -I -B:
+python-variable-flags|python3 without -I -B:
+python-looked-up|python3 without -I -B:
+python-backticks|python3 without -I -B:
+MUTATIONS
+
+# Claude Code replaces the variable everywhere in the loaded skill, prose
+# included, so outside the fenced code blocks the text would turn into a path
+# and the sentence would no longer say anything about the variable.
+prose_hits=$(prose_plugin_root_count "$source_setup")
+if [ "$prose_hits" = "0" ]; then
+  pass "source setup names \${CLAUDE_PLUGIN_ROOT} only inside fenced code blocks"
+else
+  fail "source setup names \${CLAUDE_PLUGIN_ROOT} only inside fenced code blocks ($prose_hits outside)"
+fi
+# A fence of four backticks that holds a three-backtick block ends at its own
+# closing line, not at the inner one: the prose after it is still prose, even
+# when another block follows. A tilde fence is a fence too.
+fence_fixture="$SETUP_TEST_ROOT/fences.md"
+cat >"$fence_fixture" <<'MD'
+# Fixture
+
+````markdown
+```bash
+echo "${CLAUDE_PLUGIN_ROOT}"
+```
+````
+Prose that names ${CLAUDE_PLUGIN_ROOT} after the outer fence.
+
+```bash
+echo "${CLAUDE_PLUGIN_ROOT}"
+```
+MD
+assert_eq "1" "$(prose_plugin_root_count "$fence_fixture")" \
+  "the prose scan keeps the text after a four-backtick fence that holds a three-backtick block"
+tilde_fixture="$SETUP_TEST_ROOT/tilde-fences.md"
+cat >"$tilde_fixture" <<'MD'
+# Fixture
+
+~~~bash
+echo "${CLAUDE_PLUGIN_ROOT}"
+~~~
+MD
+assert_eq "0" "$(prose_plugin_root_count "$tilde_fixture")" \
+  "the prose scan treats a tilde fence as a fence"
+# A line that is indented further than a closing fence may be is content of the block.
+indent_fixture="$SETUP_TEST_ROOT/indented-fence.md"
+cat >"$indent_fixture" <<'MD'
+# Fixture
+
+```bash
+cat <<'INNER'
+    ```
+INNER
+```
+Prose that names ${CLAUDE_PLUGIN_ROOT} after the block.
+MD
+assert_eq "1" "$(prose_plugin_root_count "$indent_fixture")" \
+  "the prose scan does not end a block at a fence line that is indented by four spaces"
+assert_eq "unreadable" "$(prose_plugin_root_count "$SETUP_TEST_ROOT/no-such-file.md" 2>/dev/null)" \
+  "the prose scan says so when it cannot read the file"
+
+# check3_run <plugin root> [NAME=value] — every bash block of the shipped Check 3 the way Claude Code runs it: the exact form is
+# replaced, the shell has no such variable, and the current directory is the caller's.
+check3_run() {
+  local i root="$1"; shift
+  for ((i = 1; i <= check3_count; i++)); do
+    skill_block "$source_setup" "$check3_heading" "$i" |
+      python3 -I -B -X utf8 -c 'import sys; sys.stdout.write(sys.stdin.read().replace("${CLAUDE_PLUGIN_ROOT}", sys.argv[1]))' "$root" \
+        >"$SETUP_TEST_ROOT/claude-check3-loaded.sh"
+    env -u CLAUDE_PLUGIN_ROOT "$@" /bin/bash "$SETUP_TEST_ROOT/claude-check3-loaded.sh" 2>&1
+  done
+}
+check3_plugin="$SETUP_TEST_ROOT/check3 plugin"
+check3_project="$SETUP_TEST_ROOT/check3 project"
+check3_empty="$SETUP_TEST_ROOT/check3 empty project"
+check3_manifest="$check3_plugin/.claude-plugin/plugin.json"
+mkdir -p "$check3_plugin/.claude-plugin" "$check3_project/.claude-plugin" "$check3_empty"
+printf '{"name":"another-plugin","version":"0.0.1"}\n' >"$check3_project/.claude-plugin/plugin.json"
+assert_eq "not_found path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
+  "Check 3 reports not_found for a plugin without a manifest, whatever the current directory holds"
+broken_manifest_report() {
+  printf '{ this is not valid json\n' >"$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
+  cd "$check3_project" && check3_run "$CLAUDE_PLUGIN_ROOT"
+}
+out=$(with_fake_plugin_root broken_manifest_report)
+assert_contains "$out" "parse_error: line 1 col " "Check 3 reports parse_error with the line for a manifest that is not JSON"
+printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_manifest"
+assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
+  "Check 3 as Claude Code loads it reads the running plugin's manifest, not the current directory's"
+check3_nopython="$SETUP_TEST_ROOT/check3 no python"
+mkdir -p "$check3_nopython"
+assert_eq "python_missing path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin" PATH="$check3_nopython")" \
+  "Check 3 says so when there is no python3 to read the manifest with"
+# macOS without the Command Line Tools has a /usr/bin/python3 that only asks for them.
+printf '#!/bin/bash\necho "xcode-select: note: no developer tools were found" >&2\nexit 1\n' >"$check3_nopython/python3"
+chmod +x "$check3_nopython/python3"
+assert_eq "python_missing path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin" PATH="$check3_nopython")" \
+  "Check 3 says so when python3 is there but cannot run"
+assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin")" \
+  "Check 3 as Claude Code loads it finds the manifest from a project without one"
+
+# A project that holds modules named like the standard library ones the check
+# imports (json, types, enum, ...) must not change what Check 3 runs, and the
+# check must leave no bytecode behind (the skill promises to write nothing).
+# PYTHONPATH pointing at such a directory is ignored too.
+check3_planted="$SETUP_TEST_ROOT/check3 planted project"
+check3_pypath="$SETUP_TEST_ROOT/check3 planted pythonpath"
+mkdir -p "$check3_planted" "$check3_pypath"
+for module in json types enum re codecs; do
+  printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_planted/$module.py"
+  printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_pypath/$module.py"
+done
+out=$(cd "$check3_planted" && PYTHONPATH="$check3_pypath" check3_run "$check3_plugin")
+assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_manifest" \
+  "Check 3 does not load modules from the project directory or PYTHONPATH"
+case "$out" in
+  *"module was imported"*) fail "Check 3 imports none of the planted modules ($out)" ;;
+  *) pass "Check 3 imports none of the planted modules" ;;
+esac
+leftover=$(find "$check3_planted" "$check3_pypath" "$check3_project" "$check3_empty" -name '__pycache__' -o -name '*.pyc' 2>/dev/null)
+assert_eq "" "$leftover" "Check 3 leaves no __pycache__ or .pyc behind"
 
 # ── Codex bundled resolver matrix ───────────────────────────────
 resolver_root="$SETUP_TEST_ROOT/resolver"
@@ -607,8 +807,8 @@ chmod +x "$readonly_home/.codex-pro/sam-env/bin/python"
 
 home_snapshot "$readonly_home" > "$readonly_before"
 readonly_oauth=$(HOME="$readonly_home" bash -c 'oauth_check')
-HOME="$readonly_home" bash -c 'manifest_self_check' >/dev/null
-# The runtime check and the visual-xval check are the skill's own blocks. The seeded home also
+readonly_manifest=$(cd "$readonly_home" && HOME="$readonly_home" check3_run "$REPO_ROOT/plugins/codex-pro")
+# The manifest check, the runtime check and the visual-xval check are the skill's own blocks. The seeded home also
 # holds a SAM environment, so the "installed" branch is the one that runs.
 HOME="$readonly_home" SKILL_DIR="$claude_root/skills/codex-setup" bash "$claude_block" >/dev/null 2>&1
 HOME="$readonly_home" bash "$vx_block" >/dev/null 2>&1
@@ -619,6 +819,7 @@ case "$readonly_oauth" in
   "readable mode="*) pass "the OAuth check read the token of the seeded home" ;;
   *) fail "the OAuth check read the token of the seeded home (reported '$readonly_oauth')" ;;
 esac
+assert_contains "$readonly_manifest" "ok name=codex-pro" "the manifest check read a manifest while the home was watched"
 assert_eq 9 "$(wc -l < "$readonly_before" | tr -d '[:space:]')" \
   "the snapshot of the seeded home lists its nine entries"
 if [ -z "$readonly_changes" ]; then

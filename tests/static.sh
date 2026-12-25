@@ -94,6 +94,94 @@ done
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 
+# ── CI workflow (#60) ────────────────────────────────────────────
+# The workflow itself runs on GitHub. Here it is compared with the text that has the required properties, comments and
+# blank lines aside: a filter, a condition or a permission can be written in too many ways to look for each of them.
+# To change the workflow, change this text too, with the requirement at hand (openspec/specs/tests, "Continuous
+# integration runs the automated layers").
+ci_workflow="$REPO_ROOT/.github/workflows/tests.yml"
+ci_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-ci.XXXXXX") || { echo "FATAL: no temporary directory for the workflow check" >&2; exit 1; }
+cat >"$ci_root/expected.yml" <<'YML'
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools the suite uses
+        run: bash --version | head -1; python3 --version; git --version
+      - name: Layers 1 and 2
+        run: bash tests/run.sh
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show the tools of the system
+        run: /bin/bash --version | head -1; /usr/bin/python3 --version; python3 --version; /usr/bin/swift --version
+      - name: The layers for the bash and the Python of the system
+        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static codex-plugin setup codex-runtime batch review rescue adversarial-review status result config verified
+      - name: visual-xval with the Python of the runner (it needs 3.10)
+        if: ${{ !cancelled() }}
+        run: bash tests/run.sh visual-xval
+      - name: Runtime smoke test (offline)
+        if: ${{ !cancelled() }}
+        run: bash tests/codex-runtime.sh --smoke
+YML
+# ci_check <file> : prints the lines that differ, "-" for a lost one and "+" for an added one
+ci_check() {
+  [ -r "$1" ] || { echo "the workflow file is missing"; return 1; }
+  diff -u "$ci_root/expected.yml" <(sed -E '/^[[:space:]]*(#|$)/d' "$1") | sed -n '3,$p' | grep '^[-+]'
+  return "${PIPESTATUS[0]}"
+}
+ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
+assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: it is the text with every required property"
+# A "#" line inside a command of several lines ("run: |", "run: >-") belongs to the command: it can switch the command
+# off, and ci_check would take it for a comment. So every command stands on one line.
+assert_eq "" "$(grep -nE '[|>][-+0-9]*$' "$ci_root/expected.yml")" "CI workflow: no command spans several lines"
+# spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
+# ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names it
+ci_broken() {
+  sed -E "$2" "$ci_workflow" > "$ci_root/tests.yml"
+  if cmp -s "$ci_workflow" "$ci_root/tests.yml"; then fail "CI workflow: the change for '$1' changed nothing"; return; fi
+  ci_out=$(ci_check "$ci_root/tests.yml" 2>&1); ci_rc=$?
+  assert_eq 1 "$ci_rc" "CI workflow: a copy that breaks '$1' is refused"
+  assert_contains "$ci_out" "$1" "CI workflow: and the check names '$1'"
+}
+ci_broken "macos-latest" 's/^    runs-on: macos-latest$/    runs-on: ubuntu-latest/'
+ci_broken "ubuntu-latest" 's/^    runs-on: ubuntu-latest$/    runs-on: self-hosted/'
+ci_broken "pull_request" 's/^  pull_request:/  pull_request_target:/'
+ci_broken "contents: read" 's/^  contents: read/  contents: write/'
+ci_broken "secrets" 's/^( +)run: bash tests\/run\.sh$/\1run: TOKEN=${{ secrets.TOKEN }} bash tests\/run.sh/'
+ci_broken "tests/e2e.sh" 's/^( +)run: bash --version.*/\1run: bash tests\/e2e.sh/'
+ci_broken "tests/run.sh" '/run: bash tests\/run\.sh$/d'
+ci_broken "verified" 's/ config verified$/ config/'
+ci_broken "tests/run.sh visual-xval" '/tests\/run\.sh visual-xval$/d'
+ci_broken "PATH=/usr/bin" 's/PATH=[^ ]+ //'
+ci_broken "--smoke" '/--smoke$/d'
+ci_broken "if: github.event_name == 'push'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: github.event_name == 'push'/"
+ci_broken "continue-on-error" 's/^    timeout-minutes: 30$/    continue-on-error: true/'
+ci_broken "paths" 's/^    branches: \[main\]$/    paths: ["plugins\/**"]/'
+ci_out=$(ci_check "$ci_root/none.yml" 2>&1); ci_rc=$?
+assert_eq 1 "$ci_rc" "CI workflow: a missing file is refused"
+assert_contains "$ci_out" "missing" "CI workflow: and the check says that it is missing"
+rm -rf -- "$ci_root"
+
 # ── Model names outside the role registry (#22) ─────────────────
 # roles.yaml is the one place that names a model. Every other name in a tracked file must be
 # on the allow-list (tests/model-literals.allow.json): either a copy of the default role's

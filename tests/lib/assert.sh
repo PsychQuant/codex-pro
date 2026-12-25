@@ -51,6 +51,11 @@ assert_contains() {
   esac
 }
 
+refute_contains() {
+  # refute_contains <haystack> <needle> <msg>
+  case "$1" in *"$2"*) fail "$3" ;; *) pass "$3" ;; esac
+}
+
 assert_file() {
   # assert_file <path> <msg>
   local path="$1" msg="${2:-assert_file $1}"
