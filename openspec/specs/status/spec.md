@@ -143,6 +143,18 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-56-status-rows-from-argument
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-status/SKILL.md
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - scripts/generate-codex-skills.sh
+  - skills/codex-status/SKILL.md
+  - tests/status.sh
+-->
+
 ---
 ### Requirement: Status invocation is read-only with no Codex interaction
 
@@ -183,7 +195,7 @@ code:
 
 A result file is a regular file directly in `.codex-pro/` whose name ends in `.md` and does not start with a dot; a symbolic link, a directory or a FIFO is not one. `.codex-pro` itself MAY be a symbolic link to a directory. The block SHALL parse YAML frontmatter from each result file, and emit a markdown table to stdout with the columns (in order): `filename`, `skill type`, `target / task`, `outcome summary`, `timestamp`, `error`. The table SHALL hold exactly one row for each result file, sorted by file name; a file name that holds a newline or bytes that are not UTF-8 SHALL NOT stop the other rows. Heterogeneous frontmatter SHALL be reconciled per the design D2 mapping: `skill type` derived from filename prefix; `target / task` from frontmatter `target` (review / adversarial-review / visual-xval / verified) or `task_description` truncated to 50 characters (rescue); `outcome summary` from `findings_count` (review) or `outcome` enum value (rescue / verified) or the literal `4/4 sections` (adversarial-review) or the frontmatter `agreement_rate` rendered as a percentage followed by ` agreement` (visual-xval); `timestamp` from the filename ISO8601 portion truncated to date + HH:MM; `error` from frontmatter `error` field. Missing fields SHALL render as `—` (em dash) rather than crash or omit the row. A field with nothing after it on its own line is missing; it SHALL NOT take the next line as its value.
 
-A value from a file, or a file name, SHALL NOT change the table. After the truncation, a run of control characters or of bytes that are not UTF-8 becomes one space, then each `\` is escaped, and then each `|`.
+A value from a file, or a file name, SHALL NOT change the table. After the truncation, a run of control characters, of line separators (U+2028, U+2029) or of bytes that are not UTF-8 becomes one space, then each `\` is escaped, and then each `|`.
 
 #### Scenario: Populated .codex-pro/ produces a markdown table
 
@@ -355,6 +367,18 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-56-status-rows-from-argument
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-status/SKILL.md
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - scripts/generate-codex-skills.sh
+  - skills/codex-status/SKILL.md
+  - tests/status.sh
+-->
+
 ---
 ### Requirement: Status handles missing or empty .codex-pro/ as informational
 
@@ -386,4 +410,16 @@ code:
   - tests/cancel.sh
   - tests/run.sh
   - tests/result.sh
+-->
+
+<!-- @trace
+source: idd-56-status-rows-from-argument
+updated: 2026-12-25
+code:
+  - .codex/skills/codex-status/SKILL.md
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - scripts/generate-codex-skills.sh
+  - skills/codex-status/SKILL.md
+  - tests/status.sh
 -->

@@ -98,12 +98,13 @@ WROTE=""
 # WROTE collects the labels of the runs that made, changed or removed something.
 status_case() {
   local before out rc
-  before=$(find "$2" -exec ls -ld {} +)
+  before=$(state_of "$2")
   out=$(cd "$2" && bash -c "SKILL_FILTER='$3'
 $STATUS_BODY" 2>"$WORK/stderr"); rc=$?
   assert_eq "$4|$5|${6:-}" "$rc|$out|$(cat "$WORK/stderr")" "behavioral: $1"
-  [ "$before" = "$(find "$2" -exec ls -ld {} +)" ] || WROTE="$WROTE $1;"
+  [ "$before" = "$(state_of "$2")" ] || WROTE="$WROTE $1;"
 }
+state_of() { find "$1" -exec ls -ld {} + && find "$1" -type f -exec cksum {} +; }
 
 # ── (g) no table: missing, empty, only a dotfile ─────────────────
 MISSING_NOTE='.codex-pro/ not yet created — any producer skill (/codex-pro:codex-review, /codex-pro:codex-rescue, /codex-pro:codex-adversarial-review) creates it on first run.'
@@ -148,16 +149,17 @@ status_case "three producers, three rows in the order of their names" "$FULL" ""
 | rescue-20260601T123000Z.md | rescue | 修復 .codex/auth.json TCC 問題 | completed | 2026-06-01 12:30 | — |
 | review-20260601T120000Z.md | review | diff | 5 findings | 2026-06-01 12:00 | — |"
 
-printf 'no frontmatter\n' >"$FULL/.codex-pro/review-20260601T140000Z.md"
+printf 'no frontmatter\n' | tee "$FULL/.codex-pro/reviewed.md" >"$FULL/.codex-pro/review-20260601T140000Z.md"
 printf -- '---\noutcome: rejected\ntarget: src\nerror: check_failed\n---\n' >"$FULL/.codex-pro/verified-20261216T080000Z.md"
 printf -- '---\ntarget: 12 images (sequence)\nagreement_rate: 0.917\n---\n' >"$FULL/.codex-pro/visual-xval-20261007T120000Z.md"
 ROWS='| adversarial-review-20260601T130000Z.md | adversarial-review | diff | 4/4 sections | 2026-06-01 13:00 | — |
 | rescue-20260601T123000Z.md | rescue | 修復 .codex/auth.json TCC 問題 | completed | 2026-06-01 12:30 | — |
 | review-20260601T120000Z.md | review | diff | 5 findings | 2026-06-01 12:00 | — |
 | review-20260601T140000Z.md | review | — | (unparseable frontmatter) | — | — |
+| reviewed.md | — | — | (unparseable frontmatter) | — | — |
 | verified-20261216T080000Z.md | verified | src | rejected | 2026-12-16 08:00 | check_failed |
 | visual-xval-20261007T120000Z.md | visual-xval | 12 images (sequence) | 91.7% agreement | 2026-10-07 12:00 | — |'
-status_case "all five producers and a file without frontmatter" "$FULL" "" 0 "$TABLE
+status_case "all five producers, a file without frontmatter and a file of no producer" "$FULL" "" 0 "$TABLE
 $ROWS"
 for skill in review rescue adversarial-review visual-xval verified; do
   status_case "--skill $skill lists its files and no other" "$FULL" "$skill" 0 "$TABLE
@@ -209,6 +211,8 @@ row_case "a backslash before a pipe" rescue-1.md 'task_description: grep "a\|b"'
   '| rescue-1.md | rescue | grep "a\\\|b" | — | — | — |'
 row_case "control characters in a value, and a space at its end" review-1.md $'target: a\033[2Jb\302\205c ' \
   '| review-1.md | review | a [2Jb c | — | — | — |'
+row_case "a byte that is not UTF-8 and a line separator in a value" review-1.md $'target: a\377b\342\200\250c' \
+  '| review-1.md | review | a b c | — | — | — |'
 row_case "a pipe in a file name" 'review-a|b.md' 'findings_count: 2' \
   '| review-a\|b.md | review | — | 2 findings | — | — |'
 row_case "a newline in a file name" $'review-1\n.md' 'findings_count: 2' \
@@ -222,6 +226,9 @@ fi
 row_case "50 characters are counted before the escaping" rescue-1.md \
   'task_description: |123456789|123456789|123456789|123456789|123456789|cut' \
   '| rescue-1.md | rescue | \|123456789\|123456789\|123456789\|123456789\|123456789 | — | — | — |'
+row_case "a target is not cut, and nothing below the frontmatter is read as a field or stops the row" review-1.md \
+  $'target: a target with more than fifty characters, printed whole\nfindings_count: 3\n---\nerror: timeout \377' \
+  '| review-1.md | review | a target with more than fifty characters, printed whole | 3 findings | — | — |'
 # spectra-scenario: status / Contents and names cannot change the table / an empty field
 row_case "an empty field does not take the next line" review-1.md $'target:\nfindings_count: 3\nerror: \nmodel: other' \
   '| review-1.md | review | — | 3 findings | — | — |'

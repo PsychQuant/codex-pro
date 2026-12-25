@@ -72,7 +72,7 @@ def cells(name):
     time = re.search(r"-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)\d\d", name)
     summary = ""
     try:
-        with open(os.path.join(".codex-pro", name)) as file:
+        with open(os.path.join(".codex-pro", name), errors="surrogateescape") as file:
             front = re.match(r"---\n(.*?)\n---\n", file.read(), re.DOTALL).group(1)
         count, rate = field(front, "findings_count", r"\d+"), field(front, "agreement_rate", "[0-9.]+")
         if skill == "review" and count:
@@ -88,8 +88,8 @@ def cells(name):
     return (name, skill, field(front, "target") or field(front, "task_description")[:50], summary,
             "{}-{}-{} {}:{}".format(*time.groups()) if time else "", field(front, "error", r"\w+"))
 
-def escaped(text):   # no text adds a cell or a line; a control character or a byte that is not UTF-8 becomes a space
-    text = re.sub(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]+", " ", text or "—")
+def escaped(text):   # no text adds a cell or a line: control characters, line separators, bytes that are not UTF-8
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+", " ", text or "—")
     return text.replace("\\", "\\\\").replace("|", "\\|")
 
 print("| filename | skill type | target / task | outcome summary | timestamp | error |")
