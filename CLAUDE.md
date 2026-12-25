@@ -251,7 +251,7 @@ Future skill design：先決定 category 再寫 SKILL.md、prevent 散亂的 ski
    - `ci.timeout_seconds` 可省略（預設 3600 秒，足夠跑完 `tests/run.sh`）。
    - **gate 保護的是指令設定，不是指令執行的程式**：`bash tests/run.sh` 本身是被追蹤的檔案，跑的是被檢查那個 commit 裡的測試。所以只對自己信任的 commit 跑 gate，不要拿它檢查還沒審過的外部分支。
    - **既有 clone 的遷移**：先把自己的 `local.json` 備份到工作樹之外，再拉移除追蹤的那個 commit。檔案沒改過時 git 會直接刪掉它；改過時（例如已經加了 `ci`）`git pull` 會因本機修改而中止。這時**不要照 git 的提示 stash 或 commit**：stash 會在之後 `git stash pop` 時、commit 會在 merge 時撞上 modify/delete 衝突，解衝突時 `git add` 這個檔就讓它重新被追蹤（`.gitignore` 擋不住已在 index 裡的檔），下一個 commit 又把它帶回 repo。正確做法是備份後用 `git restore --source=HEAD --staged --worktree -- .claude/.idd/local.json` 捨棄本機修改（含已暫存的），再 pull。拉完後照上面重建或放回備份。`git clean -x`／`-X` 與 `git stash -a` 也會刪掉這個被忽略的檔（以及 `state/`），跑之前同樣先備份。之後 checkout 或 bisect 到這個 commit 之前的版本時，git 會用舊的追蹤內容（沒有 `ci`）蓋掉這個被忽略的檔，切回來時再把它刪掉；所以跨過這個 commit 之前同樣先備份。
-8. **每次發版推 `v<version>` tag**（#12）：版本號改完、`tests/run.sh` 全綠、release commit 進 `main` 之後，`git tag v<version> <release commit>` 並 `git push origin v<version>`。tag 是公開面，推之前照例向維護者確認。README 與 `tests/e2e-checklist.md` 的穩定安裝指令寫 `--ref v<version>`（`tests/codex-plugin.sh` 會檢查它與 manifest 版本一致），最新開發版寫 `--ref main`。0.8.0 到 0.11.0 當時沒有推 tag，補不補由維護者決定。
+8. **每次發版推 `v<version>` tag**（#12）：版本號改完、`tests/run.sh` 全綠、release commit 進 `main` 之後，`git tag v<version> <release commit>` 並 `git push origin v<version>`。tag 是公開面，推之前照例向維護者確認。推上去的 `v*` tag 永遠不移動，也不刪掉重推：Codex 更新時會重新解析 tag，移動它就會換掉使用者已經安裝的程式；發錯了就發下一版。README 與 `tests/e2e-checklist.md` 的穩定安裝指令寫 `--ref v<version>`（`tests/codex-plugin.sh` 會檢查它與 manifest 版本一致），最新開發版寫 `--ref main`。0.8.0 到 0.11.0 當時沒有推 tag，補不補由維護者決定。
 
 ## Tests
 

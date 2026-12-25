@@ -17,11 +17,14 @@ Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 
 Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
 
-- README 新增「更新、切換版本與移除」：說明怎麼換到指定的版本、怎麼回到前一版，不再只有整個移除。已經加入 marketplace 時，Codex CLI 會拒絕另一個 `--ref`，所以步驟是先移除 plugin 與 marketplace，再用新的 `--ref` 加入並重裝。用版本 tag 加入時，`marketplace upgrade` 不會換到新版。
-- README 寫明只有推過 tag 的版本才能用 `--ref v<version>` 安裝，並附上列出 tag 的指令。0.8.0 到 0.11.0 發版時沒有推 tag。
-- `tests/e2e-checklist.md` 的 N4 加上回到前一版、再換回來的步驟，並新增測試紀錄欄位：`--ref`、解析到的 commit、manifest 版本、runtime SHA-256。原本寫「從 `marketplace add` 的 JSON 輸出讀 ref 與 commit」是錯的，那份輸出沒有這兩項；現在改用 `git rev-parse` 讀。skill 數改成十一個，並補上漏列的 `$codex-verified`。
-- `tests/codex-plugin.sh` 檢查 README 與 checklist 都有切換版本的完整步驟而且順序正確，也檢查 checklist 的 N2 列出每一個 skill。
-- **尚未實測**：切換版本的步驟對照過 Codex CLI 0.171.0 與 0.180.0 的原始碼，還沒有在真的 CLI 或 Codex App 上跑過，由 N4 人工驗收。
+- README 新增「更新、切換版本與移除」：說明怎麼換到指定的版本、怎麼回到前一版，不再只有整個移除。已經加入 marketplace 時，Codex CLI 會拒絕另一個 `--ref`，所以步驟是先移除 plugin 與 marketplace，再用新的 `--ref` 加入並重裝。用版本 tag 加入時，`marketplace upgrade` 不會換到新版。`main` 與最近一版常寫著同一個版本號，所以換完之後以 marketplace 目錄的 commit 為準。
+- README 寫明選 `main` 的後果：Codex 每次啟動都會取回設定過的 Git marketplace，commit 變了就重裝 plugin，所以不做任何事也會拿到還沒發版的 commit。
+- README 寫明只有推過 tag 的版本才能用 `--ref 'v<version>'` 安裝，並附上列出 tag 的指令。0.8.0 到 0.11.0 發版時沒有推 tag；沒有 tag 的版本可以用 release commit 的完整 SHA 固定。`--ref` 的 placeholder 都加上引號，原樣貼進 shell 時不會被當成重新導向。
+- 有哪些 skill 由安裝的 commit 決定：0.11.0 有十個，`main` 有十一個。README 與 `AGENTS.md` 的安裝說明不再寫總數。`tests/e2e-checklist.md` 寫明測哪個 tag 就用那個 tag 的 commit 裡的檢核表，總數也全部拿掉，只由 N2 列出名稱，並補上漏列的 `$codex-verified`。檢核表 A 段（Claude Code 的安裝）原本只寫兩個 skill，現在改看 N2 的清單。
+- `tests/e2e-checklist.md` 的 N1 確認 tag 指到 release commit，annotated tag 也看得到它指到的 commit。N4 加上回到前一版、再換回來的步驟；沒有更早的 tag 時，用前一版 release commit 的完整 SHA。新增測試紀錄欄位：`--ref`、解析到的 commit、manifest 版本、runtime SHA-256。原本寫「從 `marketplace add` 的 JSON 輸出讀 ref 與 commit」是錯的，那份輸出沒有這兩項；現在改用 `git rev-parse` 讀。紀錄只抄值本身，不貼整行輸出或 JSON，因為裡面有絕對路徑。
+- 發版規則（`CLAUDE.md` 第 8 項）：推上去的 `v*` tag 永遠不移動，發錯了就發下一版。
+- `tests/codex-plugin.sh` 檢查 README 與檢核表都有切換版本的完整步驟而且順序正確、`--ref` 的 placeholder 有引號、N2 列出的名稱與出貨的 skill 完全相同、安裝說明沒有寫 skill 總數、測試紀錄的每一列都有步驟會填。規格裡的「ten skills」改成「每一個出貨的 skill」。
+- **尚未實測**：切換版本、啟動時自動更新、用 SHA 固定，都是對照 Codex CLI 0.171.0 與 0.180.0 的公開原始碼寫的，還沒有在真的 CLI 或 Codex App 上跑過。切換版本由 N4 人工驗收。
 
 Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 
