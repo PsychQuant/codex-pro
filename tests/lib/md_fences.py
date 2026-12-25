@@ -3,10 +3,12 @@
 
 A fence opens with three or more backticks or tildes (an info string may follow; after
 backticks it may not hold a backtick) and closes with a line of the same character, at least
-as long as the opening run, followed by nothing but spaces or tabs. A shorter run, or a run
-of the other character, is content of the open block. A block that is never closed runs to
-the end of the file. Leading spaces before a fence are accepted, as the tests did before, so
-that a fence inside a list item counts; the content keeps its own indentation except for the
+as long as the opening run, followed by nothing but spaces or tabs. A shorter run, a run of
+the other character, or a line indented four or more spaces deeper than the opening fence is
+content of the open block. A block that is never closed runs to the end of the file. Leading
+spaces before an opening fence are accepted, as the tests did before, so that a fence inside
+a list item counts. This helper does not know lists, so it also takes a fence line in a block
+of indented code for an opening fence. The content keeps its own indentation except for the
 spaces the opening fence was indented by.
 
 A heading line inside a fenced block (for instance a shell comment such as `# note`) is not a
@@ -44,7 +46,7 @@ def parse(text):
         match = FENCE_OPEN.match(lines[i])
         if match and not (match.group(2)[0] == "`" and "`" in match.group(3)):
             indent, run, info = len(match.group(1)), match.group(2), match.group(3).strip()
-            close = re.compile(r"^ *%s{%d,}[ \t]*$" % (re.escape(run[0]), len(run)))
+            close = re.compile(r"^ {0,%d}%s{%d,}[ \t]*$" % (indent + 3, re.escape(run[0]), len(run)))
             j = i + 1
             while j < len(lines) and not close.match(lines[j]):
                 j += 1
