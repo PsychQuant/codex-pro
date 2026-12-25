@@ -102,20 +102,29 @@ fi
 
 ### Check 3: Plugin manifest self-check
 
-執行以下純 read-only Bash 解析 plugin 自身 manifest（`python3` 只 parse JSON、不寫檔）：
+執行以下純 read-only Bash 解析 plugin 自身 manifest（`python3` 只 parse JSON、不寫檔）。
+Claude Code 載入 skill 時，plugin 根目錄變數只有一字不差的寫法會被替換：錢字號加大括號，大括號裡只有變數名稱。
+大括號裡多了任何東西（例如預設值的 `:-`），或是沒有大括號，都會原樣留下，
+而執行這段的 shell 沒有這個變數：有預設值的寫法會改讀預設值指的目錄，沒有預設值的會從檔案系統的根目錄找起，
+兩種都讀不到這個 plugin 的 manifest，所以這裡只用那個寫法（#53）。
+`python3` 加上 `-I -B`：不從目前工作目錄與 `PYTHON*` 環境變數載入模組，也不寫 `__pycache__`，
+專案裡若有 `json.py` 之類與標準函式庫同名的檔案，不會被載入，也不會留下檔案。
+`-X utf8` 讓讀 manifest 與印出路徑都用 UTF-8，和 locale 無關：
 
 ```bash
-plugin_root="${CLAUDE_PLUGIN_ROOT:-$(pwd)}"
+plugin_root="${CLAUDE_PLUGIN_ROOT}"
 manifest="$plugin_root/.claude-plugin/plugin.json"
 
 if [ ! -r "$manifest" ]; then
   echo "not_found path=$manifest"
+elif ! python3 -I -B -c '' >/dev/null 2>&1; then
+  echo "python_missing path=$manifest"
 else
-  python3 - "$manifest" <<'PY'
+  python3 -I -B -X utf8 - "$manifest" <<'PY'
 import json, sys
 path = sys.argv[1]
 try:
-    d = json.load(open(path))
+    d = json.load(open(path, encoding="utf-8"))
     print(f"ok name={d.get('name','?')} version={d.get('version','?')} path={path}")
 except json.JSONDecodeError as e:
     print(f"parse_error: line {e.lineno} col {e.colno}: {e.msg} (path={path})")
@@ -132,6 +141,7 @@ fi
 | `ok name=codex-pro version=<v> path=...` | ✓ | `.claude-plugin/plugin.json` 解析成功（`codex-pro` v<v>） | N/A |
 | `ok name=<其他>` | ⚠ | manifest 解析成功但 name 非 `codex-pro` | 確認 plugin 安裝來源是否正確 |
 | `not_found path=...` | ✗ | 找不到 manifest（`.claude-plugin/plugin.json`） | 確認 plugin 目錄結構完整、重新安裝 plugin |
+| `python_missing path=...` | ⚠ | 找到 manifest，但沒有能執行的 `python3` 可以解析它 | 安裝 Xcode Command Line Tools（`xcode-select --install`） |
 | `parse_error: ...` | ✗ | 顯示 parse error 訊息（含行列號）| 檢查 manifest JSON syntax；若 plugin 由 marketplace 安裝，重新跑 `/plugin update codex-pro` |
 
 ### Check 4: visual-xval 前置需求
