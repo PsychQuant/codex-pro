@@ -2956,7 +2956,7 @@ def start(*a, **k):
 xval.runtime = lambda r: stub
 xval.resolve_runtime = lambda: stub
 xval.subprocess.Popen = start
-try:   # main() prints its own answer first; the last line is this probe's
+try:   # main() prints its own answer first; the last line comes from this probe
     xval.main(["ask", "--run", run, "--round", "1"])
 except SystemExit:
     pass
@@ -3673,7 +3673,7 @@ xval.runtime = lambda r: stub
 xval.resolve_runtime = lambda: stub
 original = run_files.enter
 calls = []
-def enter(*a, **k):   # the ledger cannot take the request's commit once, then works again
+def enter(*a, **k):   # the ledger cannot take the commit of the request once, then works again
     calls.append(1)
     if len(calls) == 1:
         raise OSError(28, "No space left on device")

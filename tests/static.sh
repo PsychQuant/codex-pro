@@ -137,7 +137,7 @@ jobs:
       - name: The layers that run what users run on macOS
         run: >-
           PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh
-          setup codex-runtime batch review rescue adversarial-review status result config verified
+          static setup codex-runtime batch review rescue adversarial-review status result config verified
       - name: visual-xval with the Python of the runner (it needs 3.10)
         if: ${{ !cancelled() }}
         run: bash tests/run.sh visual-xval

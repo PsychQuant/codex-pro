@@ -529,19 +529,14 @@ fi
 # still 3.9 on supported hosts.  Execute the exact embedded checker with that
 # interpreter so newer developer Pythons cannot hide annotation incompatibility.
 checker_source=$(python3 - "$0" <<'PY_SOURCE'
+import re
 import sys
-from pathlib import Path
 
-script = Path(sys.argv[1]).read_text(encoding="utf-8")
-start_marker = "contract_output=$(python3 - \"$REPO_ROOT\" \"$EXPECTED_NAME\" \"$EXPECTED_VERSION\" <<'PY' 2>&1\n"
-start = script.find(start_marker)
-if start < 0:
-    raise SystemExit("embedded contract checker start marker not found")
-start += len(start_marker)
-end = script.find("\nPY\n)", start)
-if end < 0:
-    raise SystemExit("embedded contract checker end marker not found")
-sys.stdout.write(script[start:end])
+script = open(sys.argv[1], encoding="utf-8").read()
+found = re.search(r"^contract_output=[^\n]*\n(.*?)\nPY$", script, re.M | re.S)
+if not found:
+    raise SystemExit("embedded contract checker not found")
+sys.stdout.write(found.group(1))
 PY_SOURCE
 )
 checker_source_exit=$?
