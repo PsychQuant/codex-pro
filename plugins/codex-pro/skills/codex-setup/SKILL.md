@@ -103,8 +103,11 @@ fi
 ### Check 3: Plugin manifest self-check
 
 執行以下純 read-only Bash 解析 plugin 自身 manifest（`python3` 只 parse JSON、不寫檔）。
-Claude Code 載入 skill 時，plugin 根目錄變數只有不帶預設值的寫法會被替換，帶預設值的寫法（例如加上 `:-`）
-會原樣留下，而執行這段的 shell 沒有這個變數，結果會改讀目前工作目錄，所以這裡不加預設值（#53）：
+Claude Code 載入 skill 時，plugin 根目錄變數只有一字不差的寫法會被替換：錢字號加大括號，大括號裡只有變數名稱，
+也就是下面程式區塊第一行的寫法。大括號裡多了任何東西（例如預設值的 `:-`），或是沒有大括號，都會原樣留下，
+而執行這段的 shell 沒有這個變數，結果會改讀目前工作目錄，所以這裡只用那個寫法（#53）。
+`python3` 加上 `-I -B`：不從目前工作目錄與 `PYTHON*` 環境變數載入模組，也不寫 `__pycache__`，
+專案裡若有 `json.py` 之類與標準函式庫同名的檔案，不會被載入，也不會留下檔案：
 
 ```bash
 plugin_root="${CLAUDE_PLUGIN_ROOT}"
@@ -113,7 +116,7 @@ manifest="$plugin_root/.claude-plugin/plugin.json"
 if [ ! -r "$manifest" ]; then
   echo "not_found path=$manifest"
 else
-  python3 - "$manifest" <<'PY'
+  python3 -I -B - "$manifest" <<'PY'
 import json, sys
 path = sys.argv[1]
 try:

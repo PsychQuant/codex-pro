@@ -6,6 +6,10 @@ Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
 
 - `codex-setup` 的 Check 3（plugin manifest 自我檢查）改用 `plugin_root="${CLAUDE_PLUGIN_ROOT}"`。此前寫成帶預設值的 `${CLAUDE_PLUGIN_ROOT:-$(pwd)}`，Claude Code 載入 skill 時只替換一字不差的 `${CLAUDE_PLUGIN_ROOT}`，帶預設值的寫法原樣留下，執行時又沒有這個變數，所以檢查讀的是目前工作目錄：一般專案裡回報 `not_found`，在別的 plugin 的 repo 裡則回報那個 plugin。Codex 版本本來就不含這項檢查，產生的副本不變。
 - `tests/setup.sh` 從來源 SKILL.md 取出 Check 3 的程式區塊，檢查 `${CLAUDE_PLUGIN_ROOT}` 後面沒有預設值之類的運算子，並照 Claude Code 的方式替換後，在變數未設定、目前目錄另有一份 manifest 的情況下執行，確認讀到的是 plugin 自己的 manifest。另一項檢查確認來源 SKILL.md 只在程式區塊裡寫出這個變數，因為 Claude Code 連說明文字裡的也會替換成路徑。測試裡原本那份 Check 3 的複本也一併改掉。
+- Check 3 的 `python3` 改成 `python3 -I -B -`（PR #54 的審查第 1 項）。此前沒有這兩個旗標，Python 會先從目前工作目錄找模組，專案裡若有 `json.py`、`types.py` 或 `enum.py`，Check 3 就以結果表沒有涵蓋的 traceback 結束，還留下 `__pycache__`，違反 skill 不寫檔的承諾。這一行比 #53 早，但改成讀 plugin 自己的 manifest 之後，它在每個專案裡都會執行。`tests/setup.sh` 在放了這些檔案的專案目錄裡、並讓 `PYTHONPATH` 指向另一個放了同樣檔案的目錄，照 Claude Code 的方式執行 Check 3，確認讀到 plugin 的 manifest、沒有載入任何一個檔案、也沒有留下 `__pycache__` 或 `.pyc`。測試裡那份 Check 3 的複本也加上這兩個旗標。
+- `tests/setup.sh` 檢查 Check 3 的每一個 bash 區塊，不再只看第一個（第 2 項）：每個區塊都要是合法的 bash、啟動 `python3` 時都要帶 `-I -B`，整節之中這個變數只能以一字不差的寫法出現，帶 `:-` 之類運算子或沒有大括號的寫法都會被抓到。另有三個變造過的 SKILL.md 副本（多一個帶預設值的區塊、多一個四個反引號的區塊、多一個沒有旗標的 `python3`），確認檢查會回報它們。
+- 程式區塊改由新的 `tests/lib/md_fences.py` 依 CommonMark 的規則讀取（第 3 項）：四個以上反引號的 fence 要遇到至少同樣長度的結束行才結束，波浪號的 fence 也算 fence，區塊裡像標題的行（例如 shell 註解）不會結束一節。說明文字的檢查與 `skill_block` 都改用它，並以兩份小型範例檔確認：四個反引號的 fence 裡包著三個反引號的區塊、後面再接一個區塊時，fence 之後的說明文字仍算說明文字；波浪號 fence 裡的變數不算說明文字。
+- SKILL.md 的說明改正（第 4 項）：會被替換的條件是一字不差的寫法，也就是錢字號加大括號、大括號裡只有變數名稱；大括號裡多了任何東西，或是沒有大括號，都會原樣留下。先前的說法只提到「不帶預設值」，而沒有大括號的寫法同樣不帶預設值，卻不會被替換。
 
 Issue: [#24](https://github.com/PsychQuant/codex-pro/issues/24)
 
