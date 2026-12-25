@@ -278,7 +278,7 @@ emit(
     f"actual={dict(versions)!r}",
 )
 
-# Claude Code automatically exposes a plugin root's bin/ directory on Bash
+# Claude Code automatically exposes the bin/ directory of a plugin root on Bash
 # PATH.  The native-only runtime sources therefore live under runtime/ and
 # are mapped to bin/ only when the Codex bundles are generated.
 for executable in ("codex-call", "codex-pro-call"):
@@ -387,12 +387,26 @@ documentation = {
     ),
 }
 
+# #12: the way to another version, and back. The Codex CLI refuses a second add with
+# another ref, so the marketplace is removed first; the order is part of the contract.
+# The placeholder is quoted: pasted as it is, a bare <version> is a shell redirection.
+switch_version_steps = (
+    "codex plugin remove codex-pro@codex-pro --json "
+    "codex plugin marketplace remove codex-pro --json "
+    "codex plugin marketplace add PsychQuant/codex-pro --ref 'v<version>' --json "
+    "codex plugin add codex-pro@codex-pro --json "
+    "codex plugin list --marketplace codex-pro --json"
+)
+
 required_tokens = {
     "README.md": (
         "codex plugin marketplace add PsychQuant/codex-pro",
-        # #12: the stable install names this release's tag, the latest one names main
+        # #12: the stable install names the tag of this release, the latest one names main
         f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
         "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
+        switch_version_steps,
+        "git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v<version>' 'v<version>^{}'",
+        'git -C "<installedRoot>" rev-parse HEAD',
         "codex plugin marketplace upgrade codex-pro",
         "codex plugin remove codex-pro@codex-pro",
         "macOS",
@@ -428,8 +442,13 @@ required_tokens = {
         "CODEX_PRO_E2E_WORKDIR",
         f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
         "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
-        f"git ls-remote --tags origin v{expected_version}",
+        f"git clone --branch v{expected_version} https://github.com/PsychQuant/codex-pro",
+        # the second pattern shows an annotated tag, which Codex installs again at every start
+        f"git ls-remote --tags origin 'v{expected_version}' 'v{expected_version}^{{}}'",
+        f"git merge-base --is-ancestor v{expected_version} origin/main",
         "記下實際解析到的 ref 與 manifest 版本",
+        "| 時機 | `--ref` | 解析到的 commit | manifest 版本 | runtime SHA-256 |",
+        switch_version_steps,
         "codex plugin marketplace list --json",
         "codex plugin add",
         "新 Codex",
@@ -441,7 +460,6 @@ required_tokens = {
         "marketplace upgrade",
         "plugin remove",
         "Codex App",
-        "十個 skill",
         "獨立 macOS 登入帳號或 disposable VM",
         "不讀 `CODEX_HOME`",
         "完全結束並重啟 Codex App",
@@ -462,15 +480,60 @@ for label, tokens in required_tokens.items():
         f"missing={missing!r}",
     )
 
-# #12: no install line pins a version tag other than this release's
+# #12: no install line pins a version tag other than the one of this release, and the checklist names no other. bash 3.2 counts the quotes
+# and backticks of this heredoc, so these patterns write a single one as \x27 and \x60.
 stale_refs = sorted({
     f"{label}: {ref}"
     for label in ("README.md", "AGENTS.md", "Codex installation e2e checklist")
-    for ref in re.findall(r"--ref (v[0-9][0-9A-Za-z.+-]*)", documentation[label])
+    for ref in re.findall(r"--ref \x27?(v[0-9][0-9A-Za-z.+-]*)", documentation[label])
     if ref != f"v{expected_version}"
+} | {
+    f"Codex installation e2e checklist: {tag}"
+    for tag in re.findall(r"\bv[0-9]+\.[0-9]+\.[0-9]+\b", documentation["Codex installation e2e checklist"])
+    if tag != f"v{expected_version}"
 })
-emit(not stale_refs, "every --ref v<version> in the install documentation names this release",
+emit(not stale_refs, "every --ref v<version> in the install documentation, and every tag in the checklist, names this release",
      f"stale={stale_refs!r}")
+
+unquoted_placeholders = sorted({
+    f"{label}: {match}"
+    for label in ("README.md", "AGENTS.md", "Codex installation e2e checklist")
+    for match in re.findall(r"--ref [^\x27\s]*<[^\s\x60]*", documentation[label])
+})
+emit(not unquoted_placeholders, "every --ref placeholder in the install documentation is quoted",
+     f"unquoted={unquoted_placeholders!r}")
+
+# #12: the skills belong to the installed commit, and a tagged version can have fewer than this tree.
+# So the checklist names them once, and no install text states how many there are.
+checklist_text = documentation["Codex installation e2e checklist"]
+shipped_skills = sorted(path.parent.name for path in (claude_plugin_root / "skills").glob("*/SKILL.md"))
+n2_steps = checklist_text.partition("### N2.")[2].partition("### N3.")[0].split("\n- [ ] ")
+# spectra-scenario: tests / The checklist belongs to the commit it is in / N2 names the skills of its own commit
+named_skills = sorted(set(re.findall(
+    r"`\$(codex-[a-z-]+)`", "".join(step for step in n2_steps if "可探索" in step))))
+emit(named_skills == shipped_skills, "the N2 step that lists the skills names every shipped skill and no other",
+     f"named={named_skills!r}, shipped={shipped_skills!r}")
+
+install_texts = {
+    "README.md": documentation["README.md"].partition("\n## Codex 原生安裝\n")[2].partition("\n## ")[0],
+    "AGENTS.md": documentation["AGENTS.md"].partition("\n原生 CLI 安裝：\n")[2],
+    "Codex installation e2e checklist": checklist_text,
+}
+emit(all(install_texts.values()), "the install text of each document is found",
+     f"empty={[label for label, text in install_texts.items() if not text]!r}")
+skill_counts = [
+    f"{label}: {match}"
+    for label, text in install_texts.items()
+    for match in re.findall(
+        r"(?:[0-9]+|[二兩三四五六七八九十][一二三四五六七八九十]*) ?個\s*(?:\S+\s+)?(?:skill|名稱)", text)
+]
+emit(not skill_counts, "no install text states a number of skills", f"found={skill_counts!r}")
+
+# Each row of the test record is filled in by one step, and the other way round
+record_rows = re.findall(r"^\| (N[0-9] [^|]*[^| ]) +\|", checklist_text, re.MULTILINE)
+recorded_steps = re.findall(r"紀錄的「(N[0-9] [^」]+)」", re.sub(r"\s+", " ", checklist_text))
+emit(bool(record_rows) and record_rows == recorded_steps, "the test record has one row for each step that fills it in",
+     f"rows={record_rows!r}, steps={recorded_steps!r}")
 
 profile_text = documentation["profile contract"]
 emit(

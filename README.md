@@ -124,13 +124,20 @@ codex plugin add codex-pro@codex-pro --json
 codex plugin marketplace add PsychQuant/codex-pro --ref main --json
 ```
 
-換版本時先移除 marketplace 再以新的 `--ref` 加入（見下方的移除步驟）。0.8.0 到 0.11.0 當時沒有推 tag；
-某個版本的 tag 是否存在，以 repo 的 tag 列表為準，不存在時 `--ref v<version>` 會失敗而不是退回 `main`。
+選 `main` 之後不必做任何事，下次啟動 Codex 就會換成當時最新的 commit，包括還沒發版的。
+
+只有推過 tag 的版本才能用 `--ref 'v<version>'` 安裝。0.8.0 到 0.11.0 發版時沒有推 tag，所以安裝前先列出目前有哪些版本 tag：
+
+```bash
+git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'
+```
+
+列表裡沒有的版本，`marketplace add` 會失敗，不會退回 `main`。這時可以改用完整的 commit SHA（40 個字元）固定：在 [`main` 的 commit 記錄](https://github.com/PsychQuant/codex-pro/commits/main)選定要用的那一個 commit，寫成 `--ref '<完整 SHA>'`。沒有 tag 的版本，版本號改完之後可能還有修正，所以要選哪一個 commit 由你決定，不要只看版本號。
 
 `plugin list --marketplace ...` 對尚未設定的名稱可能仍以空陣列、exit 0 回應，所以第二行
 的 marketplace listing 是必要驗證，不能只看 exit status。
 
-安裝後請開啟一個**新 task**，先叫用 `$codex-setup`；既有 task 不保證會重新探索剛安裝的 skill。完整驗收步驟見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md)。
+安裝後請開啟一個**新 task**，先叫用 `$codex-setup`；既有 task 不保證會重新探索剛安裝的 skill。有哪些 skill 依安裝的版本而定，穩定版可能比本頁寫的少。完整驗收步驟見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md)。
 
 本機開發可直接加入 clone：
 
@@ -139,7 +146,9 @@ codex plugin marketplace add /absolute/path/to/codex-pro --json
 codex plugin add codex-pro@codex-pro --json
 ```
 
-Git marketplace 更新後，以移除再安裝確保 plugin cache 取用新 snapshot：
+### 更新、切換版本與移除
+
+**跟著 `main` 更新。** 用 `--ref main` 加入時，Codex 每次啟動都會取回設定過的 Git marketplace，commit 變了就重裝 plugin。所以不做任何事，下次啟動也會拿到還沒發版的 commit。想馬上更新，就先取回最新的 snapshot，再移除並重裝 plugin，確保 plugin cache 取用新內容：
 
 ```bash
 codex plugin marketplace upgrade codex-pro --json
@@ -147,17 +156,48 @@ codex plugin remove codex-pro@codex-pro --json
 codex plugin add codex-pro@codex-pro --json
 ```
 
-回復或完整移除時，先移除 plugin，再移除 marketplace；不會刪除專案既有的 `.codex-pro/` 結果檔：
+用版本 tag 加入時，`marketplace upgrade` 只會重新取回同一個 tag，不會換到新版。要換版本，照下面的步驟做。
+
+**切換到指定版本，或回到前一版。** 往新版換和往舊版退是同一組步驟。先確認目標版本有 tag，把 `<version>` 換成版本號：
+
+```bash
+git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v<version>' 'v<version>^{}'
+```
+
+沒有印出任何一行，就表示那一版沒有 tag。這時先停下，不要移除現有的安裝；要改用 commit SHA 固定，見上面的安裝說明。有印出來時，行首就是 tag 指到的 commit；印出兩行的話，以 `^{}` 那一行為準。接著依序執行：
+
+```bash
+codex plugin remove codex-pro@codex-pro --json
+codex plugin marketplace remove codex-pro --json
+codex plugin marketplace add PsychQuant/codex-pro --ref 'v<version>' --json
+codex plugin add codex-pro@codex-pro --json
+codex plugin list --marketplace codex-pro --json
+```
+
+- 一定要先移除 marketplace。已經加入 `codex-pro` 時，直接用另一個 `--ref` 再加入一次會被 Codex CLI 拒絕。
+- 最後一行印出的 `version` 應該是目標版本。
+- `main` 與最近一版常寫著同一個版本號，只看 `version` 分不出來，要看 marketplace 目錄的 commit：`git -C "<installedRoot>" rev-parse HEAD`。`installedRoot` 在 `marketplace add` 的輸出裡。這個 commit 要等於 tag 指到的 commit。
+- 確認之後開一個**新 task**，跑 `$codex-setup` 確認環境。
+- 要改回最新的開發版本，把 `'v<version>'` 換成 `main`。
+- Codex 原生套件從 0.8.0 開始才有，更早的版本不能這樣安裝。
+
+這組指令、用完整 SHA 固定與啟動時自動更新，都在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。開新 task 載入 skill、Codex App 與 GitHub 上真的 tag 還沒有試過。人工測試見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4。
+
+**完整移除。** 先移除 plugin，再移除 marketplace：
 
 ```bash
 codex plugin remove codex-pro@codex-pro --json
 codex plugin marketplace remove codex-pro --json
 ```
 
+切換版本與移除都不會刪除專案既有的 `.codex-pro/` 結果檔。
+
+### Codex App
+
 Codex App 使用者要先在 Terminal 執行 `codex plugin marketplace add
 PsychQuant/codex-pro --ref v0.11.0 --json`（或 `--ref main`），完全結束並重啟 App，再從 Plugins Directory 選擇
-`codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查十一個 skill。App 的可見性、
-更新與解除安裝仍是發行前的人工 gate。本專案尚未宣稱已進入 OpenAI 官方 plugin
+`codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查 skill 清單（有哪些 skill 依安裝的版本而定）。
+App 的可見性、更新與解除安裝仍是發行前的人工 gate。本專案尚未宣稱已進入 OpenAI 官方 plugin
 directory；0.8.0 發布後仍須依[官方 plugin 提交流程](https://developers.openai.com/plugins/deploy/submission)
 另行完成 directory submission 與審核，實際要求以提交當時的官方文件為準。
 

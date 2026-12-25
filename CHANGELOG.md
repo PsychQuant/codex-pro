@@ -36,6 +36,17 @@ Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。
 - `tests/static.sh` 的角色表檢查遇到重複的角色或欄位會失敗並指名（`role <name> appears twice`、`<role>.<field> appears twice`）；讀不到角色表或 `defaults.json` 時印出 `roles.yaml: the registry could not be read`，不再是冒號後空白的訊息。第二項檢查（`proof-hard-ultrafast`）沒有跑到時，訊息分別寫明是讀不到角色表，或是第一項檢查已提早停下。
 
+Issue: [#12](https://github.com/PsychQuant/codex-pro/issues/12)
+
+- README 新增「更新、切換版本與移除」：說明怎麼換到指定的版本、怎麼回到前一版，不再只有整個移除。已經加入 marketplace 時，Codex CLI 會拒絕另一個 `--ref`，所以步驟是先移除 plugin 與 marketplace，再用新的 `--ref` 加入並重裝。用版本 tag 加入時，`marketplace upgrade` 不會換到新版。`main` 與最近一版常寫著同一個版本號，所以換完之後以 marketplace 目錄的 commit 為準。
+- README 寫明選 `main` 的後果：Codex 每次啟動都會取回設定過的 Git marketplace，commit 變了就重裝 plugin，所以不做任何事也會拿到還沒發版的 commit。
+- README 寫明只有推過 tag 的版本才能用 `--ref 'v<version>'` 安裝，並附上列出 tag 的指令。0.8.0 到 0.11.0 發版時沒有推 tag；沒有 tag 的版本可以用完整的 commit SHA 固定。`--ref` 的 placeholder 都加上引號，原樣貼進 shell 時不會被當成重新導向。
+- 有哪些 skill 由安裝的 commit 決定：0.11.0 有十個，`main` 有十一個。README 與 `AGENTS.md` 的安裝說明不再寫總數。`tests/e2e-checklist.md` 寫明測哪個 tag 就用那個 tag 的 commit 裡的檢核表，另外 clone 一份來做，不動日常的 clone，總數也全部拿掉，只由 N2 列出名稱，並補上漏列的 `$codex-verified`。檢核表 A 段（Claude Code 的安裝）原本只寫兩個 skill，現在改看 N2 的清單。
+- `tests/e2e-checklist.md` 的 N1 確認 tag 在 `main` 上，而且不是 annotated tag：Codex 會在每次啟動時重裝那種 tag。N4 加上回到前一版、再換回來的步驟；沒有更早的 tag 時，用較早的 commit 的完整 SHA。新增測試紀錄欄位：`--ref`、解析到的 commit、manifest 版本、runtime SHA-256。原本寫「從 `marketplace add` 的 JSON 輸出讀 ref 與 commit」是錯的，那份輸出沒有這兩項；現在改用 `git rev-parse` 讀。紀錄只抄值本身，不貼整行輸出或 JSON，因為裡面有絕對路徑。
+- 發版規則（`CLAUDE.md` 第 8 項）：用 lightweight tag；推上去的 `v*` tag 永遠不移動，發錯了就發下一版。
+- `tests/codex-plugin.sh` 檢查 README 與檢核表都有切換版本的完整步驟而且順序正確、`--ref` 的 placeholder 有引號、N2 列出的名稱與出貨的 skill 完全相同、安裝說明沒有寫 skill 總數、測試紀錄的每一列都有步驟會填。規格裡的「ten skills」改成「每一個出貨的 skill」。
+- **已實測**：切換版本、回到前一版、用 SHA 固定的指令，以及啟動時自動更新，在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。**尚未實測**：開新 task 載入 skill、Codex App，以及 GitHub 上真的 tag。這些由檢核表人工驗收。
+
 Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 
 - `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
