@@ -117,7 +117,7 @@ manifest="$plugin_root/.claude-plugin/plugin.json"
 
 if [ ! -r "$manifest" ]; then
   echo "not_found path=$manifest"
-elif ! command -v python3 >/dev/null 2>&1; then
+elif ! python3 -I -B -c '' >/dev/null 2>&1; then
   echo "python_missing path=$manifest"
 else
   python3 -I -B -X utf8 - "$manifest" <<'PY'
@@ -141,7 +141,7 @@ fi
 | `ok name=codex-pro version=<v> path=...` | ✓ | `.claude-plugin/plugin.json` 解析成功（`codex-pro` v<v>） | N/A |
 | `ok name=<其他>` | ⚠ | manifest 解析成功但 name 非 `codex-pro` | 確認 plugin 安裝來源是否正確 |
 | `not_found path=...` | ✗ | 找不到 manifest（`.claude-plugin/plugin.json`） | 確認 plugin 目錄結構完整、重新安裝 plugin |
-| `python_missing path=...` | ⚠ | 找到 manifest，但沒有 `python3` 可以解析它 | 安裝 Xcode Command Line Tools（`xcode-select --install`） |
+| `python_missing path=...` | ⚠ | 找到 manifest，但沒有能執行的 `python3` 可以解析它 | 安裝 Xcode Command Line Tools（`xcode-select --install`） |
 | `parse_error: ...` | ✗ | 顯示 parse error 訊息（含行列號）| 檢查 manifest JSON syntax；若 plugin 由 marketplace 安裝，重新跑 `/plugin update codex-pro` |
 
 ### Check 4: visual-xval 前置需求

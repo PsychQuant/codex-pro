@@ -2,8 +2,8 @@
 # tests/setup.sh — Layer 2: behavioral simulation of the setup skill's
 # checks (OAuth token / bundled producer runtime / plugin manifest self-check /
 # visual-xval prerequisites) in isolated environments, plus the read-only
-# discipline verification. The runtime and visual-xval checks run the code
-# blocks of the skill itself, taken from SKILL.md, not a copy of them.
+# discipline verification. The runtime, manifest and visual-xval checks run the
+# code blocks of the skill itself, taken from SKILL.md, not a copy of them.
 
 set -uo pipefail
 
@@ -298,8 +298,6 @@ check3_problems() {
       echo "bash block $i is empty or not valid bash"
     fi
   done
-  # A here-string and not a pipe: grep -q stops at the first hit, and under pipefail the writer
-  # that is still busy would turn that hit into a miss.
   section="$SETUP_TEST_ROOT/check3-section.md"
   if ! python3 -I -B "$MD_FENCES" section "$file" "$check3_heading" >"$section"; then
     echo "the section could not be read"; return
@@ -358,6 +356,10 @@ insert = {
     "python-second-call": "```bash\npython3 -I -B -c 'print(1)' && python3 -c 'import json'\n```\n\n",
     "python-version": "```bash\npython3.12 - <<'PY'\nprint(1)\nPY\n```\n\n",
     "python-sh": "```sh\npython3 - <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-quoted-dash": "```bash\npython3 \"-\" <<'PY'\nprint(1)\nPY\n```\n\n",
+    "python-variable-flags": "```bash\npython3 $flags -c 'print(1)'\n```\n\n",
+    "python-looked-up": "```bash\n\"$(command -v python3)\" -c 'print(1)'\n```\n\n",
+    "python-backticks": "```bash\nout=`cat x.py | python3`\n```\n\n",
 }[sys.argv[2]]
 # Put the extra block after the first block of the section.
 start = text.index(heading)
@@ -385,6 +387,10 @@ python-late-flags|python3 without -I -B:
 python-second-call|python3 without -I -B:
 python-version|python3 without -I -B:
 python-sh|python3 without -I -B:
+python-quoted-dash|python3 without -I -B:
+python-variable-flags|python3 without -I -B:
+python-looked-up|python3 without -I -B:
+python-backticks|python3 without -I -B:
 MUTATIONS
 
 # Claude Code replaces the variable everywhere in the loaded skill, prose
@@ -462,8 +468,11 @@ mkdir -p "$check3_plugin/.claude-plugin" "$check3_project/.claude-plugin" "$chec
 printf '{"name":"another-plugin","version":"0.0.1"}\n' >"$check3_project/.claude-plugin/plugin.json"
 assert_eq "not_found path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
   "Check 3 reports not_found for a plugin without a manifest, whatever the current directory holds"
-printf '{ this is not valid json\n' >"$check3_manifest"
-out=$(cd "$check3_project" && check3_run "$check3_plugin")
+broken_manifest_report() {
+  printf '{ this is not valid json\n' >"$CLAUDE_PLUGIN_ROOT/.claude-plugin/plugin.json"
+  cd "$check3_project" && check3_run "$CLAUDE_PLUGIN_ROOT"
+}
+out=$(with_fake_plugin_root broken_manifest_report)
 assert_contains "$out" "parse_error: line 1 col " "Check 3 reports parse_error with the line for a manifest that is not JSON"
 printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_manifest"
 assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
@@ -472,6 +481,11 @@ check3_nopython="$SETUP_TEST_ROOT/check3 no python"
 mkdir -p "$check3_nopython"
 assert_eq "python_missing path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin" PATH="$check3_nopython")" \
   "Check 3 says so when there is no python3 to read the manifest with"
+# macOS without the Command Line Tools has a /usr/bin/python3 that only asks for them.
+printf '#!/bin/bash\necho "xcode-select: note: no developer tools were found" >&2\nexit 1\n' >"$check3_nopython/python3"
+chmod +x "$check3_nopython/python3"
+assert_eq "python_missing path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin" PATH="$check3_nopython")" \
+  "Check 3 says so when python3 is there but cannot run"
 assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_empty" && check3_run "$check3_plugin")" \
   "Check 3 as Claude Code loads it finds the manifest from a project without one"
 
