@@ -346,7 +346,7 @@ Recursive comparison SHALL enumerate actual files below every generator-owned ex
 #### Scenario: Existing broken-link class is detected
 
 - **WHEN** a generated shared reference or `codex-batch/references/script-template.sh` is absent
-- **THEN** bundle parity fails even when all ten SKILL.md files match a fresh transformation
+- **THEN** bundle parity fails even when every `SKILL.md` file matches a fresh transformation
 
 #### Scenario: Both committed bundles are current
 
@@ -360,142 +360,14 @@ Recursive comparison SHALL enumerate actual files below every generator-owned ex
 
 #### Scenario: Extra file in an owned skill directory is detected
 
-- **WHEN** an additional file exists below one of the ten expected generated skill directories but is absent from the manifests
+- **WHEN** an additional file exists below an expected generated skill directory but is absent from the manifests
 - **THEN** recursive parity fails and names that extra owned path
 
+##### Example: one extra file fails the parity test
 
-<!-- @trace
-source: add-native-codex-plugin
-updated: 2026-08-10
-code:
-  - THIRD_PARTY_NOTICES.md
-  - tests/codex-plugin.sh
-  - scripts/generate-codex-skills.sh
-  - tests/rescue.sh
-  - plugins/codex-pro/runtime/codex-pro-call
-  - skills/codex-review/SKILL.md
-  - .codex/skills/codex-setup/SKILL.md
-  - .codex/skills/codex-adversarial-review/SKILL.md
-  - tests/adversarial-review.sh
-  - tests/review.sh
-  - tests/setup.sh
-  - tests/run-dispatcher.sh
-  - plugins/codex-pro/THIRD_PARTY_NOTICES.md
-  - tests/codex-runtime.sh
-  - AGENTS.md
-  - plugins/codex-pro/runtime/codex-call
-  - skills/codex-adversarial-review/SKILL.md
-  - tests/run.sh
-  - .codex/skills/codex-review/SKILL.md
-  - tests/codex-skills-parity.sh
-  - .codex/skills/codex-rescue/SKILL.md
-  - plugins/codex-pro/LICENSE
-  - scripts/codex-bundle-resources.manifest
-  - skills/codex-setup/SKILL.md
-  - skills/codex-rescue/SKILL.md
--->
-
-
-<!-- @trace
-source: add-visual-xval
-updated: 2026-10-12
-code:
-  - .codex/skills/codex-visual-xval/references/claim-schema.md
-  - .codex/skills/codex-visual-xval/scripts/zoom_round.py
-  - skills/codex-visual-xval/scripts/adjudicate.py
-  - plugins/codex-pro/skills/codex-result/SKILL.md
-  - plugins/codex-pro/.claude-plugin/plugin.json
-  - .codex/skills/codex-visual-xval/scripts/adjudicate.py
-  - .codex/skills/codex-status/SKILL.md
-  - tests/codex-skills-parity.sh
-  - THIRD_PARTY_NOTICES.md
-  - .agents/skills/spectra-ask/SKILL.md
-  - bin/codex-pro-call
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/adjudicate.py
-  - skills/codex-visual-xval/references/claim-schema.md
-  - skills/codex-visual-xval/scripts/xval.py
-  - skills/codex-visual-xval/scripts/sam_env.sh
-  - .agents/skills/spectra-commit/SKILL.md
-  - .codex/.codex-bundle-files
-  - plugins/codex-pro/runtime/codex-call
-  - .codex/skills/codex-visual-xval/scripts/codex_errors.py
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/sam_track.py
-  - skills/codex-setup/SKILL.md
-  - scripts/codex-skills.manifest
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/zoom_round.py
-  - .codex/bin/codex-pro-call
-  - .codex/skills/codex-visual-xval/scripts/media.py
-  - skills/codex-visual-xval/scripts/seal.py
-  - skills/codex-visual-xval/references/vocab-format.md
-  - bin/codex-call
-  - .codex/skills/codex-visual-xval/scripts/sam_track.py
-  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
-  - .agents/skills/spectra-analyze/SKILL.md
-  - .agents/skills/spectra-discuss/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/seal.py
-  - .codex/skills/codex-visual-xval/scripts/result_file.py
-  - CHANGELOG.md
-  - skills/codex-status/SKILL.md
-  - tests/result.sh
-  - tests/e2e-checklist.md
-  - .codex-bundle-files
-  - plugins/codex-pro/skills/codex-visual-xval/references/vocab-format.md
-  - .agents/skills/spectra-ingest/SKILL.md
-  - .agents/skills/spectra-review/SKILL.md
-  - tests/lib/assert.sh
-  - AGENTS.md
-  - skills/codex-visual-xval/scripts/codex_errors.py
-  - skills/codex-visual-xval/scripts/sam_track.py
-  - tests/run.sh
-  - .codex/skills/codex-visual-xval/scripts/xval.py
-  - .codex/skills/codex-visual-xval/scripts/sam_env.sh
-  - skills/codex-visual-xval/SKILL.md
-  - tests/codex-plugin.sh
-  - .codex/skills/codex-visual-xval/scripts/seal.py
-  - plugins/codex-pro/references/codex-call-provenance.json
-  - .codex/skills/codex-visual-xval/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/result_file.py
-  - .agents/skills/spectra-drift/SKILL.md
-  - .codex/bin/codex-call
-  - skills/codex-visual-xval/scripts/media.py
-  - .codex/skills/codex-visual-xval/scripts/run_files.py
-  - scripts/codex-bundle-resources.manifest
-  - skills/codex-visual-xval/scripts/zoom_round.py
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/media.py
-  - .agents/skills/spectra-verify/SKILL.md
-  - .codex-plugin/plugin.json
-  - plugins/codex-pro/THIRD_PARTY_NOTICES.md
-  - .agents/skills/spectra-archive/SKILL.md
-  - .codex/skills/codex-visual-xval/references/vocab-format.md
-  - .codex/skills/codex-result/SKILL.md
-  - plugins/codex-pro/runtime/codex-pro-call
-  - .codex/skills/codex-visual-xval/scripts/compare_claims.py
-  - skills/codex-visual-xval/scripts/run_files.py
-  - tests/visual-xval.sh
-  - .codex/references/codex-call-provenance.json
-  - CLAUDE.md
-  - skills/codex-visual-xval/scripts/compare_claims.py
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/run_files.py
-  - .agents/skills/spectra-debug/SKILL.md
-  - references/codex-call-provenance.json
-  - .agents/skills/spectra-audit/SKILL.md
-  - scripts/generate-codex-skills.sh
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/sam_env.sh
-  - plugins/codex-pro/skills/codex-visual-xval/references/claim-schema.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/compare_claims.py
-  - tests/status.sh
-  - tests/codex-runtime.sh
-  - skills/codex-result/SKILL.md
-  - README.md
-  - .claude-plugin/marketplace.json
-  - .agents/skills/spectra-apply/SKILL.md
-  - .codex/skills/codex-setup/SKILL.md
-  - plugins/codex-pro/skills/codex-status/SKILL.md
-  - skills/codex-visual-xval/scripts/result_file.py
-  - .agents/skills/spectra-propose/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
--->
+- **GIVEN** a copy of the repository with an extra file `unexpected-owned.txt` in one skill directory below `skills/`
+- **WHEN** `tests/codex-skills-parity.sh` runs in the copy
+- **THEN** it exits non-zero and its output names the path of that file
 
 ---
 ### Requirement: Runtime provenance and resolver matrix tests
@@ -718,146 +590,33 @@ code:
 ---
 ### Requirement: Codex installation e2e checklist
 
-The manual e2e checklist SHALL document a disposable Codex CLI marketplace install and a Codex App install from the native package. It SHALL require a new task after installation and SHALL cover `$codex-setup`, one pure local consumer, one producer against a small fixture diff, absence of Claude plugin PATH injection, result-file verification, update or reinstall, and cleanup or rollback.
+The manual e2e checklist SHALL document a disposable Codex CLI marketplace install and a Codex App install from the native package. It SHALL require a new task after installation and SHALL cover `$codex-setup`, one pure local consumer, one producer against a small fixture diff, absence of Claude plugin PATH injection, result-file verification, update or reinstall, the switch to an earlier version and back, and cleanup or rollback.
+
+The skills belong to the installed commit. The checklist SHALL name every skill that its own commit ships, and SHALL say that a version tag is tested with the checklist of the commit that the tag points to. The checklist and the install texts in `README.md` and `AGENTS.md` SHALL NOT state how many skills there are. The checklist SHALL hold a test record with the `--ref`, the resolved commit, the manifest version, and the runtime SHA-256, and with one row for each step that fills it in.
 
 #### Scenario: Reviewer can reproduce native installation
 
 - **WHEN** a release reviewer follows the checklist on a clean macOS Codex environment
-- **THEN** the reviewer can install `codex-pro`, see ten skills in a new task, verify bundled readiness, run a consumer, and produce a structured review result without installing `parallel-ai-agents`
+- **THEN** the reviewer can install `codex-pro`, see every skill of the installed version in a new task, verify bundled readiness, run a consumer, and produce a structured review result without installing `parallel-ai-agents`
+
+No executable check: the steps need a clean macOS account, a signed-in Codex CLI, and the network.
 
 #### Scenario: Codex App visual gate remains explicit
 
 - **WHEN** automated tests complete
 - **THEN** the checklist still requires manual confirmation of plugin listing, install state, skill visibility in a new task, and uninstall or rollback behavior in the Codex App
 
-<!-- @trace
-source: add-native-codex-plugin
-updated: 2026-08-10
-code:
-  - THIRD_PARTY_NOTICES.md
-  - tests/codex-plugin.sh
-  - scripts/generate-codex-skills.sh
-  - tests/rescue.sh
-  - plugins/codex-pro/runtime/codex-pro-call
-  - skills/codex-review/SKILL.md
-  - .codex/skills/codex-setup/SKILL.md
-  - .codex/skills/codex-adversarial-review/SKILL.md
-  - tests/adversarial-review.sh
-  - tests/review.sh
-  - tests/setup.sh
-  - tests/run-dispatcher.sh
-  - plugins/codex-pro/THIRD_PARTY_NOTICES.md
-  - tests/codex-runtime.sh
-  - AGENTS.md
-  - plugins/codex-pro/runtime/codex-call
-  - skills/codex-adversarial-review/SKILL.md
-  - tests/run.sh
-  - .codex/skills/codex-review/SKILL.md
-  - tests/codex-skills-parity.sh
-  - .codex/skills/codex-rescue/SKILL.md
-  - plugins/codex-pro/LICENSE
-  - scripts/codex-bundle-resources.manifest
-  - skills/codex-setup/SKILL.md
-  - skills/codex-rescue/SKILL.md
--->
+No executable check: only a person can see the Codex App.
 
-<!-- @trace
-source: add-visual-xval
-updated: 2026-10-12
-code:
-  - .codex/skills/codex-visual-xval/references/claim-schema.md
-  - .codex/skills/codex-visual-xval/scripts/zoom_round.py
-  - skills/codex-visual-xval/scripts/adjudicate.py
-  - plugins/codex-pro/skills/codex-result/SKILL.md
-  - plugins/codex-pro/.claude-plugin/plugin.json
-  - .codex/skills/codex-visual-xval/scripts/adjudicate.py
-  - .codex/skills/codex-status/SKILL.md
-  - tests/codex-skills-parity.sh
-  - THIRD_PARTY_NOTICES.md
-  - .agents/skills/spectra-ask/SKILL.md
-  - bin/codex-pro-call
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/adjudicate.py
-  - skills/codex-visual-xval/references/claim-schema.md
-  - skills/codex-visual-xval/scripts/xval.py
-  - skills/codex-visual-xval/scripts/sam_env.sh
-  - .agents/skills/spectra-commit/SKILL.md
-  - .codex/.codex-bundle-files
-  - plugins/codex-pro/runtime/codex-call
-  - .codex/skills/codex-visual-xval/scripts/codex_errors.py
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/sam_track.py
-  - skills/codex-setup/SKILL.md
-  - scripts/codex-skills.manifest
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/zoom_round.py
-  - .codex/bin/codex-pro-call
-  - .codex/skills/codex-visual-xval/scripts/media.py
-  - skills/codex-visual-xval/scripts/seal.py
-  - skills/codex-visual-xval/references/vocab-format.md
-  - bin/codex-call
-  - .codex/skills/codex-visual-xval/scripts/sam_track.py
-  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
-  - .agents/skills/spectra-analyze/SKILL.md
-  - .agents/skills/spectra-discuss/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/seal.py
-  - .codex/skills/codex-visual-xval/scripts/result_file.py
-  - CHANGELOG.md
-  - skills/codex-status/SKILL.md
-  - tests/result.sh
-  - tests/e2e-checklist.md
-  - .codex-bundle-files
-  - plugins/codex-pro/skills/codex-visual-xval/references/vocab-format.md
-  - .agents/skills/spectra-ingest/SKILL.md
-  - .agents/skills/spectra-review/SKILL.md
-  - tests/lib/assert.sh
-  - AGENTS.md
-  - skills/codex-visual-xval/scripts/codex_errors.py
-  - skills/codex-visual-xval/scripts/sam_track.py
-  - tests/run.sh
-  - .codex/skills/codex-visual-xval/scripts/xval.py
-  - .codex/skills/codex-visual-xval/scripts/sam_env.sh
-  - skills/codex-visual-xval/SKILL.md
-  - tests/codex-plugin.sh
-  - .codex/skills/codex-visual-xval/scripts/seal.py
-  - plugins/codex-pro/references/codex-call-provenance.json
-  - .codex/skills/codex-visual-xval/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/result_file.py
-  - .agents/skills/spectra-drift/SKILL.md
-  - .codex/bin/codex-call
-  - skills/codex-visual-xval/scripts/media.py
-  - .codex/skills/codex-visual-xval/scripts/run_files.py
-  - scripts/codex-bundle-resources.manifest
-  - skills/codex-visual-xval/scripts/zoom_round.py
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/media.py
-  - .agents/skills/spectra-verify/SKILL.md
-  - .codex-plugin/plugin.json
-  - plugins/codex-pro/THIRD_PARTY_NOTICES.md
-  - .agents/skills/spectra-archive/SKILL.md
-  - .codex/skills/codex-visual-xval/references/vocab-format.md
-  - .codex/skills/codex-result/SKILL.md
-  - plugins/codex-pro/runtime/codex-pro-call
-  - .codex/skills/codex-visual-xval/scripts/compare_claims.py
-  - skills/codex-visual-xval/scripts/run_files.py
-  - tests/visual-xval.sh
-  - .codex/references/codex-call-provenance.json
-  - CLAUDE.md
-  - skills/codex-visual-xval/scripts/compare_claims.py
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/run_files.py
-  - .agents/skills/spectra-debug/SKILL.md
-  - references/codex-call-provenance.json
-  - .agents/skills/spectra-audit/SKILL.md
-  - scripts/generate-codex-skills.sh
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/sam_env.sh
-  - plugins/codex-pro/skills/codex-visual-xval/references/claim-schema.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/compare_claims.py
-  - tests/status.sh
-  - tests/codex-runtime.sh
-  - skills/codex-result/SKILL.md
-  - README.md
-  - .claude-plugin/marketplace.json
-  - .agents/skills/spectra-apply/SKILL.md
-  - .codex/skills/codex-setup/SKILL.md
-  - plugins/codex-pro/skills/codex-status/SKILL.md
-  - skills/codex-visual-xval/scripts/result_file.py
-  - .agents/skills/spectra-propose/SKILL.md
-  - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
--->
+#### Scenario: The checklist belongs to the commit it is in
+
+- **WHEN** `tests/codex-plugin.sh` compares the checklist with the commit it runs in
+- **THEN** the step that lists the skills names exactly the shipped skills
+- **AND** no install text states a number of skills
+- **AND** the test record has one row for each step that fills it in
+
+##### Example: N2 names the skills of its own commit
+
+- **GIVEN** the directories below `plugins/codex-pro/skills/` that hold a `SKILL.md`
+- **WHEN** the test reads the names in the step of N2 that lists the skills
+- **THEN** the names equal the directories, with none missing and none added
