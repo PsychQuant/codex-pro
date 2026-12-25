@@ -111,6 +111,10 @@ Issue: [#21](https://github.com/PsychQuant/codex-pro/issues/21)
 - **限制**：harness 是用替身（stub）測過流程，**沒有對真的 Codex CLI 跑過**；`codex exec` 的旗標沿用 `codex-batch` 既有的寫法。harness 那一次 check 不在沙盒裡，會以使用者的權限執行 Codex 改過的內容，check 的強度與安全由使用它的一方負責。下游的證明流程要改用這個 skill，是它自己那邊的改動。
 - 測試：新增 `tests/verified.sh`（61 項）：解出來的被接受、只宣稱成功的被拒絕、改掉 check 的被拒絕、區段以外的修改被丟棄、symlink 不被讀取、abort 與時間上限殺掉整個 process group、三種 Codex 失敗各自分類且不重跑、九種不合法的 spec 在啟動前被拒絕。
 
+Issue: [#58](https://github.com/PsychQuant/codex-pro/issues/58)
+
+- `tests/visual-xval.sh` 最後一項測試改用整份測試在用的那個 `python3`（以完整路徑執行），`PATH` 仍然縮短到 `/usr/bin:/bin`，只用來藏起 `codex-call`。此前縮短的 `PATH` 也換掉了 Python：macOS 的 `/usr/bin/python3` 可能是 3.9，`xval.py` 需要 3.10，還沒開始找 runtime 就停下，所以 `bash tests/run.sh` 在這種機器上一定失敗。那一段在 Linux 上跳過，因此沒有顯出來。訊息的檢查改成比對整句「PATH 上沒有、沒有送出任何東西」，停在別的原因時不會誤判成通過。
+
 ## 0.11.0 — 2026-11-12
 
 Issue: [#32](https://github.com/PsychQuant/codex-pro/issues/32)
