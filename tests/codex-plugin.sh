@@ -442,10 +442,10 @@ required_tokens = {
         "CODEX_PRO_E2E_WORKDIR",
         f"codex plugin marketplace add PsychQuant/codex-pro --ref v{expected_version} --json",
         "codex plugin marketplace add PsychQuant/codex-pro --ref main --json",
-        f"git checkout v{expected_version}",
-        # without the second pattern the commit of an annotated tag is not printed
+        f"git clone --branch v{expected_version} https://github.com/PsychQuant/codex-pro",
+        # the second pattern shows an annotated tag, which Codex installs again at every start
         f"git ls-remote --tags origin 'v{expected_version}' 'v{expected_version}^{{}}'",
-        f"""git log --reverse --format=%H -S'"version": "{expected_version}"' origin/main""",
+        f"git merge-base --is-ancestor v{expected_version} origin/main",
         "記下實際解析到的 ref 與 manifest 版本",
         "| 時機 | `--ref` | 解析到的 commit | manifest 版本 | runtime SHA-256 |",
         switch_version_steps,
@@ -480,15 +480,19 @@ for label, tokens in required_tokens.items():
         f"missing={missing!r}",
     )
 
-# #12: no install line pins a version tag other than the one of this release. bash 3.2 counts the quotes
+# #12: no install line pins a version tag other than the one of this release, and the checklist names no other. bash 3.2 counts the quotes
 # and backticks of this heredoc, so these patterns write a single one as \x27 and \x60.
 stale_refs = sorted({
     f"{label}: {ref}"
     for label in ("README.md", "AGENTS.md", "Codex installation e2e checklist")
     for ref in re.findall(r"--ref \x27?(v[0-9][0-9A-Za-z.+-]*)", documentation[label])
     if ref != f"v{expected_version}"
+} | {
+    f"Codex installation e2e checklist: {tag}"
+    for tag in re.findall(r"\bv[0-9]+\.[0-9]+\.[0-9]+\b", documentation["Codex installation e2e checklist"])
+    if tag != f"v{expected_version}"
 })
-emit(not stale_refs, "every --ref v<version> in the install documentation names this release",
+emit(not stale_refs, "every --ref v<version> in the install documentation, and every tag in the checklist, names this release",
      f"stale={stale_refs!r}")
 
 unquoted_placeholders = sorted({

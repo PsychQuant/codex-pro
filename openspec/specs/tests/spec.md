@@ -503,6 +503,19 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
+-->
+
 ---
 ### Requirement: Runtime provenance and resolver matrix tests
 
@@ -726,7 +739,7 @@ code:
 
 The manual e2e checklist SHALL document a disposable Codex CLI marketplace install and a Codex App install from the native package. It SHALL require a new task after installation and SHALL cover `$codex-setup`, one pure local consumer, one producer against a small fixture diff, absence of Claude plugin PATH injection, result-file verification, update or reinstall, the switch to an earlier version and back, and cleanup or rollback.
 
-The skills belong to the installed commit. The checklist SHALL name every skill that its own commit ships, and SHALL say that a version tag is tested with the checklist of the commit that the tag points to. The checklist and the install texts in `README.md` and `AGENTS.md` SHALL NOT state how many skills there are. The checklist SHALL hold a test record with the `--ref`, the resolved commit, the manifest version, and the runtime SHA-256, and with one row for each step that fills it in.
+The skills belong to the installed commit. The checklist SHALL name every skill that its own commit ships, and SHALL say that a version tag is tested with the checklist of the commit that the tag points to, and with the one on `main` when the tag is older than this rule. The checklist and the install texts in `README.md` and `AGENTS.md` SHALL NOT state how many skills there are. The checklist SHALL hold a test record with the `--ref`, the resolved commit, the manifest version, and the runtime SHA-256, and with one row for each step that fills it in.
 
 #### Scenario: Reviewer can reproduce native installation
 
@@ -886,4 +899,17 @@ code:
   - skills/codex-visual-xval/scripts/result_file.py
   - .agents/skills/spectra-propose/SKILL.md
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
+-->
+
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
 -->

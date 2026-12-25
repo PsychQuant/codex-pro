@@ -19,9 +19,13 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 `~/.codex/auth.json`，不讀 `CODEX_HOME`；在日常 macOS 帳號測 producer 仍可能讀取並更新
 日常 OAuth。不要複製、改名或刪除日常使用者的 auth file。
 
-**測哪個 tag，就用那個 tag 的 commit 裡的檢核表。** 先跑 `git fetch --tags origin main` 與
-`git checkout v0.11.0`，再照取出的這份檔案做。有哪些 skill 由 commit 決定，`main` 上的清單屬於
-下一版。0.11.0 與更早的檢核表還用 `--ref main` 安裝，照做時換成要測的 tag。
+**測哪個 tag，就用那個 tag 的 commit 裡的檢核表。** 在測試帳號裡另外 clone 一份，照其中這份檔案做：
+`git clone --branch v0.11.0 https://github.com/PsychQuant/codex-pro`。不要在日常使用的 clone 裡
+checkout 舊的 tag：那會蓋掉被忽略的 `.claude/.idd/local.json`（見 `CLAUDE.md` 的 Development workflow
+第 7 項）。有哪些 skill 由 commit 決定，`main` 上的清單屬於下一版。
+
+tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改用 `main` 上的這一份，skill 清單以那個 tag 的
+`skills/` 目錄為準（`git ls-tree --name-only <tag> skills/`）。
 
 ### 測試紀錄欄位
 
@@ -78,14 +82,14 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 
 ### N1. Self-hosted marketplace 與安裝
 
-- [ ] 確認這一版的 tag 已推上去（發版步驟：`git tag v0.11.0 <release commit>`、`git push origin v0.11.0`，
-  推之前照例向維護者確認）：`git ls-remote --tags origin 'v0.11.0' 'v0.11.0^{}'` 至少要印出一行。
-  行首就是 tag 指到的 commit；印出兩行時（annotated tag），以 `^{}` 那一行為準。
-- [ ] 確認這個 commit 就是 release commit，也就是把版本號改成 0.11.0 的那一個（下面的指令印出的
-  第一行）。不相等就停下。推上去的 `v*` tag 永遠不移動，發錯了就發下一版。
+- [ ] 確認這一版的 tag 已推上去（怎麼推見 `CLAUDE.md` 的 Development workflow 第 8 項，推之前照例向維護者
+  確認）：`git ls-remote --tags origin 'v0.11.0' 'v0.11.0^{}'` 正好印出一行，行首就是 tag 指到的
+  commit。印出兩行表示它是 annotated tag，停下：Codex 會在每次啟動時重裝這種 tag。
+- [ ] 確認這個 commit 在 `main` 上，而且就是維護者決定發版的那一個。下面的指令要以 0 結束；不是就停下。
+  推上去的 `v*` tag 永遠不移動，發錯了就發下一版。
 
   ```bash
-  git log --reverse --format=%H -S'"version": "0.11.0"' origin/main -- .codex-plugin/plugin.json
+  git merge-base --is-ancestor v0.11.0 origin/main
   ```
 
 - [ ] 加入 Git marketplace（穩定版，用版本 tag）：
@@ -107,7 +111,7 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 - [ ] 跑 `codex plugin marketplace list --json`，確認列出 marketplace `codex-pro`；不能只
   依賴 `plugin list` 的 exit status。
 - [ ] 跑 `codex plugin list --marketplace codex-pro --available --json`，確認看到未安裝的
-  `codex-pro` 0.11.0。
+  `codex-pro`，而且是這一版。
 - [ ] 安裝：`codex plugin add codex-pro@codex-pro --json`。再以 `codex plugin list
   --marketplace codex-pro --json` 確認 installed 與 enabled 狀態，並填好紀錄的「N1 安裝這一版」。
 
@@ -115,7 +119,7 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 
 - [ ] 在相同隔離 OS 帳號內，以限縮 PATH 與已清除的 Claude variables 啟動一個**新
   Codex task**。安裝前已存在的 task 不算驗收證據。
-- [ ] 在新 task 確認可探索的 skill 正好是以下這些：`$codex-setup`、`$codex-review`、
+- [ ] 在新 task 確認可探索的 skill 裡，屬於 codex-pro 的正好是以下這些（Codex 另有內建的 skill）：`$codex-setup`、`$codex-review`、
   `$codex-adversarial-review`、`$codex-rescue`、`$codex-batch`、`$codex-status`、
   `$codex-result`、`$codex-config`、`$codex-cancel`、`$codex-visual-xval`、`$codex-verified`。
 - [ ] 跑 `$codex-setup`。預期 OAuth 可讀，runtime source 為 bundled wrapper，SHA-256 與
@@ -138,18 +142,19 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 ### N4. 更新、重新安裝與 CLI rollback
 
 - [ ] 跑 `codex plugin marketplace upgrade codex-pro --json`，確認 Git snapshot refresh 成功。
-  這時的 marketplace 是用這一版的 tag 加入的，所以 commit 不能改變。
+  這時的 marketplace 是用這一版的 tag 加入的，所以 commit 不能改變；結束碼是 0、`upgradedRoots` 是空的，
+  就是預期的結果。
 - [ ] 跑 `codex plugin remove codex-pro@codex-pro --json` 後，再跑 `codex plugin add
   codex-pro@codex-pro --json`；開**另一個新 task**，再確認版本、N2 列出的 skill 與
   `$codex-setup`，並填好紀錄的「N4 更新並重裝之後」。
 
-回到前一版。這組步驟對照過 Codex CLI 0.171.0 與 0.180.0 的原始碼，還沒有在真的 CLI 上跑過；
-以下就是它的人工測試，也是 README「切換到指定版本，或回到前一版」的驗收：
+回到前一版。這組步驟在 Linux 上用 Codex CLI 0.180.0 對本機的 marketplace 來源跑過，macOS 還沒有；
+以下是它在 macOS 上的人工測試，也是 README「切換到指定版本，或回到前一版」的驗收：
 
 - [ ] 跑 `git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'`，選出比這一版早、
-  而且有 tag 的版本，以下寫成 `v<version>`。0.8.0 到 0.11.0 發版時沒有推 tag。沒有更早的
-  tag 時，把以下的 `v<version>` 換成前一版 release commit 的完整 SHA，用 N1 的 `git log` 指令、
-  換成前一版的版本號取得。依原始碼 `--ref` 接受完整 SHA，還沒有在真的 CLI 上跑過。
+  而且有 tag 的版本，以下寫成 `v<version>`。沒有更早的
+  tag 時，把以下的 `v<version>` 換成 `main` 上一個較早的 commit 的完整 SHA，並記下那個 commit 的
+  `.codex-plugin/plugin.json` 寫的版本。
 - [ ] 先不移除，直接跑 `codex plugin marketplace add PsychQuant/codex-pro --ref 'v<version>' --json`。
   預期：被拒絕，訊息含 `already added from a different source`，而且原本的安裝沒有改變。
   如果 CLI 改成直接換 ref，記下 CLI 版本並更新 README 的說明；先照「完整移除」移除乾淨，
@@ -164,7 +169,7 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
   codex plugin list --marketplace codex-pro --json
   ```
 
-- [ ] 確認列出的 `version` 是前一版，commit 是那個 tag 指到的 commit（用 SHA 時就是那個 SHA）。
+- [ ] 確認列出的 `version` 是那一版的，commit 是那個 tag 指到的 commit（用 SHA 時就是那個 SHA）。
   開**另一個新 task**，確認載入的是前一版：skill 清單以那個 commit 的 `skills/` 目錄為準，可能
   和 N2 的不同；`$codex-setup` 仍為 ready。填好紀錄的「N4 回到前一版之後」。
   runtime SHA-256 要對那一版自己的 provenance，不是這一版的。
@@ -184,11 +189,11 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 
 - [ ] 在同一隔離 OS 帳號先以 CLI 執行 `codex plugin marketplace add
   PsychQuant/codex-pro --ref v0.11.0 --json`；完全結束並重啟 Codex App。
-- [ ] 開啟 Plugins Directory，選擇 `codex-pro` marketplace，確認 listing 顯示同名 plugin
-  0.11.0。不要把「加入 Git marketplace」寫成 App UI 內的操作。
+- [ ] 開啟 Plugins Directory，選擇 `codex-pro` marketplace，確認 listing 顯示同名 plugin，
+  而且是這一版。不要把「加入 Git marketplace」寫成 App UI 內的操作。
 - [ ] 安裝並啟用 plugin，開新 task，人工確認 N2 列出的 skill 都可見；跑 `$codex-setup` 與一個純
   本機 consumer。App 仍需遵守 macOS＋Swift 與 OAuth 前提。
-- [ ] 走一次 update 或 reinstall UI，開新 task 確認仍載入 0.11.0，並填好紀錄的「N5 從 App 安裝之後」。
+- [ ] 走一次 update 或 reinstall UI，開新 task 確認仍載入這一版，並填好紀錄的「N5 從 App 安裝之後」。
 - [ ] 從 App 解除安裝 plugin，必要時移除 marketplace；確認新 task 不再列出 skills，既有
   專案 result files 不被刪除。
 - [ ] 記錄官方 directory 狀態為「尚未提交／審核中的外部步驟」；不得把 self-hosted smoke

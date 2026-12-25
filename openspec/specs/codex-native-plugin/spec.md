@@ -168,6 +168,19 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
+-->
+
 ---
 ### Requirement: Self-hosted repository marketplace
 
@@ -394,6 +407,19 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
+-->
+
 ---
 ### Requirement: Backward-compatible generator interfaces
 
@@ -569,6 +595,19 @@ code:
   - skills/codex-visual-xval/scripts/result_file.py
   - .agents/skills/spectra-propose/SKILL.md
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
+-->
+
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
 -->
 
 ---

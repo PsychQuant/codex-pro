@@ -124,7 +124,7 @@ codex plugin add codex-pro@codex-pro --json
 codex plugin marketplace add PsychQuant/codex-pro --ref main --json
 ```
 
-選 `main` 之後不必做任何事，下次啟動 Codex 就會換成當時最新的 commit，包括還沒發版的（依 Codex CLI 0.171.0 與 0.180.0 的公開原始碼，還沒有在真的 CLI 上看過）。
+選 `main` 之後不必做任何事，下次啟動 Codex 就會換成當時最新的 commit，包括還沒發版的。
 
 只有推過 tag 的版本才能用 `--ref 'v<version>'` 安裝。0.8.0 到 0.11.0 發版時沒有推 tag，所以安裝前先列出目前有哪些版本 tag：
 
@@ -132,7 +132,7 @@ codex plugin marketplace add PsychQuant/codex-pro --ref main --json
 git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'
 ```
 
-列表裡沒有的版本，`marketplace add` 會失敗，不會退回 `main`。這樣的版本可以改用完整的 commit SHA（40 個字元）固定，也就是把版本號改成那一版的 release commit：`--ref '<完整 SHA>'`。依同一份原始碼這樣可行，但還沒有在真的 CLI 上跑過；本文件支援的是 tag 與 `main`。
+列表裡沒有的版本，`marketplace add` 會失敗，不會退回 `main`。這時可以改用完整的 commit SHA（40 個字元）固定：在 [`main` 的 commit 記錄](https://github.com/PsychQuant/codex-pro/commits/main)選定要用的那一個 commit，寫成 `--ref '<完整 SHA>'`。沒有 tag 的版本，版本號改完之後可能還有修正，所以要選哪一個 commit 由你決定，不要只看版本號。
 
 `plugin list --marketplace ...` 對尚未設定的名稱可能仍以空陣列、exit 0 回應，所以第二行
 的 marketplace listing 是必要驗證，不能只看 exit status。
@@ -148,7 +148,7 @@ codex plugin add codex-pro@codex-pro --json
 
 ### 更新、切換版本與移除
 
-**跟著 `main` 更新。** 用 `--ref main` 加入時，Codex 每次啟動都會取回設定過的 Git marketplace，commit 變了就重裝 plugin。所以不做任何事，下次啟動也會拿到還沒發版的 commit。這是從 Codex CLI 0.171.0 與 0.180.0 的公開原始碼讀到的，還沒有在真的 CLI 上看過。想馬上更新，就先取回最新的 snapshot，再移除並重裝 plugin，確保 plugin cache 取用新內容：
+**跟著 `main` 更新。** 用 `--ref main` 加入時，Codex 每次啟動都會取回設定過的 Git marketplace，commit 變了就重裝 plugin。所以不做任何事，下次啟動也會拿到還沒發版的 commit。想馬上更新，就先取回最新的 snapshot，再移除並重裝 plugin，確保 plugin cache 取用新內容：
 
 ```bash
 codex plugin marketplace upgrade codex-pro --json
@@ -181,7 +181,7 @@ codex plugin list --marketplace codex-pro --json
 - 要改回最新的開發版本，把 `'v<version>'` 換成 `main`。
 - Codex 原生套件從 0.8.0 開始才有，更早的版本不能這樣安裝。
 
-這組步驟是對照 Codex CLI 0.180.0 的原始碼寫的，還沒有在真的 CLI 上跑過；[`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4 就是它的人工測試。
+這組步驟、用完整 SHA 固定與啟動時自動更新，都在 Linux 上用 Codex CLI 0.180.0 對本機的 marketplace 來源跑過；macOS、Codex App 與 GitHub 上真的 tag 還沒有。人工測試見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4。
 
 **完整移除。** 先移除 plugin，再移除 marketplace：
 
