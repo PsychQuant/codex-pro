@@ -71,8 +71,7 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
   # allowed-tools containment check (handles single-line list "Bash, Read, ..."
   # or YAML block list). Extract frontmatter (between the first two `---`
   # delimiters), then grep inside for "Bash".
-  fm_block=$(awk '/^---$/{count++; next} count==1' "$skill_md")
-  if grep -q "Bash" <<<"$fm_block"; then
+  if fm_block=$(awk '/^---$/{count++; next} count==1' "$skill_md") && grep -q "Bash" <<<"$fm_block"; then
     pass "SKILL.md '$skill_name' allowed-tools contains Bash"
   else
     fail "SKILL.md '$skill_name' allowed-tools missing Bash"

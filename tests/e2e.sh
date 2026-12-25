@@ -25,7 +25,7 @@
 #   2  — usage error (bad flag / missing arg)
 #   3  — environment error (claude CLI missing, plugin path missing)
 #   4  — Anthropic API rate-limited after 3 retries
-#   5  — result file missing after Claude session completed
+#   5  — result file missing or unreadable after Claude session completed
 #   6  — result file structural / behavioral verification failed
 
 set -uo pipefail
@@ -136,7 +136,7 @@ fi
 echo "  result file: $result_file"
 
 # ── Verification ─────────────────────────────────────────────────
-RESULT_BODY=$(cat "$result_file")
+RESULT_BODY=$(cat "$result_file") || { echo "FAIL: $result_file cannot be read" >&2; exit 5; }
 FAIL_COUNT_BEFORE=$FAIL_COUNT
 
 # An empty body holds nothing: a here-string would give grep one empty line, which some patterns match.
