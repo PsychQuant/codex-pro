@@ -36,14 +36,14 @@ allowed-tools:
 ```bash
 if [ ! -d ".codex-pro" ]; then
   STATE="missing"
-elif [ -z "$(ls -A .codex-pro/*.md 2>/dev/null)" ]; then
-  STATE="empty"
 else
-  STATE="populated"
-  # find with -maxdepth 1 避免遞迴；用 sort 拿 deterministic 順序
-  FILES=$(find .codex-pro -maxdepth 1 -name '*.md' -type f | sort)
+  # find with -maxdepth 1 避免遞迴；-H 讓 .codex-pro 本身可以是 symlink；用 sort 拿 deterministic 順序
+  FILES=$(find -H .codex-pro -maxdepth 1 -name '*.md' ! -name '.*' -type f | sort)
+  if [ -n "$FILES" ]; then STATE="populated"; else STATE="empty"; fi
 fi
 ```
+
+這一段、下面的 filter 與 Step 2 的程式**要在同一次 Bash 呼叫裡執行**：每次 Bash 呼叫都是新的 shell，`FILES` 不會留到下一次。
 
 若 user 給 `--skill <name>` flag、filter prefix：
 
@@ -67,12 +67,14 @@ esac
 對每個 file、用 inline python3 拆 YAML frontmatter（`---` ... `---` 包圍區段）、抽 7 個 field（target / task_description / findings_count / outcome / focus / error / agreement_rate）。容忍缺漏（render `—` em dash）、容忍 malformed YAML（該 row `outcome summary` 顯示 `(unparseable frontmatter)`、不阻塞其他 row）：
 
 ```bash
-python3 - "$FILES" <<'PY'
+python3 - "${FILES?run the scan of Step 1 in the same Bash call}" <<'PY'
 import sys, re, os
-files = sys.stdin.read().splitlines()
+files = sys.argv[1].split("\n")   # not stdin: that is the here-document this program came from
+def cell(text):   # a value from a file cannot add a cell or send a control character to the terminal
+    return re.sub(r'[\x00-\x1f\x7f-\x9f]+', ' ', text).replace('|', r'\|')
 for path in files:
-    if not path: continue
-    fname = os.path.basename(path)
+    if not path.startswith(".codex-pro/"): continue
+    fname = cell(os.path.basename(path))
     # skill type by filename prefix
     if fname.startswith("review-"): skill = "review"
     elif fname.startswith("rescue-"): skill = "rescue"
@@ -108,7 +110,7 @@ for path in files:
         if ts != "—" and len(ts) >= 13:
             ts = f"{ts[:4]}-{ts[4:6]}-{ts[6:8]} {ts[9:11]}:{ts[11:13]}"
         err = error.group(1) if error else "—"
-        print(f"| {fname} | {skill} | {target_or_task} | {outcome_summary} | {ts} | {err} |")
+        print(f"| {fname} | {skill} | {cell(target_or_task)} | {outcome_summary} | {ts} | {err} |")
     except Exception:
         print(f"| {fname} | {skill} | — | (unparseable frontmatter) | — | — |")
 PY

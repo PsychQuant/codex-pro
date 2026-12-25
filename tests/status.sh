@@ -110,75 +110,54 @@ fi
 # Behavioral runtime section (D5: mktemp + fake .codex-pro/ fixture)
 # ══════════════════════════════════════════════════════════════════
 
-# Equivalent of SKILL.md scan + parse + emit logic, isolated for test.
-# Mirrors the contract in plugins/codex-pro/skills/codex-status/SKILL.md.
-run_status() {
-  local skill_filter="${1:-}"
-  if [ ! -d ".codex-pro" ]; then
-    echo ".codex-pro/ not yet created — any producer skill (/codex-pro:codex-review, /codex-pro:codex-rescue, /codex-pro:codex-adversarial-review) creates it on first run."
-    return 0
-  fi
-  if [ -z "$(find .codex-pro -maxdepth 1 -name '*.md' -type f 2>/dev/null)" ]; then
-    echo "No result files found in .codex-pro/."
-    echo "Run /codex-pro:codex-review, /codex-pro:codex-rescue, or /codex-pro:codex-adversarial-review to produce one."
-    return 0
-  fi
-  if [ -n "$skill_filter" ]; then
-    case "$skill_filter" in
-      review|rescue|adversarial-review|visual-xval|verified) ;;
-      *)
-        echo "Error: --skill must be one of: review, rescue, adversarial-review, visual-xval, verified" >&2
-        return 2
-        ;;
-    esac
-  fi
-  # header
-  printf '| filename | skill type | target / task | outcome summary | timestamp | error |\n'
-  printf '| --- | --- | --- | --- | --- | --- |\n'
-  STATUS_SKILL_FILTER="$skill_filter" python3 <<'PY'
-import os, re
-sf = os.environ.get('STATUS_SKILL_FILTER', '')
-files = sorted(f for f in os.listdir('.codex-pro') if f.endswith('.md'))
-if sf:
-    files = [f for f in files if f.startswith(sf + '-')]
-for fname in files:
-    path = os.path.join('.codex-pro', fname)
-    if fname.startswith("review-"): skill = "review"
-    elif fname.startswith("rescue-"): skill = "rescue"
-    elif fname.startswith("adversarial-review-"): skill = "adversarial-review"
-    elif fname.startswith("visual-xval-"): skill = "visual-xval"
-    elif fname.startswith("verified-"): skill = "verified"
-    else: skill = "—"
-    try:
-        content = open(path).read()
-        m = re.match(r'^---\n(.*?)\n---\n', content, re.DOTALL)
-        if not m:
-            print(f"| {fname} | {skill} | — | (unparseable frontmatter) | — | — |")
-            continue
-        fm = m.group(1)
-        target = re.search(r'^target:\s*(.+)$', fm, re.MULTILINE)
-        task = re.search(r'^task_description:\s*(.+)$', fm, re.MULTILINE)
-        findings = re.search(r'^findings_count:\s*(\d+)', fm, re.MULTILINE)
-        outcome = re.search(r'^outcome:\s*(\w+)', fm, re.MULTILINE)
-        error = re.search(r'^error:\s*(\w+)', fm, re.MULTILINE)
-        rate = re.search(r'^agreement_rate:\s*([0-9.]+)', fm, re.MULTILINE)
-        target_or_task = (target.group(1).strip() if target else
-                          (task.group(1).strip()[:50] if task else "—"))
-        if skill == "review": outcome_summary = f"{findings.group(1)} findings" if findings else "—"
-        elif skill in ("rescue", "verified"): outcome_summary = outcome.group(1) if outcome else "—"
-        elif skill == "adversarial-review": outcome_summary = "4/4 sections"
-        elif skill == "visual-xval": outcome_summary = f"{float(rate.group(1)) * 100:.1f}% agreement" if rate else "—"
-        else: outcome_summary = "—"
-        ts_match = re.search(r'-(\d{8}T\d{6}Z?)', fname)
-        ts = ts_match.group(1) if ts_match else "—"
-        if ts != "—" and len(ts) >= 13:
-            ts = f"{ts[:4]}-{ts[4:6]}-{ts[6:8]} {ts[9:11]}:{ts[11:13]}"
-        err = error.group(1) if error else "—"
-        print(f"| {fname} | {skill} | {target_or_task} | {outcome_summary} | {ts} | {err} |")
-    except Exception:
-        print(f"| {fname} | {skill} | — | (unparseable frontmatter) | — | — |")
+# The scan, the filter, the program that prints the rows, the table header and the two messages all come from the
+# shipped SKILL.md. A copy of them here hid that the shipped program printed no row (#56).
+# status_part <heading prefix> <info string> <n>: the n-th (1-based) fenced block with that info string in the section
+status_part() {
+  python3 -I -B - "$STATUS_SKILL" "$1" "$2" "$3" <<'PY'
+import re, sys
+path, heading, info, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+section, blocks, block = False, [], None
+for line in open(path, encoding="utf-8").read().split("\n"):
+    if block is None and line.startswith("## "):
+        section = line.startswith("## " + heading)
+    fence = re.match(r"^```(.*)$", line)
+    if fence and block is None:
+        block, wanted = [], section and fence.group(1).strip() == info
+    elif fence:
+        if wanted:
+            blocks.append("\n".join(block))
+        block = None
+    elif block is not None:
+        block.append(line)
+if not 1 <= n <= len(blocks):
+    sys.exit("SKILL.md: no %s block %d under %s" % (info or "plain", n, heading))
+print(blocks[n - 1])
 PY
-  return 0
+}
+STATUS_PARTS_OK=1
+STATUS_SCAN=$(status_part "Step 1" bash 1) || STATUS_PARTS_OK=0
+STATUS_FILTER=$(status_part "Step 1" bash 2) || STATUS_PARTS_OK=0
+STATUS_ROWS=$(status_part "Step 2" bash 1) || STATUS_PARTS_OK=0
+STATUS_HEADER=$(status_part "Step 3" "" 1) || STATUS_PARTS_OK=0
+STATUS_HEADER=$(printf '%s\n' "$STATUS_HEADER" | sed '/^<rows from Step 2>$/d')
+STATUS_MISSING=$(status_part "Step 4" "" 1) || STATUS_PARTS_OK=0
+STATUS_EMPTY=$(status_part "Step 4" "" 2) || STATUS_PARTS_OK=0
+assert_eq 1 "$STATUS_PARTS_OK" "SKILL.md holds every part that the runs below take from it"
+
+# run_status [filter]: what the skill prints in the current directory
+run_status() {
+  SKILL_FILTER="${1:-}" STATUS_HEADER="$STATUS_HEADER" STATUS_MISSING="$STATUS_MISSING" STATUS_EMPTY="$STATUS_EMPTY" \
+    bash -c "$STATUS_SCAN
+$STATUS_FILTER
+case \"\$STATE\" in
+  missing) printf '%s\\n' \"\$STATUS_MISSING\" ;;
+  empty) printf '%s\\n' \"\$STATUS_EMPTY\" ;;
+  populated)
+    printf '%s\\n' \"\$STATUS_HEADER\"
+$STATUS_ROWS
+    ;;
+esac"
 }
 
 # Fixture helper — writes 3 valid producer files + 1 malformed
@@ -240,8 +219,7 @@ F
 }
 
 # ── (h2) visual-xval is a producer prefix in the SKILL.md itself (#23) ──
-# The behavioral cases below run a mirror of the SKILL.md logic, so they cannot
-# catch the SKILL.md falling behind; these checks read the SKILL.md directly.
+# These checks read the text of the SKILL.md; the behavioral cases below run its blocks.
 for token in 'review|rescue|adversarial-review|visual-xval|verified)' \
              'must be one of: review, rescue, adversarial-review, visual-xval, verified' \
              'fname.startswith("visual-xval-")' \
@@ -285,11 +263,15 @@ TMP_POP=$(mktemp -d)
 write_fixture "$TMP_POP"
 POP_OUT=$(cd "$TMP_POP" && run_status)
 POP_RC=$?
-if echo "$POP_OUT" | grep -q '| filename | skill type'; then
-  pass "behavioral: populated .codex-pro/ emits markdown table header"
-else
-  fail "behavioral: populated .codex-pro/ missing table header"
-fi
+assert_eq '| filename | skill type | target / task | outcome summary | timestamp | error |' "$(sed -n 1p <<<"$POP_OUT")" \
+  "behavioral: the table starts with the six column headers in order"
+# spectra-scenario: status / Populated .codex-pro/ produces a markdown table / heterogeneous frontmatter rendering
+for row in '| review-20260601T120000Z.md | review | diff | 5 findings | 2026-06-01 12:00 | — |' \
+           '| rescue-20260601T123000Z.md | rescue | 修復 .codex/auth.json TCC 問題 | completed | 2026-06-01 12:30 | — |' \
+           '| adversarial-review-20260601T130000Z.md | adversarial-review | diff | 4/4 sections | 2026-06-01 13:00 | — |'; do
+  assert_eq 1 "$(printf '%s\n' "$POP_OUT" | grep -cxF -- "$row")" "behavioral: the shipped blocks print exactly this row once: $row"
+done
+assert_eq 7 "$(printf '%s\n' "$POP_OUT" | wc -l | tr -d ' ')" "behavioral: two header lines and one row for each of the five files, nothing else"
 review_rows=$(echo "$POP_OUT" | grep -c 'review-20260601T120000Z.md')
 rescue_rows=$(echo "$POP_OUT" | grep -c 'rescue-20260601T123000Z.md')
 adv_rows=$(echo "$POP_OUT" | grep -c 'adversarial-review-20260601T130000Z.md')
@@ -331,6 +313,10 @@ if echo "$FILTER_OUT" | grep -q 'rescue-20260601T123000Z.md' && \
 else
   fail "behavioral: --skill rescue filter incorrect"
 fi
+FILTER_OUT=$(cd "$TMP_POP" && run_status review)
+assert_eq "review-20260601T120000Z.md review-20260601T140000Z.md " \
+  "$(sed -n 's/^| \([^ ]*\.md\) |.*/\1/p' <<<"$FILTER_OUT" | tr '\n' ' ')" \
+  "behavioral: --skill review lists the review files and not the adversarial-review one"
 [ "$FILTER_RC" -eq 0 ] && pass "behavioral: --skill rescue exit 0" \
   || fail "behavioral: --skill rescue exit non-zero (rc=$FILTER_RC)"
 
@@ -344,6 +330,29 @@ else
 fi
 
 rm -rf "$TMP_POP"
+
+# ── (m) what a file or a directory can do to the table (#56, review round 1) ──
+TMP_ODD=$(mktemp -d)
+mkdir -p "$TMP_ODD/real" "$TMP_ODD/linked" "$TMP_ODD/dot/.codex-pro" "$TMP_ODD/cells/.codex-pro"
+printf -- '---\ntarget: diff\nfindings_count: 1\n---\n' >"$TMP_ODD/real/review-20260601T120000Z.md"
+printf 'x\n' >"$TMP_ODD/real/.hidden.md"
+ln -s ../real "$TMP_ODD/linked/.codex-pro"
+assert_eq '| review-20260601T120000Z.md | review | diff | 1 findings | 2026-06-01 12:00 | — |' \
+  "$(cd "$TMP_ODD/linked" && run_status | sed -n '3,$p')" "behavioral: a .codex-pro that is a symbolic link is listed, without its dotfile"
+printf 'x\n' >"$TMP_ODD/dot/.codex-pro/.hidden.md"
+assert_contains "$(cd "$TMP_ODD/dot" && run_status)" "No result files found" "behavioral: a directory with only a dotfile is empty"
+# a value cannot add a cell, and a control character does not reach the terminal
+printf -- '---\ntarget: a | 0 findings\033[2J | b\nfindings_count: 9\n---\n' >"$TMP_ODD/cells/.codex-pro/review-20260601T120000Z.md"
+assert_eq '| review-20260601T120000Z.md | review | a \| 0 findings [2J \| b | 9 findings | 2026-06-01 12:00 | — |' \
+  "$(cd "$TMP_ODD/cells" && run_status | sed -n '3,$p')" "behavioral: a pipe or a control character in a value does not change the row"
+# Each Bash call is a new shell: without the list of the scan the program stops instead of printing no row.
+SPLIT_OUT=$(cd "$TMP_ODD/cells" && env -u FILES bash -c "$STATUS_ROWS" 2>&1); SPLIT_RC=$?
+if [ "$SPLIT_RC" -ne 0 ] && grep -qF 'Step 1' <<<"$SPLIT_OUT"; then
+  pass "behavioral: the rows without the scan in the same Bash call are an error that names Step 1"
+else
+  fail "behavioral: the rows without the scan in the same Bash call are an error that names Step 1 (rc=$SPLIT_RC '$SPLIT_OUT')"
+fi
+rm -rf "$TMP_ODD"
 
 # ── (v) visual-xval rows and filter (#23) ────────────────────────
 TMP_VX=$(mktemp -d)

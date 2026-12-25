@@ -20,6 +20,12 @@ Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 - `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
 - 新增模型名稱檢查（`tests/lib/model_literals.py`，由 `tests/static.sh` 執行）：`roles.yaml` 以外，已追蹤檔案裡的每個模型名稱都要列在 `tests/model-literals.allow.json`。清單分兩類，各自一份：`mirror` 是可以出現模型名稱的檔案，裡面的名稱必須等於 `roles.default.model`；`frozen` 是不跟著預設值走的名稱（釘住來源的 runtime、測試裡虛構的值、過去執行的紀錄），每一筆要有同一行上的錨點文字與理由，沒有錨點的同名字串仍然照 `mirror` 檢查。比對不分大小寫。`CHANGELOG.md`、`changelog/`、`openspec/` 與兩份 inventory 列出的產生檔不掃。之後 `default` 換代時，這個檢查會失敗到每一處都更新為止。
 
+Issue: [#56](https://github.com/PsychQuant/codex-pro/issues/56)
+
+- `codex-status` 的表格恢復有列。建表的程式把檔案清單當成引數收下，卻從標準輸入讀；`python3 -` 的標準輸入就是程式本身，已經讀完，所以不論有哪些結果檔，表格都只有表頭。現在讀 `sys.argv[1]`。
+- 掃描與建表要在同一次 Bash 呼叫裡執行，SKILL.md 寫明這一點；分開執行時建表的程式會停下並說明，不再印出沒有列的表格。檔案裡的 `|` 與控制字元不會改變表格，`.codex-pro` 本身是 symlink 時照樣列出。
+- `tests/status.sh` 改成執行從 SKILL.md 取出的掃描、篩選、建表三個區塊，表頭與兩段訊息也從那裡取。此前測試跑的是另抄的一份邏輯，所以看不出出貨的那一份沒有輸出。
+
 Issue: [#42](https://github.com/PsychQuant/codex-pro/issues/42)
 
 - 釘選 schema 檢查的九項低優先修正：案例表讀取器嚴格化（沒有外側 `|` 的列、被空行切開的表、欄數不對的表頭或分隔線都會失敗）；空的 repo-root 引數回 64；gate 計數表與測試的 stub 清單比對；gate 以真的檢查對壞掉的副本驗證它確實檢查收到的目錄；補上 marketplace entry 缺 `name`／`source`／`policy` 三個案例，並由檢查自己的欄位表為每個欄位產生一個型別錯誤案例（43 個）；兩份 manifest 不得含 `[TODO` placeholder（上游文件沒有這條規則，所以放在 `tests/codex-plugin.sh`，不放進 schema 檢查）；import 探測不再留下 `__pycache__`；重複 key 的訊息改用 JSON 跳脫。上一筆 #24 的「逐條釘住每一條規則」到這裡才成立。
