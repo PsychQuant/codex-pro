@@ -148,8 +148,8 @@ tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改�
   codex-pro@codex-pro --json`；開**另一個新 task**，再確認版本、N2 列出的 skill 與
   `$codex-setup`，並填好紀錄的「N4 更新並重裝之後」。
 
-回到前一版。這組步驟在 Linux 上用 Codex CLI 0.180.0 對本機的 marketplace 來源跑過，macOS 還沒有；
-以下是它在 macOS 上的人工測試，也是 README「切換到指定版本，或回到前一版」的驗收：
+回到前一版。這組指令在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過，版本 tag 用的是本機的 marketplace
+來源，GitHub 上真的 tag 還沒有；以下是它的人工測試，也是 README「切換到指定版本，或回到前一版」的驗收：
 
 - [ ] 跑 `git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'`，選出比這一版早、
   而且有 tag 的版本，以下寫成 `v<version>`。沒有更早的
