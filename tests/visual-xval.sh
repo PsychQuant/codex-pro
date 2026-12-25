@@ -3318,7 +3318,7 @@ def scan(source, skip_fn=None):
         target = None
         if isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and f.func.id == "getattr" and len(f.args) >= 2 \
                 and isinstance(f.args[0], ast.Name) and names.get(f.args[0].id, (None,))[0] in WRITES:
-            found.append(node.lineno)   # getattr(os, "remove")(...): a module's attribute by its name
+            found.append(node.lineno)   # getattr(os, "remove")(...): an attribute of a module, by its name
             continue
         if isinstance(f, ast.Name):
             target = names.get(f.id, ("builtins", f.id) if f.id == "open" else None)
