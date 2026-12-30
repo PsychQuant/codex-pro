@@ -129,6 +129,19 @@ printf '%s\n' '#!/usr/bin/env bash' "PATH=$(printf %q "$DISPATCHER_TEST_ROOT/no-
 run_fixture_case no-temporary-directory 1 "a layer without a temporary directory"
 assert_contains "$output" "FATAL: no temporary directory" "the layer says that it has no temporary directory"
 refute_contains "$output" "a check of this layer" "and runs none of its checks"
+# In a git hook the variables of git name the repository of the caller, and fixtures were committed there.
+# spectra-scenario: tests / Fixtures stay out of the caller's repository
+git init -q "$DISPATCHER_TEST_ROOT/caller"
+printf '%s\n' '#!/usr/bin/env bash' "source $(printf %q "$SCRIPT_DIR/lib/assert.sh")" 'work=$(mktemp -d)' \
+  'assert_git_fixture "$work"; git -C "$work" commit -q --allow-empty -m fixture' \
+  'assert_eq "fixture" "$(git -C "$work" log --format=%s)" "the fixture has its commit"; rm -rf "$work"' \
+  'report_summary "git-variables"' > "$DISPATCHER_TEST_ROOT/git-variables.sh"
+status=0
+output=$(GIT_DIR="$DISPATCHER_TEST_ROOT/caller/.git" GIT_WORK_TREE="$DISPATCHER_TEST_ROOT/caller" \
+  CODEX_PRO_RUN_FIXTURE_DIR="$DISPATCHER_TEST_ROOT" CODEX_PRO_RUN_FIXTURE_LAYERS=git-variables bash "$DISPATCHER" 2>&1) || status=$?
+assert_eq 0 "$status" "a layer makes its fixture repository also in a git hook"
+assert_eq "" "$(git -C "$DISPATCHER_TEST_ROOT/caller" log --all --format=%s 2>/dev/null)" "nothing is committed to the repository of the caller"
+assert_eq "" "$(git -C "$DISPATCHER_TEST_ROOT/caller" config --local user.name)" "and its settings stay as they were"
 # A program that a check runs may print the same words; only a line of the layer's own scripts counts.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "/x/block.sh: line 3: python3: command not found"' \
   'echo "fixture summary: 1 pass / 0 fail / 1 total"' > "$DISPATCHER_TEST_ROOT/quoted-message.sh"

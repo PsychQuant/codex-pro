@@ -22,6 +22,9 @@ if ! assert_probe=$(mktemp -d) || [ ! -d "$assert_probe" ] || ! rmdir "$assert_p
   exit 1
 fi
 
+# In a git hook these variables name the repository of the caller, and git would commit the fixtures there.
+unset $(git rev-parse --local-env-vars)
+
 # Colours (skipped if stdout is not a tty)
 if [ -t 1 ]; then
   C_PASS='\033[0;32m'

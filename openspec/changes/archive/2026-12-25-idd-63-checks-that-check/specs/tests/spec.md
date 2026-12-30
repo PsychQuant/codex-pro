@@ -46,7 +46,7 @@ The static layer at `tests/static.sh` SHALL verify the structural correctness of
 ---
 ### Requirement: Test dispatcher honors layer process status
 
-`tests/run.sh` SHALL preserve each layer process exit status and SHALL require both a zero process status and a parsed summary with zero failures before counting a summarized layer as passing. A non-zero layer without a summary and a non-zero layer that prints a zero-failure summary MUST both count as failed layers and MUST make the aggregate command exit non-zero. The regression SHALL run through an isolated fixture layer directory so it does not execute the normal suite recursively. A check that did not run SHALL NOT count as a pass: under bash 4 or later a layer that calls a command or helper that does not exist SHALL end with a non-zero status, and under every bash the dispatcher SHALL count a layer as failed when the output of the layer holds the message "command not found" for one of its own scripts; a layer SHALL stop with a non-zero status before its first check when no temporary directory can be made; a helper that compares two texts SHALL fail when it does not get three arguments; a check that reads the answer of another program SHALL pass only on the whole expected answer, and a check that a process is gone SHALL fail when the process was never recorded.
+`tests/run.sh` SHALL preserve each layer process exit status and SHALL require both a zero process status and a parsed summary with zero failures before counting a summarized layer as passing. A non-zero layer without a summary and a non-zero layer that prints a zero-failure summary MUST both count as failed layers and MUST make the aggregate command exit non-zero. The regression SHALL run through an isolated fixture layer directory so it does not execute the normal suite recursively. A check that did not run SHALL NOT count as a pass: under bash 4 or later a layer that calls a command or helper that does not exist SHALL end with a non-zero status, and under every bash the dispatcher SHALL count a layer as failed when the output of the layer holds the message "command not found" for one of its own scripts; a layer SHALL stop with a non-zero status before its first check when no temporary directory can be made; a layer SHALL make its fixture repositories only in its own directories, also when variables of git, as in a git hook, name another repository; a helper that compares two texts SHALL fail when it does not get three arguments; a check that reads the answer of another program SHALL pass only on the whole expected answer, and a check that a process is gone SHALL fail when the process was never recorded.
 
 #### Scenario: Fatal layer without summary fails aggregate gate
 
@@ -67,6 +67,11 @@ The static layer at `tests/static.sh` SHALL verify the structural correctness of
 
 - **WHEN** `mktemp -d` fails for a layer that uses `tests/lib/assert.sh`
 - **THEN** the layer says so and ends with a non-zero status, runs none of its checks, and writes no fixture into the root directory
+
+#### Scenario: Fixtures stay out of the caller's repository
+
+- **WHEN** a layer that uses `tests/lib/assert.sh` makes a fixture repository while `GIT_DIR` and `GIT_WORK_TREE` name another repository
+- **THEN** the fixture gets its commit, and the other repository gets neither a commit nor a changed setting
 
 ---
 ### Requirement: Continuous integration runs the automated layers

@@ -5,6 +5,7 @@
 - [x] 1.3 `tests/visual-xval.sh` 的契約檢查要收到完整的答案，兩項過時的性質照目前的 SKILL.md 改正
 - [x] 1.4 `tests/verified.sh` 沒有子行程編號時算失敗
 - [x] 1.5 `tests/lib/assert.sh` 做不出暫存目錄時在第一項檢查之前停下；`tests/run-dispatcher.sh` 有 `mktemp` 失敗的 fixture
+- [x] 1.6 `tests/lib/assert.sh` 清掉 `GIT_DIR` 一類的變數；`tests/run-dispatcher.sh` 有這些變數指向別的 repository 的 fixture
 
 ## 2. static layer
 
