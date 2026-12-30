@@ -123,7 +123,7 @@ matches = re.findall(r'```\n(codex-pro cancel.*?)\n```', content, re.DOTALL)
 if matches:
     print(matches[0])
 PY
-)
+) || EXTRACT1=""   # the output of a program that failed does not count
 EXTRACT2=$(python3 - "$CANCEL_SKILL" <<'PY'
 import re, sys
 content = open(sys.argv[1]).read()
@@ -131,7 +131,7 @@ matches = re.findall(r'```\n(codex-pro cancel.*?)\n```', content, re.DOTALL)
 if matches:
     print(matches[0])
 PY
-)
+) || EXTRACT2="(the program failed)"
 
 if [ -n "$EXTRACT1" ] && [ "$EXTRACT1" = "$EXTRACT2" ]; then
   pass "behavioral: explainer block extracted from SKILL.md is non-empty + extraction is deterministic"

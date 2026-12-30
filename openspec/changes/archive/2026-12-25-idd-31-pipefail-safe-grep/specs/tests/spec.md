@@ -2,7 +2,7 @@
 
 ### Requirement: Test checks do not pipe into a quiet grep
 
-A check in a shell script under `tests/` SHALL NOT pipe text into a `grep` that has a quiet flag. It SHALL hand the text to `grep` as a here-string (`grep -q PATTERN <<<"$text"`). Under `pipefail` a quiet `grep` ends at its first match, the writer that is still writing gets SIGPIPE, and the pipeline fails although the text matches: a positive check fails without a reason, and a check for absence passes although the forbidden text is there. A check that reads the output of a command SHALL capture it in its own condition (`if out=$(command) && grep -q PATTERN <<<"$out"`), so that a failure of the command fails the check. `pipefail` SHALL stay on.
+A check in a shell script under `tests/` SHALL NOT pipe text into a `grep` that has a quiet flag. It SHALL hand the text to `grep` as a here-string (`grep -q PATTERN <<<"$text"`). Under `pipefail` a quiet `grep` ends at its first match, the writer that is still writing gets SIGPIPE, and the pipeline fails although the text matches: a positive check fails without a reason, and a check for absence passes although the forbidden text is there. When a check reads the output of a command that is meant to succeed, a failure of the command SHALL fail that check or another check of the same file, for example with `if out=$(command) && grep -q PATTERN <<<"$out"`. `pipefail` SHALL stay on.
 
 `tests/static.sh` SHALL scan every `*.sh` file under `tests/` and SHALL name the file and the line of every pipe into a quiet `grep`, one report for each pipe. The scan is a guard, not a shell parser: it SHALL report every row of the table below that is marked "caught", and SHALL report no row that is marked "not caught". For a form that is not in the table there is no promise in either direction.
 
@@ -71,8 +71,11 @@ A line is exempt only when it ends with the comment `# pipe-grep: allowed (<reas
 | `echo a \| grep -c b` | not caught |
 | `echo a \|\| grep -q b file` | not caught |
 | `echo a \| sort; grep -q b file` | not caught |
+| `echo a \| grep b; grep -q c file` | not caught |
+| `echo a \| grep b && grep -q c file` | not caught |
 | `case $x in egrep\|grep) grep -q b file ;; esac` | not caught |
 | `echo a \| grep -e -q` | not caught |
+| `echo a \| grep --regexp -q` | not caught |
 | `echo a \| grep -- -q` | not caught |
 | `echo a \| grep "b -q"` | not caught |
 | `echo a \| command -v grep -q b` | not caught |

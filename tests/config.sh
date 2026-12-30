@@ -154,10 +154,13 @@ run_resolver() {
   RESOLVER_OUT=$(cd "$tp/$sub" && HOME="$th" SKILL_DIR="$(dirname "$CONFIG_SKILL")" bash -c "$STEP4" 2>&1) || RESOLVER_RC=$?
   rm -rf "$th" "$tp"
 }
-# must_resolve <the same arguments>: for profiles that are fine. When the resolver fails, what it printed does not count.
+# must_resolve <the same arguments>: for profiles that are fine. When the resolver fails, what it printed is shown here and
+# does not count in the checks.
 must_resolve() {
   run_resolver "$@"
-  [ "$RESOLVER_RC" -eq 0 ] || RESOLVER_OUT="(the resolver ended with exit $RESOLVER_RC)"
+  [ "$RESOLVER_RC" -ne 0 ] || return 0
+  printf '    the resolver printed: %s\n' "$RESOLVER_OUT"
+  RESOLVER_OUT="(the resolver ended with exit $RESOLVER_RC)"
 }
 
 # ── Scenario 1: no profile → all defaults + both "does not exist" ──
@@ -248,24 +251,25 @@ grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
 grep -q '^Notice: `auth` in the project profile' <<<"$RESOLVER_OUT" \
   && pass "auth: the ignored project setting is said in one line" || fail "auth: no notice: $RESOLVER_OUT"
 th=$(mktemp -d); tp=$(mktemp -d)
-env_out=$(cd "$tp" && HOME="$th" OPENAI_API_KEY=made-up-key-value CODEX_API_KEY=made-up-key-value python3 "$RESOLVER_PY" --format json 2>&1)
+env_rc=0
+env_out=$(cd "$tp" && HOME="$th" OPENAI_API_KEY=made-up-key-value CODEX_API_KEY=made-up-key-value python3 "$RESOLVER_PY" --format json 2>&1) || env_rc=$?
 rm -rf "$th" "$tp"
-case "$env_out" in
+case "$env_rc $env_out" in
   *made-up-key-value*) fail "auth: an exported key is never printed" ;;
-  *'"auth": "chatgpt"'*) pass "auth: an exported key neither selects the route nor is printed" ;;
-  *) fail "auth: unexpected output with an exported key: $env_out" ;;
+  "0 "*'"auth": "chatgpt"'*) pass "auth: an exported key neither selects the route nor is printed" ;;
+  *) fail "auth: unexpected output with an exported key: exit $env_rc, $env_out" ;;
 esac
 
 # ── Scenario 9: outside a repository only the working directory is looked at ──
 th=$(mktemp -d); tp=$(mktemp -d); mkdir -p "$tp/.codex-pro" "$tp/child"
 printf 'model: fake-model-a\n' > "$tp/.codex-pro/profile.yaml"
-out=$(cd "$tp/child" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1 | head -1)
+out=$(cd "$tp/child" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1) && out=$(head -1 <<<"$out") || out="the resolver failed: $out"
 rm -rf "$th" "$tp"
 assert_eq "gpt-5.6-sol" "$out" "outside a repository a profile in a parent directory is not taken"
 
 # ── Scenario 10: the home directory as working directory is one layer, the global one ──
 th=$(mktemp -d); mkdir -p "$th/.codex-pro"; printf 'model: fake-model-a\n' > "$th/.codex-pro/profile.yaml"
-out=$(cd "$th" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1 | sed -n 6p)
+out=$(cd "$th" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1) && out=$(sed -n 6p <<<"$out") || out="the resolver failed: $out"
 rm -rf "$th"
 assert_eq "global" "$out" "the global profile is not counted a second time as the project layer"
 

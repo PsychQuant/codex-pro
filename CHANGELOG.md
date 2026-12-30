@@ -147,7 +147,7 @@ Issue: [#13](https://github.com/PsychQuant/codex-pro/issues/13)
 
 Issue: [#31](https://github.com/PsychQuant/codex-pro/issues/31)
 
-- `tests/` 底下的檢查不再把內容 pipe 給安靜的 `grep`（`grep -q` 一類）。這些腳本開著 `pipefail`，而 `grep -q` 在第一個符合處就結束，還在寫的那一端收到 SIGPIPE，整條 pipeline 因此失敗，儘管內容符合。要求「有」的檢查會無故失敗，要求「沒有」的檢查會在禁止的字出現時照樣通過。11 個檔案的 69 處都改成 here-string（`grep -q PATTERN <<<"$X"`），`pipefail` 保留。其中三處接在指令後面，現在先把輸出存成變數，指令失敗時檢查照樣失敗；`tests/e2e.sh` 的四處先確認結果檔的內容不是空的。
+- `tests/` 底下的檢查不再把內容 pipe 給安靜的 `grep`（`grep -q` 一類）。這些腳本開著 `pipefail`，而 `grep -q` 在第一個符合處就結束，還在寫的那一端收到 SIGPIPE，整條 pipeline 因此失敗，儘管內容符合。要求「有」的檢查會無故失敗，要求「沒有」的檢查會在禁止的字出現時照樣通過。11 個檔案的 69 處都改成 here-string（`grep -q PATTERN <<<"$X"`），`pipefail` 保留。其中三處接在指令後面，現在先把輸出存成變數，指令失敗時檢查照樣失敗；`tests/config.sh`、`tests/result.sh`、`tests/cancel.sh` 也看指令的結束碼，不只看它印出的內容。`tests/e2e.sh` 的四處先確認結果檔的內容不是空的，結果檔讀不到時以 5 結束。
 - `tests/static.sh` 以 `tests/lib/pipe_grep.py` 掃描 `tests/` 的每一支 `*.sh`，指出每一處這種 pipe 的檔案與行號。真的需要的那一行，行尾要寫 `# pipe-grep: allowed (<reason>)`。它是防護，不是 shell parser：`openspec/specs/tests` 的表列出一定抓得到與一定不誤報的寫法，測試直接讀那張表逐列驗證；表以外的寫法不保證，已知的列在 issue #43。符號連結、不是 UTF-8、或讀到檔尾時引號或 here-document 還沒結束的腳本會讓測試失敗，不略過。
 
 Issue: [#21](https://github.com/PsychQuant/codex-pro/issues/21)
