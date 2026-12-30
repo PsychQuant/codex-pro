@@ -253,6 +253,13 @@ A value from a file, or a file name, SHALL NOT change the table. After the trunc
 - **WHEN** the block runs
 - **THEN** its `target / task` cell is `—` and its `outcome summary` cell is `3 findings`
 
+#### Scenario: Markdown in values and names is literal
+
+- **WHEN** a file name or frontmatter value contains Markdown formatting, backticks, a link, an image, an automatic link, an HTML tag or a character reference
+- **THEN** each cell SHALL display the literal text after truncation and control character replacement, with no inline formatting, link, image, HTML or character reference expansion
+- **AND** `file:src/__init__.py` SHALL retain all four underscores and a backslash between literal backticks SHALL appear only once
+- **AND** the table SHALL retain one six-cell row per result file
+
 #### Scenario: Modules of the project are not loaded
 
 - **WHEN** the directory that holds `.codex-pro/` also holds files named like Python modules

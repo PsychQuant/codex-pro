@@ -157,7 +157,7 @@ ROWS='| adversarial-review-20260601T130000Z.md | adversarial-review | diff | 4/4
 | review-20260601T120000Z.md | review | diff | 5 findings | 2026-06-01 12:00 | — |
 | review-20260601T140000Z.md | review | — | (unparseable frontmatter) | — | — |
 | reviewed.md | — | — | (unparseable frontmatter) | — | — |
-| verified-20261216T080000Z.md | verified | src | rejected | 2026-12-16 08:00 | check_failed |
+| verified-20261216T080000Z.md | verified | src | rejected | 2026-12-16 08:00 | check\_failed |
 | visual-xval-20261007T120000Z.md | visual-xval | 12 images (sequence) | 91.7% agreement | 2026-10-07 12:00 | — |'
 status_case "all five producers, a file without frontmatter and a file of no producer" "$FULL" "" 0 "$TABLE
 $ROWS"
@@ -210,7 +210,7 @@ row_case "a pipe in a value" review-1.md 'target: a | 0 findings | b' \
 row_case "a backslash before a pipe" rescue-1.md 'task_description: grep "a\|b"' \
   '| rescue-1.md | rescue | grep "a\\\|b" | — | — | — |'
 row_case "control characters in a value, and a space at its end" review-1.md $'target: a\033[2Jb\302\205c ' \
-  '| review-1.md | review | a [2Jb c | — | — | — |'
+  '| review-1.md | review | a \[2Jb c | — | — | — |'
 row_case "a byte that is not UTF-8 and a line separator in a value" review-1.md $'target: a\377b\342\200\250c' \
   '| review-1.md | review | a b c | — | — | — |'
 row_case "a pipe in a file name" 'review-a|b.md' 'findings_count: 2' \
@@ -229,6 +229,15 @@ row_case "50 characters are counted before the escaping" rescue-1.md \
 row_case "a target is not cut, and nothing below the frontmatter is read as a field or stops the row" review-1.md \
   $'target: a target with more than fifty characters, printed whole\nfindings_count: 3\n---\nerror: timeout \377' \
   '| review-1.md | review | a target with more than fifty characters, printed whole | 3 findings | — | — |'
+# spectra-scenario: status / Markdown in values and names is literal
+row_case "dunder paths and formatting in a file name" 'review-__name__-**x**.md' 'target: file:src/__init__.py' \
+  '| review-\_\_name\_\_-\*\*x\*\*.md | review | file:src/\_\_init\_\_.py | — | — | — |'
+row_case "backticks do not turn escaped backslashes into code" 'review-`foo`.md' 'target: `C:\src\file` | ~~old~~' \
+  '| review-\`foo\`.md | review | \`C:\\src\\file\` \| \~\~old\~\~ | — | — | — |'
+row_case "links, images, tags and entities" review-1.md 'target: [a](file) ![b](https://example.com) <b>hi</b> &gt;' \
+  '| review-1.md | review | \[a](file) !\[b](https\://example.com) \<b>hi\</b> \&gt; | — | — | — |'
+row_case "automatic links in a description" rescue-1.md 'task_description: <a@example.com> www.example.com' \
+  '| rescue-1.md | rescue | \<a\@example.com> www\.example.com | — | — | — |'
 # spectra-scenario: status / Contents and names cannot change the table / an empty field
 row_case "an empty field does not take the next line" review-1.md $'target:\nfindings_count: 3\nerror: \nmodel: other' \
   '| review-1.md | review | — | 3 findings | — | — |'
