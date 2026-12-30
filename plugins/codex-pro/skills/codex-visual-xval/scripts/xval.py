@@ -1018,10 +1018,11 @@ def sam(run: str, files: Step) -> None:
     dump(os.path.join(run, "sam_frames.json"), [os.path.join(run, "frames", n) for n in neutral_names(run)])
     files.expect("track.json")   # SAM's own output: entered only if SAM writes it (round 12, G3)
     env_dir = os.path.expanduser("~/.codex-pro/sam-env")
+    hf_home = os.path.join(env_dir, "hf")   # the model's place, as in sam_env.sh, whatever the user's variables name
     tracked = subprocess.run([os.path.join(env_dir, "bin", "python"), "-I", os.path.join(HERE, "sam_track.py"), "track",
                            "--frames", os.path.join(run, "sam_frames.json"), "--anchors", os.path.join(run, "anchors.json"),
                            "--out", os.path.join(run, "track.json")], capture_output=True, encoding="utf-8", errors="replace",
-                          env={**os.environ, "HF_HOME": os.path.join(env_dir, "hf")})
+                          env={**os.environ, "HF_HOME": hf_home, "HF_HUB_CACHE": os.path.join(hf_home, "hub")})
     if tracked.returncode != 0:
         return record("failed", (tracked.stdout + tracked.stderr).strip()[-500:], source="sam")
     track = load(os.path.join(run, "track.json"), {})

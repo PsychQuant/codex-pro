@@ -21,8 +21,10 @@ PINS=(torch==2.14.1 torchvision==0.29.1 transformers==5.19.0 numpy==2.5.3 pillow
 MODEL_ID="facebook/sam2.1-hiera-large"
 MODEL_REVISION="665f8e2ad61cf5f53d65644ff27c8ee525124610"   # must match sam_track.py
 # The weights live inside the environment, so the consent covers where they go and
-# removing the environment removes them too.
+# removing the environment removes them too. HF_HUB_CACHE of the user would win over HF_HOME, and a relative one would
+# name a folder of the project, so both are set (also in xval.py).
 export HF_HOME="$ENV_DIR/hf"
+export HF_HUB_CACHE="$HF_HOME/hub"
 # Only the files the tracking loads are downloaded: the repository also holds an 898 MB .pt
 # checkpoint that transformers never reads (#23 verify round 2, R8).
 ESTIMATE="約 1 GB：模型權重 model.safetensors 898 MB（856 MiB，2026-10-07 實測；同一 repo 另有一個用不到的 .pt 檔，不下載），torch 等套件約 0.1–0.2 GB（估計，依平台而異）"

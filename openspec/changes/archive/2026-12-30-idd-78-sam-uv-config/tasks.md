@@ -6,3 +6,4 @@
 - [x] 1.4 第二輪審查後：`PATH` 中較前面的相對路徑也有 `uv` 時，使用後面以完整路徑找到的那一個；`CHANGELOG.md` 的清理步驟加上 `uv cache clean`。驗證：`bash tests/visual-xval.sh`。
 - [x] 1.5 第三輪審查後：先切換到 `/`，才執行第一個由 `PATH` 找到的程式，所以專案裡的 `grep` 不能再決定用哪一個 `uv`，設了 `POSIXLY_CORRECT` 時也一樣；找 `uv` 只用 bash 內建的 `type -P`。驗證：`bash tests/visual-xval.sh` 在專案裡放了 `uv` 與 `grep`，並在 `PATH` 後面多放一個 `uv`，核對用的是前面那一個。
 - [x] 1.6 Requirement「Built-in SAM evidence」：`sam_track.py` 與 `sam_env.sh --check` 由環境裡的路徑載入模型。驗證：`tests/visual-xval.sh` 在有同名資料夾的專案裡執行 `track`；另以真的 `transformers` 與 `torch` 確認載入的是哪一份。
+- [x] 1.7 第四輪審查後：模型一律放在、也一律讀自 `sam-env`，`HF_HUB_CACHE` 與 `HUGGINGFACE_HUB_CACHE` 不能改變位置；測試裡的專案資料夾不再叫 `bin`，以免從 `/` 找到機器自己的 `uv`。驗證：`tests/visual-xval.sh` 設了這兩個變數，核對安裝、檢查與追蹤收到的位置。

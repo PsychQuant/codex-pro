@@ -566,7 +566,7 @@ printf '%s from %s\n' "$1" "$(pwd -P)" >> "${UV_DIR_LOG:-/dev/null}"
 case "$1" in
   venv)
     dir="${@: -1}"; mkdir -p "$dir/bin"
-    printf '#!/bin/sh\nprintf "%%s HF_HOME=%%s\\n" "$*" "$HF_HOME" >> "${PY_LOG:-/dev/null}"\nexit 0\n' > "$dir/bin/python"
+    printf '#!/bin/sh\nprintf "%%s HF_HOME=%%s HF_HUB_CACHE=%%s\\n" "$*" "$HF_HOME" "$HF_HUB_CACHE" >> "${PY_LOG:-/dev/null}"\nexit 0\n' > "$dir/bin/python"
     chmod +x "$dir/bin/python" ;;
   pip) exit "${UV_PIP_STATUS:-0}" ;;
 esac
@@ -575,7 +575,7 @@ chmod +x "$WORK/stubbin/uv"
 run_env() {   # run_env <args...> — isolated HOME, stub uv first on PATH
   RUN_STATUS=0
   RUN_OUT=$(HOME="$WORK/home" UV_LOG="$WORK/uv.log" PY_LOG="$WORK/py.log" PATH="$WORK/stubbin:$PATH" \
-    bash "$SCRIPTS/sam_env.sh" "$@" 2>&1) || RUN_STATUS=$?
+    HF_HUB_CACHE=project-cache HUGGINGFACE_HUB_CACHE=project-cache bash "$SCRIPTS/sam_env.sh" "$@" 2>&1) || RUN_STATUS=$?
 }
 SAM_ENV="$WORK/home/.codex-pro/sam-env"
 
@@ -600,6 +600,8 @@ for pin in torch==2.14.1 torchvision==0.29.1 transformers==5.19.0 numpy==2.5.3 p
 done
 py_calls=$(cat "$WORK/py.log" 2>/dev/null)
 assert_contains "$py_calls" "HF_HOME=$SAM_ENV/hf" "the model weights are downloaded into the environment, not the global cache"
+assert_eq "HF_HUB_CACHE=$SAM_ENV/hf/hub" "$(grep -o 'HF_HUB_CACHE=.*' "$WORK/py.log" | sort -u)" \
+  "also when a variable of the user names another folder for the model, for the download and for the check"
 assert_contains "$py_calls" "revision='665f8e2ad61cf5f53d65644ff27c8ee525124610'" "the model download is pinned to a revision"
 assert_contains "$py_calls" "allow_patterns=['*.json', 'model.safetensors']" \
   "only the files the tracking loads are downloaded, not the unused .pt checkpoint (#23 verify round 2, R8)"
@@ -629,24 +631,25 @@ assert_eq "0" "$RUN_STATUS" "install --yes from a project with its own uv.toml e
 assert_eq "venv from /
 pip from /" "$(cat "$WORK/uv-dir.log" 2>/dev/null)" "uv runs in /, where no file of a project is read, not even of one that holds the home directory"
 
-# A relative entry of PATH names programs of the project: neither its uv nor any other of them may be started.
-mkdir -p "$WORK/hostile project/bin" "$WORK/later" "$WORK/no-uv"   # no-uv: without the uv of the machine, which would start the download
-printf '#!/bin/sh\necho "the project: uv $*" >> "$UV_LOG"\n' > "$WORK/hostile project/bin/uv"
-printf '#!/bin/sh\necho "the project: grep" >> "$UV_LOG"\necho "%s/bin/uv"\n' "$WORK/hostile project" > "$WORK/hostile project/bin/grep"
+# A relative entry of PATH names programs of the project: neither its uv nor any other of them may be started. The entry
+# is not called "bin", because the installer looks from /, and /bin can hold the uv of the machine.
+mkdir -p "$WORK/hostile project/project-bin" "$WORK/later" "$WORK/no-uv"   # no-uv: without the uv of the machine, which would start the download
+printf '#!/bin/sh\necho "the project: uv $*" >> "$UV_LOG"\n' > "$WORK/hostile project/project-bin/uv"
+printf '#!/bin/sh\necho "the project: grep" >> "$UV_LOG"\necho "%s/project-bin/uv"\n' "$WORK/hostile project" > "$WORK/hostile project/project-bin/grep"
 printf '#!/bin/sh\necho "the later uv" >> "$UV_LOG"\n' > "$WORK/later/uv"
-chmod +x "$WORK/hostile project/bin/uv" "$WORK/hostile project/bin/grep" "$WORK/later/uv"
+chmod +x "$WORK/hostile project/project-bin/uv" "$WORK/hostile project/project-bin/grep" "$WORK/later/uv"
 ln -s "$(command -v bash)" "$WORK/no-uv/bash"
 for mode in "" POSIXLY_CORRECT=1; do   # in POSIX mode bash prints a relative match with its full path
   rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
   RUN_STATUS=0
-  RUN_OUT=$(cd "$WORK/hostile project" && env $mode HOME="$WORK/home" UV_LOG="$WORK/uv.log" PATH="bin:$WORK/no-uv" \
+  RUN_OUT=$(cd "$WORK/hostile project" && env $mode HOME="$WORK/home" UV_LOG="$WORK/uv.log" PATH="project-bin:$WORK/no-uv" \
     "$BASH" "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
   assert_eq "2" "$RUN_STATUS" "a uv that only a relative entry of PATH names is not used ${mode:+($mode)}"
   assert_contains "$RUN_OUT" "error=uv_missing" "and uv is reported as missing ${mode:+($mode)}"
   assert_no_file "$WORK/uv.log" "and no program of the project is started ${mode:+($mode)}"
   RUN_STATUS=0
   RUN_OUT=$(cd "$WORK/hostile project" && env $mode HOME="$WORK/home" UV_LOG="$WORK/uv.log" \
-    PATH="bin:$WORK/stubbin:$WORK/later:/usr/bin:/bin" "$BASH" "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+    PATH="project-bin:$WORK/stubbin:$WORK/later:/usr/bin:/bin" "$BASH" "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
   assert_eq "0" "$RUN_STATUS" "a uv in an absolute entry of PATH is used when a relative entry before it names one too ${mode:+($mode)}"
   assert_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "venv --python" "and it is started ${mode:+($mode)}"
   refute_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "the project" "while no program of the project is ${mode:+($mode)}"
@@ -2065,6 +2068,17 @@ rm -rf "$WORK/home/.codex-pro"
 xval sam --run "$WORK/run5s"
 assert_eq "0" "$RUN_STATUS" "a missing SAM environment does not stop the run"
 assert_contains "$RUN_OUT" '"sam_status": "not_installed"' "a missing SAM environment is recorded as not_installed"
+mkdir -p "$SAM_ENV/bin"   # a stand-in that passes the check and fails to track
+printf '#!/bin/sh\nprintf "%%s HF_HUB_CACHE=%%s\\n" "$1 $2" "$HF_HUB_CACHE" >> "$PY_LOG"\ncase "$*" in *" track "*) exit 1 ;; esac\n' \
+  > "$SAM_ENV/bin/python"
+chmod +x "$SAM_ENV/bin/python"
+rm -rf "$WORK/run5sv" "$WORK/sam-py.log"; cp -R "$WORK/run5s" "$WORK/run5sv"
+HF_HUB_CACHE=project-cache HUGGINGFACE_HUB_CACHE=project-cache PY_LOG="$WORK/sam-py.log" xval sam --run "$WORK/run5sv"
+assert_contains "$RUN_OUT" '"sam_status": "failed"' "a SAM program that fails is recorded as failed"
+assert_eq "-I -c HF_HUB_CACHE=$SAM_ENV/hf/hub
+-I $SCRIPTS/sam_track.py HF_HUB_CACHE=$SAM_ENV/hf/hub" "$(cat "$WORK/sam-py.log" 2>/dev/null)" \
+  "the check and the tracking look for the model in the environment, whatever folder the user's variables name"
+rm -rf "$WORK/home/.codex-pro"
 
 xval adjudicate --run "$WORK/run5"
 assert_eq "0" "$RUN_STATUS" "adjudicate exits 0"
