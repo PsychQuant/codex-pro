@@ -238,6 +238,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   if ! grep -q match <<<"$pipe_text"; then :; else pipe_right=$((pipe_right + 1)); fi
   if echo "$pipe_text" | grep -q match; then :; else pipe_old=$((pipe_old + 1)); fi # pipe-grep: allowed (shows the old form)
 done 2>/dev/null
+assert_eq 262155 "${#pipe_text}" "the text of this test has 256 KB behind the match"
 assert_eq 40 "$pipe_right" "256 KB behind the match: every here-string check gives the right answer"
 printf '  - the same check as a pipe missed the match in %s of 20 runs on this system (not asserted)\n' "$pipe_old"
 

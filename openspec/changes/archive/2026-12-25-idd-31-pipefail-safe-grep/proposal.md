@@ -24,10 +24,11 @@ issue #31：`tests/*.sh` 的檢查多半寫成 `echo "$X" | grep -q PATTERN`，�
 ### Modified Capabilities
 
 - `tests`: 新增「檢查不得 pipe 到安靜的 grep」的 requirement，以及執行它的靜態檢查。
+- `e2e-tests`: 結果檔讀不到時同樣以 5 結束。
 
 ## Impact
 
-- Affected specs: `tests`
+- Affected specs: `tests`, `e2e-tests`
 - Affected code:
   - New: tests/lib/pipe_grep.py
   - Modified: tests/adversarial-review.sh, tests/cancel.sh, tests/codex-plugin.sh, tests/codex-skills-parity.sh, tests/config.sh, tests/e2e.sh, tests/lib/e2e-claude-print.sh, tests/result.sh, tests/review.sh, tests/static.sh, tests/verified.sh, CHANGELOG.md

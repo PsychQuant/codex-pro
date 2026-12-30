@@ -105,7 +105,7 @@ After the Claude session completes (exit 0 or otherwise), the script SHALL verif
 
 - **WHEN** the script completes Claude invocation
 - **THEN** the script SHALL check for `<fixture>/.codex-pro/<skill>-*.md` (glob with skill name prefix)
-- **AND** if the file does not exist, the script SHALL exit code 5
+- **AND** if the file does not exist or cannot be read, the script SHALL exit code 5
 
 #### Scenario: Mixed scenario verifies required H2 headings
 
@@ -151,6 +151,26 @@ After the Claude session completes (exit 0 or otherwise), the script SHALL verif
 - **WHEN** the script runs `--skill adversarial-review --scenario <non-empty-scenario>`
 - **THEN** each of the 4 mandatory H2 sections (`## Assumptions Challenged`, `## Failure Modes`, `## Alternative Approaches`, `## Trade-off Counterarguments`) MUST be present
 - **AND** each section body MUST contain at least 200 substantive characters (whitespace-stripped)
+
+
+<!-- @trace
+source: idd-31-pipefail-safe-grep
+updated: 2026-12-25
+code:
+  - CHANGELOG.md
+  - tests/adversarial-review.sh
+  - tests/cancel.sh
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/config.sh
+  - tests/e2e.sh
+  - tests/lib/e2e-claude-print.sh
+  - tests/lib/pipe_grep.py
+  - tests/result.sh
+  - tests/review.sh
+  - tests/static.sh
+  - tests/verified.sh
+-->
 
 ---
 ### Requirement: e2e is opt-in and excluded from default tests/run.sh
