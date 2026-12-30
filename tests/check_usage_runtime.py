@@ -59,6 +59,8 @@ failed.finish()
 '''
 
 def main(runtime):
+    if not __debug__:
+        raise RuntimeError("Usage checks require Python assertions")
     source = Path(runtime).read_text()
     marker = "// MARK: - Main"
     home = "let HOME_DIR = FileManager.default.homeDirectoryForCurrentUser"
@@ -81,7 +83,18 @@ def main(runtime):
         assert all(b"PRIVATE" not in f.read_bytes() for f in journal.glob("*.json"))
         db = ledger.connect(root/"test.db")
         try:
-            ledger.ingest(db,ledger.read_journal(journal))
+            ledger.ingest(db, ledger.read_journal(journal))
+            original = ledger.report(db, "raw")
+            assert original
+        finally:
+            db.close()
+        # The original output must not mask a lost result on the second run.
+        (root / "result").unlink()
+        db = ledger.connect(root / "test.db")
+        try:
+            assert ledger.report(db, "raw") == original
+            ledger.ingest(db, ledger.read_journal(journal))
+            assert ledger.report(db, "raw") == original
             rows = ledger.report(db,"provider")
             assert len(rows) == 8 and all(r["seat"] == r["status"] for r in rows)
             assert {r["seat"]: r["total_tokens"] for r in rows if r["total_tokens"] is not None} == {
@@ -102,6 +115,7 @@ def main(runtime):
             assert len({r["poll_id"] for r in snapshots}) == 2
         finally:
             db.close()
+        print("Verified 8 Swift attempts, 2 quota snapshots and idempotent replay after reopening SQLite.")
         journal.rename(root/"backup")
         journal.write_text("blocked")
         result = subprocess.run(cmd, check=True, capture_output=True)
