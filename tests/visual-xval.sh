@@ -425,6 +425,55 @@ assert_eq "4" "$RUN_STATUS" "track without the SAM environment exits 4"
 assert_contains "$RUN_OUT" '"sam_status": "not_installed"' "track without the SAM environment reports not_installed"
 assert_no_file "$WORK/track.json" "track without the SAM environment writes no tracking output"
 
+# from_pretrained reads the name of a model as a folder first, and the skill runs in the user's project, which can hold a
+# folder of that name. The libraries are stand-ins that report what they are asked to load.
+# spectra-scenario: visual-xval / The project holds a folder with the name of the model
+mkdir -p "$WORK/sammods" "$WORK/named project/facebook/sam2.1-hiera-large"
+printf 'array = lambda image: image\n' > "$WORK/sammods/numpy.py"
+printf 'class backends:\n    class mps:\n        is_available = staticmethod(lambda: False)\n' > "$WORK/sammods/torch.py"
+mkdir -p "$WORK/sammods/PIL"
+cat > "$WORK/sammods/PIL/__init__.py" <<'PY'
+class Image:
+    shape = (2, 2, 3)
+    open = staticmethod(lambda path: Image())
+    def convert(self, mode): return self
+PY
+cat > "$WORK/sammods/huggingface_hub.py" <<'PY'
+import os
+def try_to_load_from_cache(repo, name, revision=None):
+    print("asked for", repo, name, revision)
+    path = os.path.join(os.environ["FAKE_SNAPSHOT"], name)
+    return path if os.path.exists(path) else None
+PY
+cat > "$WORK/sammods/transformers.py" <<'PY'
+import sys
+class Sam2VideoModel:
+    @classmethod
+    def from_pretrained(cls, where, **options):
+        print("model from", where, options); return cls()
+    def to(self, device): return self
+class Sam2VideoProcessor:
+    @classmethod
+    def from_pretrained(cls, where, **options):
+        print("processor from", where, options); sys.exit(7)   # what follows needs the real libraries
+PY
+printf '["f01.png"]\n' > "$WORK/sam_frames.json"
+printf '{"class": "INST", "order": ["f01.png"], "anchors": []}\n' > "$WORK/sam_anchors.json"
+sam_load() {   # what track loads, from a project that holds a folder with the name of the model
+  RUN_STATUS=0
+  RUN_OUT=$(cd "$WORK/named project" && FAKE_SNAPSHOT="$WORK/snapshot" PYTHONPATH="$WORK/sammods" python3 -B "$SCRIPTS/sam_track.py" track \
+    --frames "$WORK/sam_frames.json" --anchors "$WORK/sam_anchors.json" --out "$WORK/track.json" 2>&1) || RUN_STATUS=$?
+}
+sam_load
+assert_eq "4" "$RUN_STATUS" "track without the downloaded model exits 4, whatever folder the project holds"
+assert_contains "$RUN_OUT" '"sam_status": "not_installed"' "and reports not_installed"
+mkdir -p "$WORK/snapshot" && : > "$WORK/snapshot/model.safetensors"
+sam_load
+assert_eq "7 asked for facebook/sam2.1-hiera-large model.safetensors 665f8e2ad61cf5f53d65644ff27c8ee525124610
+model from $WORK/snapshot {'local_files_only': True}
+processor from $WORK/snapshot {'local_files_only': True}" "$RUN_STATUS $RUN_OUT" \
+  "model and processor are loaded from the pinned download by its path, not by a name the project can take"
+
 # ── sam_track.py: tip geometry ignores a thread stuck to the instrument ──
 # Synthetic 200x120 frame: bright circular view on black; a 12-px-thick shaft enters
 # from the left edge of the circle and ends at x=110; a 1-px thread continues from the
@@ -513,10 +562,11 @@ printf '{"tokens": {"access_token": "test-access", "refresh_token": "test-refres
 cat > "$WORK/stubbin/uv" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$UV_LOG"
+printf '%s from %s\n' "$1" "$(pwd -P)" >> "${UV_DIR_LOG:-/dev/null}"
 case "$1" in
   venv)
     dir="${@: -1}"; mkdir -p "$dir/bin"
-    printf '#!/bin/sh\nprintf "%%s HF_HOME=%%s\\n" "$*" "$HF_HOME" >> "${PY_LOG:-/dev/null}"\nexit 0\n' > "$dir/bin/python"
+    printf '#!/bin/sh\nprintf "%%s HF_HOME=%%s HF_HUB_CACHE=%%s\\n" "$*" "$HF_HOME" "$HF_HUB_CACHE" >> "${PY_LOG:-/dev/null}"\nexit 0\n' > "$dir/bin/python"
     chmod +x "$dir/bin/python" ;;
   pip) exit "${UV_PIP_STATUS:-0}" ;;
 esac
@@ -525,7 +575,7 @@ chmod +x "$WORK/stubbin/uv"
 run_env() {   # run_env <args...> — isolated HOME, stub uv first on PATH
   RUN_STATUS=0
   RUN_OUT=$(HOME="$WORK/home" UV_LOG="$WORK/uv.log" PY_LOG="$WORK/py.log" PATH="$WORK/stubbin:$PATH" \
-    bash "$SCRIPTS/sam_env.sh" "$@" 2>&1) || RUN_STATUS=$?
+    HF_HUB_CACHE=project-cache HUGGINGFACE_HUB_CACHE=project-cache bash "$SCRIPTS/sam_env.sh" "$@" 2>&1) || RUN_STATUS=$?
 }
 SAM_ENV="$WORK/home/.codex-pro/sam-env"
 
@@ -550,6 +600,8 @@ for pin in torch==2.14.1 torchvision==0.29.1 transformers==5.19.0 numpy==2.5.3 p
 done
 py_calls=$(cat "$WORK/py.log" 2>/dev/null)
 assert_contains "$py_calls" "HF_HOME=$SAM_ENV/hf" "the model weights are downloaded into the environment, not the global cache"
+assert_eq "HF_HUB_CACHE=$SAM_ENV/hf/hub" "$(grep -o 'HF_HUB_CACHE=.*' "$WORK/py.log" | sort -u)" \
+  "also when a variable of the user names another folder for the model, for the download and for the check"
 assert_contains "$py_calls" "revision='665f8e2ad61cf5f53d65644ff27c8ee525124610'" "the model download is pinned to a revision"
 assert_contains "$py_calls" "allow_patterns=['*.json', 'model.safetensors']" \
   "only the files the tracking loads are downloaded, not the unused .pt checkpoint (#23 verify round 2, R8)"
@@ -559,7 +611,50 @@ case "$py_calls" in
 esac
 run_env --check
 assert_eq "0" "$RUN_STATUS" "--check after install exits 0"
+case "$(tail -n 20 "$WORK/py.log")" in
+  *"from_pretrained('"*) fail "--check loads the model by its path, not by a name the project can take" ;;
+  *"from_pretrained(os.path.dirname(weights)"*) pass "--check loads the model by its path, not by a name the project can take" ;;
+  *) fail "--check loads the model by its path, not by a name the project can take (no such call recorded)" ;;
+esac
 assert_contains "$RUN_OUT" "installed" "--check after install reports installed"
+
+# uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
+# package index or another Python. The skill runs in the user's project, so uv has to be started where no project is.
+# spectra-scenario: visual-xval / The project names another package index / a project with its own uv.toml
+rm -rf "$WORK/home/.codex-pro"
+mkdir -p "$WORK/hostile project"
+printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$WORK/hostile project/uv.toml"
+RUN_STATUS=0
+RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" UV_DIR_LOG="$WORK/uv-dir.log" \
+  PATH="$WORK/stubbin:$PATH" bash "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+assert_eq "0" "$RUN_STATUS" "install --yes from a project with its own uv.toml exits 0"
+assert_eq "venv from /
+pip from /" "$(cat "$WORK/uv-dir.log" 2>/dev/null)" "uv runs in /, where no file of a project is read, not even of one that holds the home directory"
+
+# A relative entry of PATH names programs of the project: neither its uv nor any other of them may be started. The entry
+# is not called "bin", because the installer looks from /, and /bin can hold the uv of the machine.
+mkdir -p "$WORK/hostile project/project-bin" "$WORK/later" "$WORK/no-uv"   # no-uv: without the uv of the machine, which would start the download
+printf '#!/bin/sh\necho "the project: uv $*" >> "$UV_LOG"\n' > "$WORK/hostile project/project-bin/uv"
+printf '#!/bin/sh\necho "the project: grep" >> "$UV_LOG"\necho "%s/project-bin/uv"\n' "$WORK/hostile project" > "$WORK/hostile project/project-bin/grep"
+printf '#!/bin/sh\necho "the later uv" >> "$UV_LOG"\n' > "$WORK/later/uv"
+chmod +x "$WORK/hostile project/project-bin/uv" "$WORK/hostile project/project-bin/grep" "$WORK/later/uv"
+ln -s "$(command -v bash)" "$WORK/no-uv/bash"
+for mode in "" POSIXLY_CORRECT=1; do   # in POSIX mode bash prints a relative match with its full path
+  rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
+  RUN_STATUS=0
+  RUN_OUT=$(cd "$WORK/hostile project" && env $mode HOME="$WORK/home" UV_LOG="$WORK/uv.log" PATH="project-bin:$WORK/no-uv" \
+    "$BASH" "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+  assert_eq "2" "$RUN_STATUS" "a uv that only a relative entry of PATH names is not used ${mode:+($mode)}"
+  assert_contains "$RUN_OUT" "error=uv_missing" "and uv is reported as missing ${mode:+($mode)}"
+  assert_no_file "$WORK/uv.log" "and no program of the project is started ${mode:+($mode)}"
+  RUN_STATUS=0
+  RUN_OUT=$(cd "$WORK/hostile project" && env $mode HOME="$WORK/home" UV_LOG="$WORK/uv.log" \
+    PATH="project-bin:$WORK/stubbin:$WORK/later:/usr/bin:/bin" "$BASH" "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+  assert_eq "0" "$RUN_STATUS" "a uv in an absolute entry of PATH is used when a relative entry before it names one too ${mode:+($mode)}"
+  assert_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "venv --python" "and it is started ${mode:+($mode)}"
+  refute_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "the project" "while no program of the project is ${mode:+($mode)}"
+  refute_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "the later uv" "and the first of two that PATH names is used ${mode:+($mode)}"
+done
 
 rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
 RUN_STATUS=0
@@ -1973,6 +2068,17 @@ rm -rf "$WORK/home/.codex-pro"
 xval sam --run "$WORK/run5s"
 assert_eq "0" "$RUN_STATUS" "a missing SAM environment does not stop the run"
 assert_contains "$RUN_OUT" '"sam_status": "not_installed"' "a missing SAM environment is recorded as not_installed"
+mkdir -p "$SAM_ENV/bin"   # a stand-in that passes the check and fails to track
+printf '#!/bin/sh\nprintf "%%s HF_HUB_CACHE=%%s\\n" "$1 $2" "$HF_HUB_CACHE" >> "$PY_LOG"\ncase "$*" in *" track "*) exit 1 ;; esac\n' \
+  > "$SAM_ENV/bin/python"
+chmod +x "$SAM_ENV/bin/python"
+rm -rf "$WORK/run5sv" "$WORK/sam-py.log"; cp -R "$WORK/run5s" "$WORK/run5sv"
+HF_HUB_CACHE=project-cache HUGGINGFACE_HUB_CACHE=project-cache PY_LOG="$WORK/sam-py.log" xval sam --run "$WORK/run5sv"
+assert_contains "$RUN_OUT" '"sam_status": "failed"' "a SAM program that fails is recorded as failed"
+assert_eq "-I -c HF_HUB_CACHE=$SAM_ENV/hf/hub
+-I $SCRIPTS/sam_track.py HF_HUB_CACHE=$SAM_ENV/hf/hub" "$(cat "$WORK/sam-py.log" 2>/dev/null)" \
+  "the check and the tracking look for the model in the environment, whatever folder the user's variables name"
+rm -rf "$WORK/home/.codex-pro"
 
 xval adjudicate --run "$WORK/run5"
 assert_eq "0" "$RUN_STATUS" "adjudicate exits 0"

@@ -21,8 +21,10 @@ PINS=(torch==2.14.1 torchvision==0.29.1 transformers==5.19.0 numpy==2.5.3 pillow
 MODEL_ID="facebook/sam2.1-hiera-large"
 MODEL_REVISION="665f8e2ad61cf5f53d65644ff27c8ee525124610"   # must match sam_track.py
 # The weights live inside the environment, so the consent covers where they go and
-# removing the environment removes them too.
+# removing the environment removes them too. HF_HUB_CACHE of the user would win over HF_HOME, and a relative one would
+# name a folder of the project, so both are set (also in xval.py).
 export HF_HOME="$ENV_DIR/hf"
+export HF_HUB_CACHE="$HF_HOME/hub"
 # Only the files the tracking loads are downloaded: the repository also holds an 898 MB .pt
 # checkpoint that transformers never reads (#23 verify round 2, R8).
 ESTIMATE="約 1 GB：模型權重 model.safetensors 898 MB（856 MiB，2026-10-07 實測；同一 repo 另有一個用不到的 .pt 檔，不下載），torch 等套件約 0.1–0.2 GB（估計，依平台而異）"
@@ -30,11 +32,12 @@ ESTIMATE="約 1 GB：模型權重 model.safetensors 898 MB（856 MiB，2026-10-0
 check() {
   if [ -x "$ENV_DIR/bin/python" ] \
       && "$ENV_DIR/bin/python" -I -c "
+import os
 import numpy, PIL, torch, torchvision
 from huggingface_hub import try_to_load_from_cache
 from transformers import Sam2VideoModel, Sam2VideoProcessor
-Sam2VideoProcessor.from_pretrained('$MODEL_ID', revision='$MODEL_REVISION', local_files_only=True)
-assert isinstance(try_to_load_from_cache('$MODEL_ID', 'model.safetensors', revision='$MODEL_REVISION'), str)
+weights = try_to_load_from_cache('$MODEL_ID', 'model.safetensors', revision='$MODEL_REVISION')
+Sam2VideoProcessor.from_pretrained(os.path.dirname(weights), local_files_only=True)   # by its path, as in sam_track.py
 " >/dev/null 2>&1; then
     echo "installed path=$ENV_DIR"
     return 0
@@ -49,7 +52,14 @@ install() {
     echo "使用者同意後，執行：sam_env.sh install --yes"
     exit 3
   fi
-  if ! command -v uv >/dev/null 2>&1; then
+  # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
+  # package index or another Python. The current directory is the user's project, so uv starts in /, which has none above
+  # it. The settings of the user (~/.config/uv, UV_* variables) still apply. This comes before the first program that is
+  # looked up in PATH: until then a relative entry there names programs of the project.
+  cd / || exit 1
+  local uv_bin
+  uv_bin=$(type -P uv)
+  if [ -z "$uv_bin" ]; then
     echo "error=uv_missing remediation=install uv (https://docs.astral.sh/uv/)"
     exit 2
   fi
@@ -64,11 +74,10 @@ install() {
     fi
     rm -rf "$ENV_DIR"   # our own broken environment: rebuild it
   fi
-  mkdir -p "$(dirname "$ENV_DIR")"
   echo "installing: $ESTIMATE"
-  if uv venv --python "$PYTHON_VERSION" "$ENV_DIR" \
+  if "$uv_bin" venv --python "$PYTHON_VERSION" "$ENV_DIR" \
       && touch "$MARKER" \
-      && uv pip install --python "$ENV_DIR/bin/python" "${PINS[@]}" \
+      && "$uv_bin" pip install --python "$ENV_DIR/bin/python" "${PINS[@]}" \
       && "$ENV_DIR/bin/python" -I -c "from huggingface_hub import snapshot_download; snapshot_download('$MODEL_ID', revision='$MODEL_REVISION', allow_patterns=['*.json', 'model.safetensors'])"; then
     check
     exit $?
