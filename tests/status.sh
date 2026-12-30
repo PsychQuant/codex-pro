@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# tests/status.sh — Layer 2: structural + behavioral runtime checks for
-# the status skill. Structural section verifies SKILL.md frontmatter,
-# read-only category prose, absence of Codex HTTP wrapper / subprocess /
-# mkdir literals, presence of --skill filter / table header / 4/4 sections
-# marker / not-yet-created + No-result-files-found markers. Behavioral
-# section uses mktemp + fake .codex-pro/ fixture (D5 behavioral runtime
-# test pattern) to exercise actual scan + frontmatter parse + markdown
-# table output across the missing / empty / populated states, including
-# heterogeneous producer schemas (review / rescue / adversarial-review)
-# and a malformed-YAML row.
+# tests/status.sh — Layer 2: checks for the status skill. The structural section
+# reads SKILL.md: frontmatter, read-only prose, no Codex call, and the shape of its
+# one bash block. The behavioral section runs that block, taken from the shipped
+# SKILL.md, in directories below mktemp and compares all it prints.
 
 set -uo pipefail
 
@@ -73,33 +67,15 @@ else
   fail "SKILL.md missing --skill filter documentation"
 fi
 
-# ── (e) Markdown table header marker ─────────────────────────────
-if grep -q '| filename | skill type' "$STATUS_SKILL"; then
-  pass "SKILL.md documents markdown table header"
-else
-  fail "SKILL.md missing markdown table header"
-fi
+# ── (e) one block does everything ────────────────────────────────
+# -I -B: no module from the user's directory, no __pycache__. -X utf8: the same text in any locale.
+assert_eq 2 "$(grep -c '^ *```' "$STATUS_SKILL")" "SKILL.md holds one fenced block"
+assert_eq '```bash
+SKILL_FILTER='\'\''
+python3 -I -B -X utf8 - "$SKILL_FILTER" <<'\''PY'\''' "$(grep -A 2 '^```bash$' "$STATUS_SKILL")" \
+  "the block starts with the --skill value and then an isolated python3 in UTF-8"
 
-# ── (f) heterogeneous schema markers ─────────────────────────────
-if grep -q '4/4 sections' "$STATUS_SKILL"; then
-  pass "SKILL.md documents adversarial-review '4/4 sections' summary"
-else
-  fail "SKILL.md missing '4/4 sections' marker"
-fi
-
-# ── (g) Missing / empty .codex-pro/ informational handling ───────
-if grep -q 'not yet created' "$STATUS_SKILL"; then
-  pass "SKILL.md documents missing .codex-pro/ informational message"
-else
-  fail "SKILL.md missing 'not yet created' marker"
-fi
-if grep -q 'No result files found' "$STATUS_SKILL"; then
-  pass "SKILL.md documents empty .codex-pro/ informational message"
-else
-  fail "SKILL.md missing 'No result files found' marker"
-fi
-
-# ── (h) setup comparison + read-only category 定位 ──────────────
+# ── (f) setup comparison + read-only category 定位 ──────────────
 if grep -q 'setup' "$STATUS_SKILL"; then
   pass "SKILL.md references setup skill (read-only category sibling)"
 else
@@ -107,270 +83,156 @@ else
 fi
 
 # ══════════════════════════════════════════════════════════════════
-# Behavioral runtime section (D5: mktemp + fake .codex-pro/ fixture)
+# Behavioral runtime section
 # ══════════════════════════════════════════════════════════════════
 
-# Equivalent of SKILL.md scan + parse + emit logic, isolated for test.
-# Mirrors the contract in plugins/codex-pro/skills/codex-status/SKILL.md.
-run_status() {
-  local skill_filter="${1:-}"
-  if [ ! -d ".codex-pro" ]; then
-    echo ".codex-pro/ not yet created — any producer skill (/codex-pro:codex-review, /codex-pro:codex-rescue, /codex-pro:codex-adversarial-review) creates it on first run."
-    return 0
-  fi
-  if [ -z "$(find .codex-pro -maxdepth 1 -name '*.md' -type f 2>/dev/null)" ]; then
-    echo "No result files found in .codex-pro/."
-    echo "Run /codex-pro:codex-review, /codex-pro:codex-rescue, or /codex-pro:codex-adversarial-review to produce one."
-    return 0
-  fi
-  if [ -n "$skill_filter" ]; then
-    case "$skill_filter" in
-      review|rescue|adversarial-review|visual-xval|verified) ;;
-      *)
-        echo "Error: --skill must be one of: review, rescue, adversarial-review, visual-xval, verified" >&2
-        return 2
-        ;;
-    esac
-  fi
-  # header
-  printf '| filename | skill type | target / task | outcome summary | timestamp | error |\n'
-  printf '| --- | --- | --- | --- | --- | --- |\n'
-  STATUS_SKILL_FILTER="$skill_filter" python3 <<'PY'
-import os, re
-sf = os.environ.get('STATUS_SKILL_FILTER', '')
-files = sorted(f for f in os.listdir('.codex-pro') if f.endswith('.md'))
-if sf:
-    files = [f for f in files if f.startswith(sf + '-')]
-for fname in files:
-    path = os.path.join('.codex-pro', fname)
-    if fname.startswith("review-"): skill = "review"
-    elif fname.startswith("rescue-"): skill = "rescue"
-    elif fname.startswith("adversarial-review-"): skill = "adversarial-review"
-    elif fname.startswith("visual-xval-"): skill = "visual-xval"
-    elif fname.startswith("verified-"): skill = "verified"
-    else: skill = "—"
-    try:
-        content = open(path).read()
-        m = re.match(r'^---\n(.*?)\n---\n', content, re.DOTALL)
-        if not m:
-            print(f"| {fname} | {skill} | — | (unparseable frontmatter) | — | — |")
-            continue
-        fm = m.group(1)
-        target = re.search(r'^target:\s*(.+)$', fm, re.MULTILINE)
-        task = re.search(r'^task_description:\s*(.+)$', fm, re.MULTILINE)
-        findings = re.search(r'^findings_count:\s*(\d+)', fm, re.MULTILINE)
-        outcome = re.search(r'^outcome:\s*(\w+)', fm, re.MULTILINE)
-        error = re.search(r'^error:\s*(\w+)', fm, re.MULTILINE)
-        rate = re.search(r'^agreement_rate:\s*([0-9.]+)', fm, re.MULTILINE)
-        target_or_task = (target.group(1).strip() if target else
-                          (task.group(1).strip()[:50] if task else "—"))
-        if skill == "review": outcome_summary = f"{findings.group(1)} findings" if findings else "—"
-        elif skill in ("rescue", "verified"): outcome_summary = outcome.group(1) if outcome else "—"
-        elif skill == "adversarial-review": outcome_summary = "4/4 sections"
-        elif skill == "visual-xval": outcome_summary = f"{float(rate.group(1)) * 100:.1f}% agreement" if rate else "—"
-        else: outcome_summary = "—"
-        ts_match = re.search(r'-(\d{8}T\d{6}Z?)', fname)
-        ts = ts_match.group(1) if ts_match else "—"
-        if ts != "—" and len(ts) >= 13:
-            ts = f"{ts[:4]}-{ts[4:6]}-{ts[6:8]} {ts[9:11]}:{ts[11:13]}"
-        err = error.group(1) if error else "—"
-        print(f"| {fname} | {skill} | {target_or_task} | {outcome_summary} | {ts} | {err} |")
-    except Exception:
-        print(f"| {fname} | {skill} | — | (unparseable frontmatter) | — | — |")
-PY
-  return 0
-}
+# The block of the shipped SKILL.md, without its first line: a copy of the program in this file hid that the shipped
+# one printed no row, and code here that joined several blocks hid what went wrong between them (#56).
+STATUS_BODY=$(sed -n '/^```bash$/,/^```$/p' "$STATUS_SKILL" | sed -e '1,2d' -e '$d')
 
-# Fixture helper — writes 3 valid producer files + 1 malformed
-write_fixture() {
-  local dir="$1"
-  mkdir -p "$dir/.codex-pro"
-  cat > "$dir/.codex-pro/review-20260601T120000Z.md" <<'F'
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+WROTE=""
+
+# status_case <label> <directory> <--skill value> <exit code> <stdout> [stderr]: run the block in the directory.
+# WROTE collects the labels of the runs that made, changed or removed something.
+status_case() {
+  local before out rc
+  before=$(state_of "$2")
+  out=$(cd "$2" && bash -c "SKILL_FILTER='$3'
+$STATUS_BODY" 2>"$WORK/stderr"); rc=$?
+  assert_eq "$4|$5|${6:-}" "$rc|$out|$(cat "$WORK/stderr")" "behavioral: $1"
+  [ "$before" = "$(state_of "$2")" ] || WROTE="$WROTE $1;"
+}
+state_of() { find "$1" -exec ls -ld {} + && find "$1" -type f -exec cksum {} +; }
+
+# ── (g) no table: missing, empty, only a dotfile ─────────────────
+MISSING_NOTE='.codex-pro/ not yet created — any producer skill (/codex-pro:codex-review, /codex-pro:codex-rescue, /codex-pro:codex-adversarial-review) creates it on first run.'
+EMPTY_NOTE='No result files found in .codex-pro/.
+Run /codex-pro:codex-review, /codex-pro:codex-rescue, or /codex-pro:codex-adversarial-review to produce one.'
+mkdir -p "$WORK/missing" "$WORK/empty/.codex-pro" "$WORK/dotfile/.codex-pro"
+printf 'x\n' >"$WORK/dotfile/.codex-pro/.hidden.md"
+# spectra-scenario: status / Missing .codex-pro/ directory is informational
+status_case "a missing .codex-pro/ is a note, not an error" "$WORK/missing" "" 0 "$MISSING_NOTE"
+# spectra-scenario: status / Empty .codex-pro/ directory is informational
+status_case "an empty .codex-pro/ is a note, not an error" "$WORK/empty" "" 0 "$EMPTY_NOTE"
+status_case "a .codex-pro/ with only a dotfile is empty" "$WORK/dotfile" "" 0 "$EMPTY_NOTE"
+
+# ── (h) the table ────────────────────────────────────────────────
+TABLE='| filename | skill type | target / task | outcome summary | timestamp | error |
+| --- | --- | --- | --- | --- | --- |'
+FULL="$WORK/full"
+mkdir -p "$FULL/.codex-pro"
+cat >"$FULL/.codex-pro/review-20260601T120000Z.md" <<'F'
 ---
 target: diff
 findings_count: 5
 model: gpt-5.6-sol
-effort: xhigh
 timestamp: 2026-06-01T12:00:00+08:00
 ---
 
 # Review
 F
-  cat > "$dir/.codex-pro/rescue-20260601T123000Z.md" <<'F'
+cat >"$FULL/.codex-pro/rescue-20260601T123000Z.md" <<'F'
 ---
 task_description: 修復 .codex/auth.json TCC 問題
 session_id: null
-model: gpt-5.6-sol
-effort: xhigh
-timestamp: 2026-06-01T12:30:00+08:00
 outcome: completed
 ---
 
 # Rescue
 F
-  cat > "$dir/.codex-pro/adversarial-review-20260601T130000Z.md" <<'F'
----
-target: diff
-focus: ""
-depth: deep
-model: gpt-5.6-sol
-effort: xhigh
-timestamp: 2026-06-01T13:00:00+08:00
----
+printf -- '---\ntarget: diff\nfocus: ""\ndepth: deep\n---\n' >"$FULL/.codex-pro/adversarial-review-20260601T130000Z.md"
+# spectra-scenario: status / Populated .codex-pro/ produces a markdown table / heterogeneous frontmatter rendering
+status_case "three producers, three rows in the order of their names" "$FULL" "" 0 "$TABLE
+| adversarial-review-20260601T130000Z.md | adversarial-review | diff | 4/4 sections | 2026-06-01 13:00 | — |
+| rescue-20260601T123000Z.md | rescue | 修復 .codex/auth.json TCC 問題 | completed | 2026-06-01 12:30 | — |
+| review-20260601T120000Z.md | review | diff | 5 findings | 2026-06-01 12:00 | — |"
 
-# Adversarial Review
-F
-  cat > "$dir/.codex-pro/visual-xval-20261007T120000Z.md" <<'F'
----
-skill: visual-xval
-target: 12 images (sequence)
-model: gpt-5.6-sol
-effort: xhigh
-timestamp: 2026-10-07T20:00:00+08:00
-agreement_rate: 0.917
----
-
-# Visual cross-validation
-F
-  mkdir -p "$dir/.codex-pro/visual-xval-run-20261007T120000Z"   # a run directory is not a result file
-  cat > "$dir/.codex-pro/review-20260601T140000Z.md" <<'F'
-this is not yaml frontmatter at all
-no leading triple-dash
-F
-}
-
-# ── (h2) visual-xval is a producer prefix in the SKILL.md itself (#23) ──
-# The behavioral cases below run a mirror of the SKILL.md logic, so they cannot
-# catch the SKILL.md falling behind; these checks read the SKILL.md directly.
-for token in 'review|rescue|adversarial-review|visual-xval|verified)' \
-             'must be one of: review, rescue, adversarial-review, visual-xval, verified' \
-             'fname.startswith("visual-xval-")' \
-             '% agreement'; do
-  if grep -qF -- "$token" "$STATUS_SKILL"; then
-    pass "SKILL.md carries the visual-xval case: $token"
-  else
-    fail "SKILL.md carries the visual-xval case: $token"
-  fi
+printf 'no frontmatter\n' | tee "$FULL/.codex-pro/reviewed.md" >"$FULL/.codex-pro/review-20260601T140000Z.md"
+printf -- '---\noutcome: rejected\ntarget: src\nerror: check_failed\n---\n' >"$FULL/.codex-pro/verified-20261216T080000Z.md"
+printf -- '---\ntarget: 12 images (sequence)\nagreement_rate: 0.917\n---\n' >"$FULL/.codex-pro/visual-xval-20261007T120000Z.md"
+ROWS='| adversarial-review-20260601T130000Z.md | adversarial-review | diff | 4/4 sections | 2026-06-01 13:00 | — |
+| rescue-20260601T123000Z.md | rescue | 修復 .codex/auth.json TCC 問題 | completed | 2026-06-01 12:30 | — |
+| review-20260601T120000Z.md | review | diff | 5 findings | 2026-06-01 12:00 | — |
+| review-20260601T140000Z.md | review | — | (unparseable frontmatter) | — | — |
+| reviewed.md | — | — | (unparseable frontmatter) | — | — |
+| verified-20261216T080000Z.md | verified | src | rejected | 2026-12-16 08:00 | check_failed |
+| visual-xval-20261007T120000Z.md | visual-xval | 12 images (sequence) | 91.7% agreement | 2026-10-07 12:00 | — |'
+status_case "all five producers, a file without frontmatter and a file of no producer" "$FULL" "" 0 "$TABLE
+$ROWS"
+for skill in review rescue adversarial-review visual-xval verified; do
+  status_case "--skill $skill lists its files and no other" "$FULL" "$skill" 0 "$TABLE
+$(grep "^| $skill-" <<<"$ROWS")"
 done
+status_case "an unknown --skill value is an error with the accepted names" "$FULL" bogus 2 "" \
+  "Error: --skill must be one of: review, rescue, adversarial-review, visual-xval, verified"
 
-# ── (i) Missing .codex-pro/ — informational + exit 0 ─────────────
-TMP_MISSING=$(mktemp -d)
-trap 'rm -rf "$TMP_MISSING"' EXIT
-( cd "$TMP_MISSING" && out=$(run_status); rc=$?
-  echo "$out" | grep -q 'not yet created' && [ "$rc" -eq 0 ] \
-    && echo "PASS_MISSING_OK" || echo "FAIL_MISSING out='$out' rc=$rc"
-) > "$TMP_MISSING/result"
-if grep -q PASS_MISSING_OK "$TMP_MISSING/result"; then
-  pass "behavioral: missing .codex-pro/ prints 'not yet created' + exit 0"
-else
-  fail "behavioral: missing .codex-pro/ check failed ($(cat "$TMP_MISSING/result"))"
-fi
+# spectra-scenario: status / Modules of the project are not loaded / four module names
+for module in json re os enum; do
+  printf 'raise SystemExit("the project file was imported")\n' >"$FULL/$module.py"
+done
+status_case "files of the project named like modules change nothing" "$FULL" "" 0 "$TABLE
+$ROWS"
 
-# ── (j) Empty .codex-pro/ — informational + exit 0 ──────────────
-TMP_EMPTY=$(mktemp -d)
-mkdir -p "$TMP_EMPTY/.codex-pro"
-( cd "$TMP_EMPTY" && out=$(run_status); rc=$?
-  echo "$out" | grep -q 'No result files found' && [ "$rc" -eq 0 ] \
-    && echo "PASS_EMPTY_OK" || echo "FAIL_EMPTY out='$out' rc=$rc"
-) > "$TMP_EMPTY/result"
-if grep -q PASS_EMPTY_OK "$TMP_EMPTY/result"; then
-  pass "behavioral: empty .codex-pro/ prints 'No result files found' + exit 0"
-else
-  fail "behavioral: empty .codex-pro/ check failed ($(cat "$TMP_EMPTY/result"))"
-fi
-rm -rf "$TMP_EMPTY"
+# ── (i) which files count ────────────────────────────────────────
+# .codex-pro is a symbolic link here. The process that opens the FIFO keeps a program that reads it from waiting forever.
+ONLY="$WORK/only"
+mkdir -p "$ONLY/real/directory.md"
+ln -s real "$ONLY/.codex-pro"
+printf -- '---\ntarget: diff\nfindings_count: 1\n---\n' | tee "$ONLY/outside.md" >"$ONLY/real/review-20260601T120000Z.md"
+ln -s ../outside.md "$ONLY/real/link.md"
+printf 'x\n' | tee "$ONLY/real/.hidden.md" >"$ONLY/real/notes.txt"
+mkfifo "$ONLY/real/fifo.md"
+{ : >"$ONLY/real/fifo.md"; } 2>/dev/null & FIFO_WRITER=$!
+# spectra-scenario: status / Only result files have a row / a directory with other entries
+status_case "only regular files get a row, also through a linked .codex-pro" "$ONLY" "" 0 "$TABLE
+| review-20260601T120000Z.md | review | diff | 1 findings | 2026-06-01 12:00 | — |"
+kill "$FIFO_WRITER" 2>/dev/null; wait "$FIFO_WRITER" 2>/dev/null
+# spectra-scenario: status / A filter without a match is informational / no file of one producer
+status_case "a filter without a match names itself" "$ONLY" verified 0 \
+  "No verified result files in .codex-pro/. Run /codex-pro:codex-verified to produce one."
 
-# ── (k) Populated .codex-pro/ — markdown table + 3 producer rows + malformed handling ──
-TMP_POP=$(mktemp -d)
-write_fixture "$TMP_POP"
-POP_OUT=$(cd "$TMP_POP" && run_status)
-POP_RC=$?
-if echo "$POP_OUT" | grep -q '| filename | skill type'; then
-  pass "behavioral: populated .codex-pro/ emits markdown table header"
+# ── (j) what a file and its name can hold ────────────────────────
+# row_case <label> <file name> <frontmatter> <row>: the row of that file; the row of the next file has to follow it
+row_case() {
+  rm -rf "$WORK/row"
+  mkdir -p "$WORK/row/.codex-pro"
+  printf -- '---\n%s\n---\n' "$3" >"$WORK/row/.codex-pro/$2"
+  printf -- '---\noutcome: accepted\n---\n' >"$WORK/row/.codex-pro/verified-9.md"
+  status_case "$1" "$WORK/row" "" 0 "$TABLE
+$4
+| verified-9.md | verified | — | accepted | — | — |"
+}
+# spectra-scenario: status / Contents and names cannot change the table / escaped cells
+row_case "a pipe in a value" review-1.md 'target: a | 0 findings | b' \
+  '| review-1.md | review | a \| 0 findings \| b | — | — | — |'
+row_case "a backslash before a pipe" rescue-1.md 'task_description: grep "a\|b"' \
+  '| rescue-1.md | rescue | grep "a\\\|b" | — | — | — |'
+row_case "control characters in a value, and a space at its end" review-1.md $'target: a\033[2Jb\302\205c ' \
+  '| review-1.md | review | a [2Jb c | — | — | — |'
+row_case "a byte that is not UTF-8 and a line separator in a value" review-1.md $'target: a\377b\342\200\250c' \
+  '| review-1.md | review | a b c | — | — | — |'
+row_case "a pipe in a file name" 'review-a|b.md' 'findings_count: 2' \
+  '| review-a\|b.md | review | — | 2 findings | — | — |'
+row_case "a newline in a file name" $'review-1\n.md' 'findings_count: 2' \
+  '| review-1 .md | review | — | 2 findings | — | — |'
+if (: >"$WORK/"$'\xff') 2>/dev/null; then
+  row_case "a file name that is not UTF-8" $'review-\xff.md' 'findings_count: 2' \
+    '| review- .md | review | — | 2 findings | — | — |'
 else
-  fail "behavioral: populated .codex-pro/ missing table header"
+  skip "behavioral: a file name that is not UTF-8" "this file system refuses such a name"
 fi
-review_rows=$(echo "$POP_OUT" | grep -c 'review-20260601T120000Z.md')
-rescue_rows=$(echo "$POP_OUT" | grep -c 'rescue-20260601T123000Z.md')
-adv_rows=$(echo "$POP_OUT" | grep -c 'adversarial-review-20260601T130000Z.md')
-if [ "$review_rows" -eq 1 ] && [ "$rescue_rows" -eq 1 ] && [ "$adv_rows" -eq 1 ]; then
-  pass "behavioral: populated .codex-pro/ shows one row per valid producer file"
-else
-  fail "behavioral: producer rows: review=$review_rows rescue=$rescue_rows adversarial=$adv_rows"
-fi
-if echo "$POP_OUT" | grep -q '(unparseable frontmatter)'; then
-  pass "behavioral: malformed YAML file renders as '(unparseable frontmatter)'"
-else
-  fail "behavioral: malformed YAML row missing"
-fi
-if echo "$POP_OUT" | grep -q '4/4 sections'; then
-  pass "behavioral: adversarial-review row shows '4/4 sections' outcome summary"
-else
-  fail "behavioral: '4/4 sections' summary missing"
-fi
-if echo "$POP_OUT" | grep -q '5 findings'; then
-  pass "behavioral: review row shows '5 findings' outcome summary"
-else
-  fail "behavioral: '5 findings' summary missing"
-fi
-if echo "$POP_OUT" | grep -q 'completed'; then
-  pass "behavioral: rescue row shows 'completed' outcome enum"
-else
-  fail "behavioral: 'completed' outcome missing"
-fi
-[ "$POP_RC" -eq 0 ] && pass "behavioral: populated .codex-pro/ exit 0" \
-  || fail "behavioral: populated .codex-pro/ exit non-zero (rc=$POP_RC)"
+row_case "50 characters are counted before the escaping" rescue-1.md \
+  'task_description: |123456789|123456789|123456789|123456789|123456789|cut' \
+  '| rescue-1.md | rescue | \|123456789\|123456789\|123456789\|123456789\|123456789 | — | — | — |'
+row_case "a target is not cut, and nothing below the frontmatter is read as a field or stops the row" review-1.md \
+  $'target: a target with more than fifty characters, printed whole\nfindings_count: 3\n---\nerror: timeout \377' \
+  '| review-1.md | review | a target with more than fifty characters, printed whole | 3 findings | — | — |'
+# spectra-scenario: status / Contents and names cannot change the table / an empty field
+row_case "an empty field does not take the next line" review-1.md $'target:\nfindings_count: 3\nerror: \nmodel: other' \
+  '| review-1.md | review | — | 3 findings | — | — |'
 
-# ── (l) --skill filter behavioral test ───────────────────────────
-FILTER_OUT=$(cd "$TMP_POP" && run_status rescue)
-FILTER_RC=$?
-if echo "$FILTER_OUT" | grep -q 'rescue-20260601T123000Z.md' && \
-   ! echo "$FILTER_OUT" | grep -q 'review-20260601T120000Z.md' && \
-   ! echo "$FILTER_OUT" | grep -q 'adversarial-review-20260601T130000Z.md'; then
-  pass "behavioral: --skill rescue filters to rescue rows only"
-else
-  fail "behavioral: --skill rescue filter incorrect"
-fi
-[ "$FILTER_RC" -eq 0 ] && pass "behavioral: --skill rescue exit 0" \
-  || fail "behavioral: --skill rescue exit non-zero (rc=$FILTER_RC)"
-
-# Invalid --skill value
-INVALID_OUT=$(cd "$TMP_POP" && run_status bogus 2>&1)
-INVALID_RC=$?
-if echo "$INVALID_OUT" | grep -q 'must be one of: review, rescue, adversarial-review' && [ "$INVALID_RC" -eq 2 ]; then
-  pass "behavioral: invalid --skill value rejected with usage hint + exit 2"
-else
-  fail "behavioral: invalid --skill value handling wrong (out='$INVALID_OUT' rc=$INVALID_RC)"
-fi
-
-rm -rf "$TMP_POP"
-
-# ── (v) visual-xval rows and filter (#23) ────────────────────────
-TMP_VX=$(mktemp -d)
-write_fixture "$TMP_VX"
-VX_OUT=$(cd "$TMP_VX" && run_status)
-if echo "$VX_OUT" | grep -qF '| visual-xval-20261007T120000Z.md | visual-xval | 12 images (sequence) | 91.7% agreement | 2026-10-07 12:00 | — |'; then
-  pass "behavioral: a visual-xval row shows its agreement rate"
-else
-  fail "behavioral: visual-xval row wrong ($(echo "$VX_OUT" | grep visual-xval))"
-fi
-case "$VX_OUT" in
-  *visual-xval-run-*) fail "behavioral: the run directory is not listed as a result" ;;
-  *) pass "behavioral: the run directory is not listed as a result" ;;
-esac
-VX_FILTER=$(cd "$TMP_VX" && run_status visual-xval)
-if [ "$(echo "$VX_FILTER" | grep -c '^| visual-xval-')" = "1" ] && ! echo "$VX_FILTER" | grep -q '^| review-'; then
-  pass "behavioral: --skill visual-xval lists only visual-xval files"
-else
-  fail "behavioral: --skill visual-xval filter wrong"
-fi
-VX_BOGUS=$(cd "$TMP_VX" && run_status bogus 2>&1)
-if echo "$VX_BOGUS" | grep -qF 'review, rescue, adversarial-review, visual-xval, verified'; then
-  pass "behavioral: an invalid --skill lists the four accepted values"
-else
-  fail "behavioral: invalid --skill hint wrong ($VX_BOGUS)"
-fi
-rm -rf "$TMP_VX"
+assert_eq "" "$WROTE" "behavioral: no run made, changed or removed a file"
 
 report_summary "status"
-

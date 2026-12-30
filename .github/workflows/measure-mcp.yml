@@ -1,0 +1,23 @@
+# Measurement for #16 (tasks 2.1). It lives on this branch only and is never merged. It calls no Codex and has no secret.
+name: measure-mcp
+on:
+  push:
+    branches: [claude/project-thread-hysn31]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: measure
+        run: |
+          set -o pipefail
+          python3 measure/measure.py plugins/codex-pro/runtime/codex-call | tee -a "$GITHUB_STEP_SUMMARY"

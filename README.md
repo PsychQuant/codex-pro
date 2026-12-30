@@ -57,7 +57,7 @@ Marketplace metadata 讓同一份 Git snapshot 可被 Codex CLI／App 或 Claude
 | `rescue` (`/codex-pro:codex-rescue`) | v0.2.0 | Single-oracle task delegation 給 Codex（與 review 同 default rule、與 batch exception 對比）。argument 三欄：`<task description>` + `--context <path>` (可重複) + `--criteria <text>`。結果寫 `.codex-pro/rescue-<ts>.md`（YAML frontmatter 7 fields + Task Brief + Outcome + Suggested Next Steps）。Fail-fast 4 類含 **task_unclear**（Codex 無法 commit 答案時顯式回報、消除 #324 silent stub）。**v0.1.1 known limitation**：session continuity 已移除（codex-call 尚無 session flag upstream support、待 restore）。**v0.2 profile-aware**：`--model` / `--effort` / `--max-time` 從 profile resolve、frontmatter 加 `profile_source`（見 `/codex-pro:codex-config`）。 |
 | `visual-xval` (`/codex-pro:codex-visual-xval`) | v0.1.0 | 視覺交叉驗證：Claude 與 Codex 對同一批圖片各自判讀，Claude 的答案先封存（SHA-256＋時間），Codex 經 `codex-call --image` 盲答。分歧分數量、位置、關係三類，只用放大輪、SAM 2.1 量測、物理約束裁決，不用多數決。需要 parallel-ai-agents 2.24.0 以上的 `codex-call`；SAM 環境首次使用前徵得同意才安裝（約 1 GB）。結果寫 `.codex-pro/visual-xval-<ts>.md`。失敗一律寫結果檔、不 retry；`codex-call` 的失敗一律當成已送出，是否登入、圖片與題目是否就緒改在呼叫前自己檢查。 |
 | `verified` (`/codex-pro:codex-verified`) | v0.1.0 | Verified delegation：把有客觀檢查的工作（證明、測試、build）交給 Codex 在沙盒目錄的副本裡做，Codex 自己反覆跑 check；結束後 harness 在自己重建的目錄裡再跑一次 check，只有那一次通過才接受。使用者的目錄不會被改，Codex 改掉 check、pass token 或可編輯區段以外的內容都進不了驗證。走 `codex exec -s workspace-write`（Design constraint #1 的第二個有界例外：stdin 關閉、獨立 process group、hard timeout 殺整個 group、每種結局都寫 `.codex-pro/verified-<ts>.md`）；以 start + poll 等待；不 retry。harness 以替身測過，**尚未對真的 Codex CLI 跑過**。 |
-| `status` (`/codex-pro:codex-status`) | v0.1.0 | Read-only consumer — 掃 `.codex-pro/*.md` 並輸出 markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄）。 |
+| `status` (`/codex-pro:codex-status`) | v0.1.0 | Read-only consumer — 掃 `.codex-pro/*.md` 並輸出 markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review\|visual-xval\|verified>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄）。 |
 | `result` (`/codex-pro:codex-result`) | v0.1.0 | Read-only consumer — 顯示特定 result file（frontmatter + body verbatim）、三 selection mode 互斥：位置 `<filename>` / `--latest <skill>` / `--latest`（無 arg）；用 filename ISO8601 portion 決定 most recent（不查 mtime / frontmatter timestamp）；fail-fast with `/codex-pro:codex-status` 或 producer skill 之 remediation、不 silent fallback。 |
 | `cancel` (`/codex-pro:codex-cancel`) | v0.1.0 | **Informational only** — codex-pro v0.2 為 stateless single-shot、不殺任何 PID、不送 HTTPS；輸出 stateless explainer + 3 條 remediation（由啟動 run 的 session 執行 `codex-call --abort <run id>` / `--max-time 600` timeout / future 版本代為 abort）、永遠 exit 0、deterministic byte-identical output；displayed limitation 而非 silent stub。 |
 | `config` (`/codex-pro:codex-config`) | v0.1.0 | Read-only consumer — display resolved profile（global `~/.codex-pro/profile.yaml` + project `.codex-pro/profile.yaml` two-layer、field-level merge、project override global）；4-row markdown table（field / resolved value / source）+ 2 行 file 存在性；schema v0.1（4 fields：`model` / `effort` / `max_time` / `focus_default`）；missing field → hardcoded default（gpt-5.6-sol / xhigh / 600 / 空）；零 file mutation、零 Codex 互動。補 Design constraint #5 profile-based config 部分落地。 **Profile 2.0（#18、#19、#35）**：project profile 從目前目錄往上找到 repo 根（最近的優先）；嚴格解析，引號、值後面的註解、不認得的 key 都會停下並指出檔案與行號；新增 global-only 的 `auth`（`chatgpt` 預設／`api-key`，後者的傳輸尚未落地）與 `api_key_helper`；五個讀 profile 的 skill 共用 `references/resolve_profile.py`。 |
@@ -124,13 +124,20 @@ codex plugin add codex-pro@codex-pro --json
 codex plugin marketplace add PsychQuant/codex-pro --ref main --json
 ```
 
-換版本時先移除 marketplace 再以新的 `--ref` 加入（見下方的移除步驟）。0.8.0 到 0.11.0 當時沒有推 tag；
-某個版本的 tag 是否存在，以 repo 的 tag 列表為準，不存在時 `--ref v<version>` 會失敗而不是退回 `main`。
+選 `main` 之後不必做任何事，下次啟動 Codex 就會換成當時最新的 commit，包括還沒發版的。
+
+只有推過 tag 的版本才能用 `--ref 'v<version>'` 安裝。0.8.0 到 0.11.0 發版時沒有推 tag，所以安裝前先列出目前有哪些版本 tag：
+
+```bash
+git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'
+```
+
+列表裡沒有的版本，`marketplace add` 會失敗，不會退回 `main`。這時可以改用完整的 commit SHA（40 個字元）固定：在 [`main` 的 commit 記錄](https://github.com/PsychQuant/codex-pro/commits/main)選定要用的那一個 commit，寫成 `--ref '<完整 SHA>'`。沒有 tag 的版本，版本號改完之後可能還有修正，所以要選哪一個 commit 由你決定，不要只看版本號。
 
 `plugin list --marketplace ...` 對尚未設定的名稱可能仍以空陣列、exit 0 回應，所以第二行
 的 marketplace listing 是必要驗證，不能只看 exit status。
 
-安裝後請開啟一個**新 task**，先叫用 `$codex-setup`；既有 task 不保證會重新探索剛安裝的 skill。完整驗收步驟見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md)。
+安裝後請開啟一個**新 task**，先叫用 `$codex-setup`；既有 task 不保證會重新探索剛安裝的 skill。有哪些 skill 依安裝的版本而定，穩定版可能比本頁寫的少。完整驗收步驟見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md)。
 
 本機開發可直接加入 clone：
 
@@ -139,7 +146,9 @@ codex plugin marketplace add /absolute/path/to/codex-pro --json
 codex plugin add codex-pro@codex-pro --json
 ```
 
-Git marketplace 更新後，以移除再安裝確保 plugin cache 取用新 snapshot：
+### 更新、切換版本與移除
+
+**跟著 `main` 更新。** 用 `--ref main` 加入時，Codex 每次啟動都會取回設定過的 Git marketplace，commit 變了就重裝 plugin。所以不做任何事，下次啟動也會拿到還沒發版的 commit。想馬上更新，就先取回最新的 snapshot，再移除並重裝 plugin，確保 plugin cache 取用新內容：
 
 ```bash
 codex plugin marketplace upgrade codex-pro --json
@@ -147,17 +156,48 @@ codex plugin remove codex-pro@codex-pro --json
 codex plugin add codex-pro@codex-pro --json
 ```
 
-回復或完整移除時，先移除 plugin，再移除 marketplace；不會刪除專案既有的 `.codex-pro/` 結果檔：
+用版本 tag 加入時，`marketplace upgrade` 只會重新取回同一個 tag，不會換到新版。要換版本，照下面的步驟做。
+
+**切換到指定版本，或回到前一版。** 往新版換和往舊版退是同一組步驟。先確認目標版本有 tag，把 `<version>` 換成版本號：
+
+```bash
+git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v<version>' 'v<version>^{}'
+```
+
+沒有印出任何一行，就表示那一版沒有 tag。這時先停下，不要移除現有的安裝；要改用 commit SHA 固定，見上面的安裝說明。有印出來時，行首就是 tag 指到的 commit；印出兩行的話，以 `^{}` 那一行為準。接著依序執行：
+
+```bash
+codex plugin remove codex-pro@codex-pro --json
+codex plugin marketplace remove codex-pro --json
+codex plugin marketplace add PsychQuant/codex-pro --ref 'v<version>' --json
+codex plugin add codex-pro@codex-pro --json
+codex plugin list --marketplace codex-pro --json
+```
+
+- 一定要先移除 marketplace。已經加入 `codex-pro` 時，直接用另一個 `--ref` 再加入一次會被 Codex CLI 拒絕。
+- 最後一行印出的 `version` 應該是目標版本。
+- `main` 與最近一版常寫著同一個版本號，只看 `version` 分不出來，要看 marketplace 目錄的 commit：`git -C "<installedRoot>" rev-parse HEAD`。`installedRoot` 在 `marketplace add` 的輸出裡。這個 commit 要等於 tag 指到的 commit。
+- 確認之後開一個**新 task**，跑 `$codex-setup` 確認環境。
+- 要改回最新的開發版本，把 `'v<version>'` 換成 `main`。
+- Codex 原生套件從 0.8.0 開始才有，更早的版本不能這樣安裝。
+
+這組指令、用完整 SHA 固定與啟動時自動更新，都在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。開新 task 載入 skill、Codex App 與 GitHub 上真的 tag 還沒有試過。人工測試見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4。
+
+**完整移除。** 先移除 plugin，再移除 marketplace：
 
 ```bash
 codex plugin remove codex-pro@codex-pro --json
 codex plugin marketplace remove codex-pro --json
 ```
 
+切換版本與移除都不會刪除專案既有的 `.codex-pro/` 結果檔。
+
+### Codex App
+
 Codex App 使用者要先在 Terminal 執行 `codex plugin marketplace add
 PsychQuant/codex-pro --ref v0.11.0 --json`（或 `--ref main`），完全結束並重啟 App，再從 Plugins Directory 選擇
-`codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查十一個 skill。App 的可見性、
-更新與解除安裝仍是發行前的人工 gate。本專案尚未宣稱已進入 OpenAI 官方 plugin
+`codex-pro` marketplace 與同名 plugin 安裝；開新 task 後檢查 skill 清單（有哪些 skill 依安裝的版本而定）。
+App 的可見性、更新與解除安裝仍是發行前的人工 gate。本專案尚未宣稱已進入 OpenAI 官方 plugin
 directory；0.8.0 發布後仍須依[官方 plugin 提交流程](https://developers.openai.com/plugins/deploy/submission)
 另行完成 directory submission 與審核，實際要求以提交當時的官方文件為準。
 

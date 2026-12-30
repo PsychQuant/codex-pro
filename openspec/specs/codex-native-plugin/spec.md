@@ -24,7 +24,7 @@ The repository SHALL provide `.codex-plugin/plugin.json` as a valid skills-only 
 #### Scenario: Skills path targets the native bundle
 
 - **WHEN** Codex resolves the manifest `skills` field relative to the repository root
-- **THEN** it resolves to the generated root `skills/` directory containing exactly the ten names in `scripts/codex-skills.manifest`
+- **THEN** it resolves to the generated root `skills/` directory containing exactly the names in `scripts/codex-skills.manifest`
 
 
 <!-- @trace
@@ -168,6 +168,19 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
+-->
+
 ---
 ### Requirement: Self-hosted repository marketplace
 
@@ -218,7 +231,7 @@ code:
 ---
 ### Requirement: Complete generated Codex bundles
 
-`plugins/codex-pro/` SHALL remain the only hand-maintained source for Codex skill content and runtime resources. Running `scripts/generate-codex-skills.sh` without arguments SHALL update two complete bundle roots: `.codex/` and the repository root. Each bundle SHALL contain generated `skills/`, `references/`, `bin/`, and a sorted `.codex-bundle-files` ownership inventory. The ten skill directories, every manifest-listed skill-local resource, shared reference, wrapper, and runtime snapshot SHALL be byte-identical between both bundle roots, except generated SKILL.md content that is deterministically transformed from the Claude source and is itself identical across the two Codex bundles.
+`plugins/codex-pro/` SHALL remain the only hand-maintained source for Codex skill content and runtime resources. Running `scripts/generate-codex-skills.sh` without arguments SHALL update two complete bundle roots: `.codex/` and the repository root. Each bundle SHALL contain generated `skills/`, `references/`, `bin/`, and a sorted `.codex-bundle-files` ownership inventory. Every shipped skill directory, one for each name in `scripts/codex-skills.manifest`, and every manifest-listed skill-local resource, shared reference, wrapper, and runtime snapshot SHALL be byte-identical between both bundle roots, except generated SKILL.md content that is deterministically transformed from the Claude source and is itself identical across the two Codex bundles.
 
 Every resource-manifest source and publish entry MUST name a file below its allowed subtree. A `skills/` entry MUST use `skills/<expected-skill>/<child-file>`; `references/`, `runtime/`, and `bin/` entries MUST contain at least one child component. Before writing the ownership inventory or applying a staged bundle, the generator SHALL independently enumerate staged regular files and require that exact set to equal the expected inventory.
 
@@ -228,6 +241,12 @@ Every expected source skill directory and its `SKILL.md` MUST be a regular in-bu
 
 - **WHEN** the generator produces a bundle in a new temporary directory using `--bundle-root`
 - **THEN** recursive comparison against both committed bundles reports no missing, extra, stale, or different generated files
+
+##### Example: both bundles hold every shipped skill
+
+- **GIVEN** the names in `scripts/codex-skills.manifest`
+- **WHEN** `tests/codex-skills-parity.sh` lists the directories below `skills/` in `.codex/` and in the repository root
+- **THEN** each of the two lists equals the names
 
 #### Scenario: Batch template and shared references are present
 
@@ -388,6 +407,19 @@ code:
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
 -->
 
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
+-->
+
 ---
 ### Requirement: Backward-compatible generator interfaces
 
@@ -398,7 +430,13 @@ In default mode, the generator SHALL stage and validate both committed bundle de
 #### Scenario: Legacy skill-only caller remains valid
 
 - **WHEN** an existing test invokes the generator with `--output <temporary-skills-directory>`
-- **THEN** the generator writes the ten transformed skill directories without changing either committed bundle
+- **THEN** the generator writes one transformed skill directory for every name in `scripts/codex-skills.manifest` without changing either committed bundle
+
+##### Example: skill-only output holds every shipped skill
+
+- **GIVEN** an empty temporary directory
+- **WHEN** the generator runs with `--output` and that directory
+- **THEN** the directory holds one `SKILL.md` for every name in the manifest and no `.codex-bundle-files`
 
 #### Scenario: Dangerous bundle destination is rejected
 
@@ -557,6 +595,19 @@ code:
   - skills/codex-visual-xval/scripts/result_file.py
   - .agents/skills/spectra-propose/SKILL.md
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
+-->
+
+<!-- @trace
+source: idd-12-stable-ref-and-rollback
+updated: 2026-12-25
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/e2e-checklist.md
 -->
 
 ---

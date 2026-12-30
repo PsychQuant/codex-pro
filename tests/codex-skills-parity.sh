@@ -429,7 +429,8 @@ assert_bundle_contract() {
   else
     actual_skills=""
   fi
-  assert_eq "$(cat "$EXPECTED_SKILLS_FILE")" "$actual_skills" "$label contains exactly the explicit ten skill directories"
+  # spectra-scenario: codex-native-plugin / Fresh full-bundle regeneration matches committed outputs / both bundles hold every shipped skill
+  assert_eq "$(cat "$EXPECTED_SKILLS_FILE")" "$actual_skills" "$label contains exactly the manifest-listed skill directories"
 
   while IFS=$'\t' read -r source_resource publish_resource; do
     [ -n "$source_resource" ] && [ -n "$publish_resource" ] || continue
@@ -632,6 +633,7 @@ if [ -x "$GENERATOR" ]; then
         fail "generator exited non-zero on a second run over a non-empty dir"
       fi
 
+      # spectra-scenario: codex-native-plugin / Legacy skill-only caller remains valid / skill-only output holds every shipped skill
       skill_only_count="$(find "$tmp_out" -type f -name SKILL.md | wc -l | tr -d '[:space:]')"
       assert_eq "${#EXPECTED[@]}" "$skill_only_count" "legacy --output still writes one SKILL.md file per expected skill"
       assert_no_file "$tmp_out/$INVENTORY_NAME" "legacy --output remains skill-only (no bundle inventory)"
@@ -1177,7 +1179,7 @@ PY
 
   # SKILL.md is a file write target, not a container. If an expected skill has
   # a directory at that path, mv would otherwise place its temporary output
-  # inside the directory and falsely report a successful ten-skill run. The
+  # inside the directory and falsely report a successful run. The
   # invalid target must be rejected before any expected skill is generated.
   SKILL_DIRECTORY_OUTPUT="$TEST_TMP_ROOT/output SKILL directory"
   SKILL_DIRECTORY_BEFORE="$TEST_TMP_ROOT/output SKILL directory before"
@@ -1307,6 +1309,7 @@ PY
   # 黑箱驗證 recursive parity：在隔離 repo 的 generator-owned expected skill
   # 目錄塞入 inventory／manifest 都沒列的額外檔案。內層 parity 必須非零且點名
   # 該路徑；只比 inventory 的舊實作會錯誤回報全綠。
+  # spectra-scenario: tests / Extra file in an owned skill directory is detected / one extra file fails the parity test
   RECURSIVE_REPO="$TEST_TMP_ROOT/recursive parity repo"
   if copy_isolated_repo "$REPO_ROOT" "$RECURSIVE_REPO"; then
     EXTRA_OWNED_PATH="skills/$SYMLINK_SKILL/unexpected-owned.txt"
