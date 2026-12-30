@@ -201,8 +201,8 @@ python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
 
 `xval.py ask` 依序：這一輪已經送過就拒絕、放大輪已不採用就拒絕（兩者只記在 `errors.jsonl`，不取代 run 的錯誤）；
 init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外在沒有比對結果、沒有計畫或計畫裡沒有題目時拒絕；
-確認隱私確認已記錄（記錄過卻不見時照實說不見）、Claude 的答案已封存；接著以帳本核對答案、封存、隱私確認與請求紀錄，
-第一輪另外核對詞彙表、影格與 run 的設定，放大輪另外核對計畫、題目檔、裁切圖、比對結果與帳本裡其他已登記的紀錄，兩輪都核對回覆檔不在那裡
+確認隱私確認已記錄（記錄過卻不見時照實說不見）、Claude 的答案已封存；接著以帳本核對 run 裡的每一筆紀錄，
+規則與 `adjudicate` 相同：改過、不見或沒有登記都停下（只有這一輪自己的 prompt 除外，它會重寫），包括回覆檔不該已經在那裡
 （不是 codex-call 寫的回覆會擋下請求）；解析 runtime，失敗就以那個錯誤停下（在登入檢查之前，
 確認 `codex-call --help` 成功且列出 `--image`，檢查失敗時不讀 OAuth）；確認 Codex 已登入（`oauth_invalid`）；第一輪確認影格都在 run 的 frames 目錄內，
 放大輪確認裁切圖都在 run 的 crops 目錄內；`$RUN/profile.json` 有效（第一次請求之後還要與帳本相符）。任一不符就停下，
@@ -348,8 +348,9 @@ python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" seal --run "$RUN" --zoom
 python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round zoom
 ```
 
-`ask --round zoom` 送出前會核對帳本裡所有已登記的紀錄，包括第一輪的 prompt、原始回覆與影格。
-任何一筆被移除或改過，就以 `target_invalid` 停下，點名檔案並說明 `nothing was sent`。把檔案復原成登記時的內容之後，放大輪仍可使用；復原不了就要另開一個 run。
+兩輪的 `ask` 送出前都會核對 run 裡的每一筆紀錄，放大輪因此也核對第一輪的 prompt、原始回覆與影格。
+任何一筆被移除、改過或沒有登記，就以 `target_invalid` 停下，點名檔案並說明 `nothing was sent`。把檔案復原成登記時的內容之後，那一輪仍可使用；復原不了就要另開一個 run。
+訊息說 `anchors.json`、`sam_frames.json` 或 `track.json` 不在帳本上（is not in the run's ledger）時，是 Step 7 的 `sam` 執行到一半被強制結束：刪掉訊息點名的那幾個檔，重跑 `sam`，再重跑 `ask`。
 
 `seal --zoom` 用與 Codex 回覆相同的規則檢查答案（不合格就 `target_invalid`）。
 

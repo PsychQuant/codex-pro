@@ -258,10 +258,9 @@ import adjudicate as adjudication  # noqa: E402
 import compare_claims  # noqa: E402
 import media  # noqa: E402
 import result_file  # noqa: E402
-from run_files import (Stop, Step, INPUTS, adopt_run_dir, append_text, checked, checked_comparison,  # noqa: E402
+from run_files import (Stop, Step, INPUTS, TRACKED, TRACKED_DIRS, adopt_run_dir, append_text, checked, checked_comparison,  # noqa: E402
                        checked_inputs, differences, discard, done, dump, failure, initialised, is_run_dir, keeps_error,
-                       is_record, ledger,
-                       ledger_usable, named_run, present,
+                       ledger, ledger_usable, named_run, present,
                        load, neutral_names, now_iso, remove, requested, run_dir, scratch, uses_up, write_bytes,
                        write_text)
 from codex_errors import classify, login_problem  # noqa: E402
@@ -778,20 +777,15 @@ def before_request(run: str, rnd: str) -> None:
     elif not done(run, "privacy.json", then="nothing was sent"):   # nothing unchecked is read (round 16, Q2)
         raise Stop("target_invalid", "the privacy reminder has not been confirmed for this run "
                    "(run `confirm-privacy` after the user agrees); nothing was sent")
-    answers, seal = ("zoom_claude.json", "zoom_seal.json") if rnd == "zoom" else ("claude.json", "seal.json")
-    if not present(run, seal):
+    if not present(run, "zoom_seal.json" if rnd == "zoom" else "seal.json"):
         raise Stop("target_invalid", "Claude's answers are not sealed; nothing was sent")
     # what is sent is what was sealed, asked about the inputs as init wrote them (U6; round 9); a reply file there
     # before the request is not codex-call's, so it stops the request (round 12, G3)
-    if rnd == "zoom":
-        # A broken first-round record would make adjudication impossible (#68). Check only recognised
-        # ledger names in addition to zoom's own inputs, which still need checks even without an entry. The
-        # prompt is written again below; one from a request that never started is not a record to keep.
-        reads = ("zoom_plan.json", "zoom_prompt.md", "crops/", "comparison.json", "codex_zoom.md")
-        reads += tuple(name for name in entries if is_record(name) and name != "prompt_zoom.md")
-    else:
-        reads = INPUTS + ("codex_round1.md",)   # D1
-    checked(run, (answers, seal, "privacy.json", "requests.json") + reads, then="nothing was sent")
+    # Every record is checked, as adjudicate checks them: one that is broken or without an entry would make it refuse
+    # the run after the request was paid for (#68, #83). Only this round's prompt is left out: it is written again
+    # below, and one from a request that never started is not a record to keep.
+    prompt = "prompt_zoom.md" if rnd == "zoom" else "prompt_round1.md"
+    checked(run, tuple(name for name in TRACKED + TRACKED_DIRS if name != prompt), then="nothing was sent")
     runtime(run)   # resolve and check capabilities before reading OAuth state (round 10, C5)
     problem = login_problem()   # checked here, since a failed call counts as sent (round 5, V2)
     if problem:

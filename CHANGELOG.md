@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Issue: [#83](https://github.com/PsychQuant/codex-pro/issues/83)
+
+- `codex-visual-xval` 兩輪請求送出之前，都用 `adjudicate` 的規則核對 run 裡的每一筆紀錄。此前有兩種情況請求照樣送出，整個 run 接著才被拒絕：`sam` 執行到一半被強制結束，留下沒有登記的 `anchors.json` 與 `sam_frames.json`；第一輪之前 `init` 的紀錄不見了。SKILL.md 說明前一種怎麼復原。
+
 Issue: [#84](https://github.com/PsychQuant/codex-pro/issues/84)
 
 - `codex-setup` 的 Check 2 找不到自己的目錄時會直接說明，不再改用 `PATH` 上的 `codex-call`。此前 `SKILL_DIR` 是空的或寫錯時，報告會說 runtime 可用，其實沒有檢查到這個 plugin 的 runtime。

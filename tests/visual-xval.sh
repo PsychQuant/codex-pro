@@ -1971,11 +1971,49 @@ rm -f "$WORK/run5-start/prompt_zoom.md"
 ask_with "$WORK/zoom_reply.md" "$WORK/run5-start" zoom
 assert_eq "0" "$RUN_STATUS" "and the next zoom request does not wait for that prompt"
 
-# The additional check covers entered records only. Keep the existing checks on zoom's own inputs.
-cp -R "$WORK/run5" "$WORK/run5-extra"
-printf 'unentered\n' > "$WORK/run5-extra/frames/f99.png"
+# A record without an entry makes adjudicate refuse the run as well (#83). `sam` writes three of them and enters them as
+# it ends, so a step that was killed leaves them so.
+# spectra-scenario: visual-xval / A record without an entry stops the zoom request
+for record in anchors.json sam_frames.json track.json frames/f99.png; do
+  rm -rf "$WORK/run5-extra" "$WORK/mock.log"; cp -R "$WORK/run5" "$WORK/run5-extra"
+  printf '{}\n' > "$WORK/run5-extra/$record"
+  ask_with "$WORK/zoom_reply.md" "$WORK/run5-extra" zoom
+  case "$RUN_OUT" in
+    *'"error": "target_invalid"'*"$record is not in the run's ledger; nothing was sent"*) pass "$record without an entry stops zoom and is named (#83)" ;;
+    *) fail "$record without an entry stops zoom and is named (#83): $RUN_OUT" ;;
+  esac
+  assert_no_file "$WORK/mock.log" "no zoom request is sent with $record without an entry"
+done
+rm "$WORK/run5-extra/frames/f99.png"
 ask_with "$WORK/zoom_reply.md" "$WORK/run5-extra" zoom
-assert_eq "0" "$RUN_STATUS" "an unentered file outside the zoom inputs does not block zoom (#68)"
+assert_eq "0" "$RUN_STATUS" "once that file is gone, zoom can still be asked"
+
+# The same rule before round 1: every record, not only those that the request reads (#83).
+# spectra-scenario: visual-xval / A record of init is gone before round 1
+new_run "$WORK/run5-first"
+ledger_names=$(python3 -c 'import json, sys
+print("\n".join(n for n in sorted(json.load(open(sys.argv[1]))) if "/" not in n))' "$WORK/run5-first/ledger.json")
+assert_contains "$ledger_names" "init_attempt.json" "the ledger before round 1 lists the attempt of init"
+for record in $ledger_names frames/f08.png anchors.json; do
+  broken="$WORK/run5-broken"
+  rm -rf "$broken" "$WORK/mock.log"; cp -R "$WORK/run5-first" "$broken"
+  if [ "$record" = anchors.json ]; then printf '{}\n' > "$broken/$record"; else rm "$broken/$record"; fi
+  ask_with "$WORK/codex_reply.md" "$broken" 1
+  case "$RUN_OUT" in
+    *'"error": "target_invalid"'*"$record"*"nothing was sent"*) pass "a broken $record stops round 1 and is named (#83)" ;;
+    *) fail "a broken $record stops round 1 and is named (#83): $RUN_OUT" ;;
+  esac
+  assert_no_file "$WORK/mock.log" "no request of round 1 is sent for a broken $record"
+  assert_no_file "$broken/requests.json" "a broken $record leaves round 1 unused"
+done
+{ sed 1q "$WORK/wrapper"; printf '[ "${1:-}" != --help ] || chmod a-x "$0"\n'; sed 1d "$WORK/wrapper"; } > "$BUNDLE/runtime/codex-pro-call"
+ask_with "$WORK/codex_reply.md" "$WORK/run5-first" 1
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a request of round 1 whose program cannot start is not sent"
+cat "$WORK/wrapper" > "$BUNDLE/runtime/codex-pro-call"; chmod +x "$BUNDLE/runtime/codex-pro-call"
+assert_file "$WORK/run5-first/prompt_round1.md" "the prompt of round 1 is still there"
+rm -f "$WORK/run5-first/prompt_round1.md"
+ask_with "$WORK/codex_reply.md" "$WORK/run5-first" 1
+assert_eq "0" "$RUN_STATUS" "and the next request of round 1 does not wait for that prompt"
 rm -f "$WORK/mock.log" "$WORK/prompts.txt"
 ask_with "$WORK/zoom_reply.md" "$WORK/run5" zoom
 assert_eq "0" "$RUN_STATUS" "the zoom round exits 0"
