@@ -1,0 +1,3 @@
+{"at":"2000-01-01T00:00:01Z","epoch":"mock","event_id":"1","method":"thread/tokenUsage/updated","params":{"threadId":"mock-thread","turnId":"turn","tokenUsage":{"last":{"totalTokens":255375},"total":{"totalTokens":255375}}},"baseline":0}
+{"at":"2000-01-01T00:00:02Z","epoch":"mock","event_id":"2","method":"thread/tokenUsage/updated","params":{"threadId":"mock-thread","turnId":"turn","tokenUsage":{"last":{"totalTokens":19434,"inputTokens":0,"outputTokens":0},"total":{"totalTokens":255375}}}}
+{"at":"2000-01-01T00:00:03Z","epoch":"mock","event_id":"3","method":"thread/tokenUsage/updated","params":{"threadId":"mock-thread","turnId":"turn","tokenUsage":{"last":{"totalTokens":255376},"total":{"totalTokens":510751}}}}
