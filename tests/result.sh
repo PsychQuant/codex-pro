@@ -334,8 +334,7 @@ mkdir -p "$TMP_VX/.codex-pro/visual-xval-run-20261007T140000Z"
 printf -- '---\nskill: visual-xval\n---\n\n# Visual earlier\n' > "$TMP_VX/.codex-pro/visual-xval-20261007T120000Z.md"
 printf -- '---\nskill: visual-xval\n---\n\n# Visual later\n' > "$TMP_VX/.codex-pro/visual-xval-20261007T130000Z.md"
 printf -- '---\ntarget: diff\n---\n\n# Review newest\n' > "$TMP_VX/.codex-pro/review-20261007T150000Z.md"
-VX_OUT=$(cd "$TMP_VX" && run_result --latest visual-xval)
-if grep -q '# Visual later' <<<"$VX_OUT"; then
+if VX_OUT=$(cd "$TMP_VX" && run_result --latest visual-xval) && grep -q '# Visual later' <<<"$VX_OUT"; then
   pass "behavioral: --latest visual-xval picks the newest visual-xval file (run directories ignored)"
 else
   fail "behavioral: --latest visual-xval wrong (out='$VX_OUT')"

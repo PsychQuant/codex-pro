@@ -182,6 +182,13 @@ pipe_want='tests/lib/two.sh:2: echo a | grep -q b && echo c | grep -q d'
 assert_eq "1:$pipe_want
 $pipe_want" "$pipe_rc:$pipe_out" "quiet grep scan: two pipes on one line are two reports"
 
+# spectra-scenario: tests / A pipe into a quiet grep fails the static layer / a pipe over two lines
+mkdir -p "$pipe_root/split/tests"
+printf '%s\n' ':' 'echo a | \' '  grep -q b' 'echo c |' '  grep -q d' >"$pipe_root/split/tests/split.sh"
+pipe_out=$(pipe_grep "$pipe_root/split"); pipe_rc=$?
+assert_eq '1:tests/split.sh:2: echo a | \
+tests/split.sh:4: echo c |' "$pipe_rc:$pipe_out" "quiet grep scan: a pipe over two lines is reported where it starts"
+
 # spectra-scenario: tests / A pipe into a quiet grep fails the static layer / text that is not code
 mkdir -p "$pipe_root/text/tests"
 cat >"$pipe_root/text/tests/text.sh" <<'PIPE_TEXT'

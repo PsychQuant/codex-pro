@@ -2,7 +2,7 @@
 
 ### Requirement: Test checks do not pipe into a quiet grep
 
-A check in a shell script under `tests/` SHALL NOT pipe text into a `grep` that has a quiet flag. It SHALL hand the text to `grep` as a here-string (`grep -q PATTERN <<<"$text"`). Under `pipefail` a quiet `grep` ends at its first match, the writer that is still writing gets SIGPIPE, and the pipeline fails although the text matches: a positive check fails without a reason, and a check for absence passes although the forbidden text is there. When a check captures the output of a command only to hand it to `grep`, a failure of that command SHALL fail the check. `pipefail` SHALL stay on.
+A check in a shell script under `tests/` SHALL NOT pipe text into a `grep` that has a quiet flag. It SHALL hand the text to `grep` as a here-string (`grep -q PATTERN <<<"$text"`). Under `pipefail` a quiet `grep` ends at its first match, the writer that is still writing gets SIGPIPE, and the pipeline fails although the text matches: a positive check fails without a reason, and a check for absence passes although the forbidden text is there. A check that reads the output of a command SHALL capture it in its own condition (`if out=$(command) && grep -q PATTERN <<<"$out"`), so that a failure of the command fails the check. `pipefail` SHALL stay on.
 
 `tests/static.sh` SHALL scan every `*.sh` file under `tests/` and SHALL name the file and the line of every pipe into a quiet `grep`, one report for each pipe. The scan is a guard, not a shell parser: it SHALL report every row of the table below that is marked "caught", and SHALL report no row that is marked "not caught". For a form that is not in the table there is no promise in either direction.
 
@@ -49,6 +49,8 @@ A line is exempt only when it ends with the comment `# pipe-grep: allowed (<reas
 | `echo a \| sudo -u root grep -q b` | caught |
 | `echo a \| nice -n 5 grep -q b` | caught |
 | `echo a \| time grep -q b` | caught |
+| `(echo a \| grep -q b)` | caught |
+| `x=$(echo a \| grep -q b)` | caught |
 | `echo $# \| grep -q b` | caught |
 | `echo ${x#a} \| grep -q b` | caught |
 | `echo a#b \| grep -q b` | caught |
@@ -84,6 +86,12 @@ A line is exempt only when it ends with the comment `# pipe-grep: allowed (<reas
 - **GIVEN** a script whose second line is `echo a | grep -q b && echo c | grep -q d`
 - **WHEN** the scan reads it
 - **THEN** it reports line 2 twice, and its exit code is 1
+
+##### Example: a pipe over two lines
+
+- **GIVEN** a script whose lines 2 and 3 are `echo a | \` and `grep -q b`, and whose lines 4 and 5 are `echo c |` and `grep -q d`
+- **WHEN** the scan reads it
+- **THEN** it reports line 2 and line 4, and its exit code is 1
 
 ##### Example: text that is not code
 
