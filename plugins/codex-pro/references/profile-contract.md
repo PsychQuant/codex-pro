@@ -63,15 +63,20 @@ SKILL_DIR="/absolute/path/from/active-skill-context/skills/codex-review"
 BUNDLE_ROOT=$(cd "$SKILL_DIR/../.." && pwd -P)
 DEFAULTS="$BUNDLE_ROOT/references/defaults.json"
 [ -f "$DEFAULTS" ] || { echo "codex-pro defaults missing: $DEFAULTS" >&2; exit 1; }
-MODEL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["model"])' "$DEFAULTS")
+MODEL=$(python3 -I -B -X utf8 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["model"])' "$DEFAULTS")
 # 再依序疊 global 與 project 兩層的同名欄位（規則見第 2 節）
 ```
+
+內嵌的 Python 請在程式之前加上 `-I -B`。`-I` 排除目前目錄與 `PYTHONPATH`，避免載入專案裡的同名模組。
+`-B` 避免寫入位元組碼，`-X utf8` 讓不同語系下的輸出都使用 UTF-8。
+
+執行腳本時也要保留這些旗標。以路徑啟動的 Python 仍可能透過 `PYTHONPATH` 載入專案的同名模組。
 
 不想自己實作第 2 節的規則時，直接執行同一個 bundle 裡的解析器（2.0.0 起；只讀檔、只用 python3 標準函式庫、
 不寫檔、不執行任何指令）：
 
 ```bash
-python3 "$BUNDLE_ROOT/references/resolve_profile.py" --format json --relevant model,effort,max_time
+python3 -I -B -X utf8 "$BUNDLE_ROOT/references/resolve_profile.py" --format json --relevant model,effort,max_time
 # exit 0：stdout 是一個 JSON 物件（model、effort、max_time、focus_default、auth、api_key_helper、
 #         profile_source、sources、notice、global、project）
 # exit 3：profile 無效，stderr 是一行 error=profile_invalid …，stdout 沒有內容

@@ -99,7 +99,7 @@ Project profile: ../.codex-pro/profile.yaml (exists)
 Claude Code 載入本 skill 時會顯示本 skill 的 base directory，以該實際路徑設定 `SKILL_DIR`（不得從目前工作目錄猜測），然後執行：
 
 ```bash
-python3 "$SKILL_DIR/../../references/resolve_profile.py" --format table
+python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py" --format table
 ```
 
 關鍵：

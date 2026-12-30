@@ -385,8 +385,10 @@ def start(spec_path):
     write_atomic(os.path.join(run, "status.json"), json.dumps({"outcome": "running", "result": result,
                  "started": stamp.isoformat(timespec="seconds")}))
     with open(os.path.join(run, "supervisor.log"), "wb") as log:
-        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_supervise", run], stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        # A fresh interpreter does not inherit start's isolation flags.
+        argv = [sys.executable, "-I", "-B", "-X", "utf8", os.path.abspath(__file__), "_supervise", run]
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
     write_atomic(os.path.join(run, "supervisor.pid"), str(proc.pid))
     say({"run": os.path.relpath(run), "result": os.path.relpath(result), "timeout": spec["timeout"]})
     return 0

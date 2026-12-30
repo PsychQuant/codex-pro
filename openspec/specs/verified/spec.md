@@ -6,6 +6,16 @@ Verified delegation: hand a task that has an objective check to Codex in a sandb
 
 ## Requirements
 
+### Requirement: Isolated Python interpreters for verified runs
+
+The skill SHALL invoke `verified.py` with `-I -B -X utf8`. The detached supervisor SHALL also start with these flags. User-specified checks SHALL keep the caller's environment.
+
+#### Scenario: A project on PYTHONPATH shadows json
+
+- **WHEN** the shipped start command launches its supervisor with a project `json.py` on `PYTHONPATH`
+- **THEN** neither interpreter loads or caches the project module and the supervisor still evaluates the check
+
+---
 ### Requirement: Verified skill registration
 
 The plugin SHALL expose a `/codex-pro:codex-verified` skill at `plugins/codex-pro/skills/codex-verified/SKILL.md` with frontmatter `name: codex-verified`, and a harness at `scripts/verified.py` inside the skill directory that runs on Python 3.9 with the standard library only. The skill SHALL be listed in `scripts/codex-skills.manifest` and generated into both native bundles.

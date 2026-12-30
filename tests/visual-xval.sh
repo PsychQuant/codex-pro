@@ -856,6 +856,54 @@ PY
 run_py adjudicate.py "$WORK/vocab_limits.json" "$WORK/disputes_margin.json" --sam "$WORK/track_margin.json"
 assert_eq "unverifiable" "$(verdict d11)" "a SAM tip within the margin of the threshold from the winning side is not evidence (4.5 vs 5, margin 1; S11)"
 
+# Exercise Step 4.1 on every platform, before the sips-only cases.
+step41=$(python3 - "$SKILL" <<'PY'
+import re, sys
+body = open(sys.argv[1], encoding="utf-8").read()
+sec = re.search(r"### Step 4\.1: Resolve profile\n(.*?)\n### Step 4\.2", body, re.DOTALL)
+print(re.findall(r"```bash\n(.*?)\n```", sec.group(1), re.DOTALL)[0] if sec else "")
+PY
+)
+mkdir -p "$WORK/p41/home/.codex-pro" "$WORK/p41/project/run"
+printf 'model: gpt-global\neffort: low\n' > "$WORK/p41/home/.codex-pro/profile.yaml"
+( cd "$WORK/p41/project" && HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >/dev/null 2>&1
+assert_eq "gpt-global low 600 global" \
+  "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["model"], d["effort"], d["max_time"], d["profile_source"])' "$WORK/p41/project/run/profile.json" 2>/dev/null)" \
+  "Step 4.1 records the resolved profile in the run directory"
+
+# spectra-scenario: visual-xval / A project with its own json.py
+shadow="$WORK/p41/shadow"
+mkdir -p "$shadow/run"
+for module in json re enum types functools; do
+  printf '%s\n' 'raise RuntimeError("project module loaded")' >"$shadow/$module.py"
+done
+before=$(cd "$shadow" && find . -print | sort)
+( cd "$shadow" && unset PYTHONDONTWRITEBYTECODE PYTHONPATH &&
+  HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >"$WORK/p41/response" 2>&1
+assert_eq 0 "$?" "Step 4.1 succeeds alongside project modules"
+cmp -s "$WORK/p41/project/run/profile.json" "$shadow/run/profile.json"
+assert_eq 0 "$?" "Step 4.1 writes the same profile as in an ordinary directory"
+assert_eq "$before" "$(cd "$shadow" && find . ! -path './run/profile.json' -print | sort)" \
+  "Step 4.1 writes only profile.json and leaves no bytecode"
+
+# A script invoked by its path excludes the current directory but still
+# needs isolation from PYTHONPATH. Run the actual resolver and xval calls.
+mkdir -p "$shadow/from-path"
+( cd "$shadow" && unset PYTHONDONTWRITEBYTECODE &&
+  HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=from-path PYTHONPATH="$shadow" \
+    bash -c "$step41" ) >"$WORK/p41/from-path" 2>&1
+assert_eq 0 "$?" "Step 4.1 succeeds with the project on PYTHONPATH"
+cmp -s "$WORK/p41/project/run/profile.json" "$shadow/from-path/profile.json"
+assert_eq 0 "$?" "the resolver ignores project modules on PYTHONPATH"
+mkdir -m 700 "$WORK/p41/run"
+step2=$(python3 -I -B "$SCRIPT_DIR/lib/md_fences.py" block "$SKILL" '## Step 2: 送出前的隱私提醒' bash 1)
+( cd "$shadow" && unset PYTHONDONTWRITEBYTECODE &&
+  HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN="$WORK/p41/run" PYTHONPATH="$shadow" \
+    bash -c "$step2" ) >"$WORK/p41/confirm" 2>&1
+assert_eq 0 "$?" "the isolated xval command still imports its bundled modules"
+assert_file "$WORK/p41/run/privacy.json" "the command records the synthetic confirmation"
+assert_eq "" "$(find "$shadow" -name __pycache__ -o -name '*.pyc')" "no bytecode appears on PYTHONPATH"
+
 # The orchestrator cases make and crop images with sips, like the producer itself, which is
 # macOS-only. On other platforms they are skipped with the reason; the runtime layer already
 # fails there, so the suite as a whole does not pass silently (#23 verify I8).
@@ -1518,19 +1566,6 @@ rm -f "$WORK/run0p/profile.json" "$WORK/mock.log"
 xval ask --run "$WORK/run0p" --round 1
 assert_contains "$RUN_OUT" '"error": "target_invalid"' "no request when the run has no recorded profile"
 assert_no_file "$WORK/mock.log" "nothing is sent without a recorded profile"
-step41=$(python3 - "$SKILL" <<'PY'
-import re, sys
-body = open(sys.argv[1], encoding="utf-8").read()
-sec = re.search(r"### Step 4\.1: Resolve profile\n(.*?)\n### Step 4\.2", body, re.DOTALL)
-print(re.findall(r"```bash\n(.*?)\n```", sec.group(1), re.DOTALL)[0] if sec else "")
-PY
-)
-mkdir -p "$WORK/p41/home/.codex-pro" "$WORK/p41/project/run"
-printf 'model: gpt-global\neffort: low\n' > "$WORK/p41/home/.codex-pro/profile.yaml"
-( cd "$WORK/p41/project" && HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" ) >/dev/null 2>&1
-assert_eq "gpt-global low 600 global" \
-  "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["model"], d["effort"], d["max_time"], d["profile_source"])' "$WORK/p41/project/run/profile.json" 2>/dev/null)" \
-  "Step 4.1 records the resolved profile in the run directory"
 mkdir -p "$WORK/p41b/home/.codex-pro" "$WORK/p41b/project/run"
 printf 'max_time: abc\n' > "$WORK/p41b/home/.codex-pro/profile.yaml"
 p41b_out=$( cd "$WORK/p41b/project" && HOME="$WORK/p41b/home" SKILL_DIR="$(dirname "$SKILL")" RUN=run bash -c "$step41" 2>&1 )

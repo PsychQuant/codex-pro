@@ -103,7 +103,7 @@ Project profile: ../.codex-pro/profile.yaml (exists)
 Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑，以該路徑的目錄設定 `SKILL_DIR`（不得從目前工作目錄猜測），然後執行：
 
 ```bash
-python3 "$SKILL_DIR/../../references/resolve_profile.py" --format table
+python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py" --format table
 ```
 
 關鍵：
