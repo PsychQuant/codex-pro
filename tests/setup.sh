@@ -257,6 +257,11 @@ assert_contains "$out" "python old version=2.7" "python 2.7 is reported as too o
 rm -f "$vx_bin/python3"
 out=$(run_vx)
 assert_contains "$out" "python missing" "a PATH without python3 is reported"
+printf '#!/bin/sh\necho "shim: selected version is not installed" >&2\nexit 1\n' >"$vx_bin/python3"
+chmod +x "$vx_bin/python3"
+out=$(run_vx)
+assert_contains "$out" "python missing" "Check 4 also reports a python3 shim that cannot run"
+rm -f "$vx_bin/python3"
 
 printf '#!/bin/sh\nexit 0\n' >"$vx_bin/sips"; chmod +x "$vx_bin/sips"
 out=$(run_vx)
@@ -277,9 +282,12 @@ assert_no_file "$SETUP_TEST_ROOT/sam-loaded" "the SAM check does not run the SAM
 printf '#!/bin/sh\necho "  --image FILE   attach an image"\n' >"$vx_bin/codex-call"; chmod +x "$vx_bin/codex-call"
 out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
 assert_eq "image ok" "$out" "a PATH codex-call whose help lists --image is ok"
-printf '#!/bin/sh\necho "usage: codex-call --output FILE"\nexit 1\n' >"$vx_bin/codex-call"
+printf '#!/bin/sh\necho "usage: codex-call --output FILE"\n' >"$vx_bin/codex-call"
 out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
 assert_eq "image unsupported" "$out" "a PATH codex-call without --image is reported as unsupported"
+printf '#!/bin/sh\necho "license not accepted" >&2\nexit 69\n' >"$vx_bin/codex-call"
+out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
+assert_eq "image help_failed exit=69" "$out" "a failed PATH capability probe reports its exit status (#67)"
 
 # ── Check 3 of the Claude Code skill: where the manifest is read (#53) ──
 # Claude Code replaces only the exact text ${CLAUDE_PLUGIN_ROOT} (braces with the
@@ -708,6 +716,12 @@ fi
 # keeps its .claude-plugin self-check; a codex-call from PATH appears only as
 # the fallback for a copy without a plugin manifest.
 source_body=$(<"$source_setup")
+for row in 'python_missing path=' 'python missing'; do
+  guidance=$(grep -F "| \`$row" "$source_setup")
+  assert_contains "$guidance" '找不到或無法執行' "$row accounts for broken interpreters (#64)"
+  assert_contains "$guidance" 'python3 --version' "$row points to the interpreter's own diagnostic"
+  assert_contains "$guidance" 'macOS' "$row limits Command Line Tools advice to macOS"
+done
 assert_contains "$source_body" 'wrapper="$BUNDLE_ROOT/runtime/codex-pro-call"' "Claude source setup resolves runtime/codex-pro-call"
 assert_contains "$source_body" '.claude-plugin/plugin.json' "Claude source setup retains Claude manifest self-check"
 case "$source_body" in

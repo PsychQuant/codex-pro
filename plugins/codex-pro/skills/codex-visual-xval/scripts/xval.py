@@ -510,13 +510,15 @@ def runtime(run: str) -> str:
     path = resolve_runtime()
     try:
         # decoded as UTF-8 whatever the locale, so a Big5 or Shift-JIS terminal does not break the probe (round 8)
-        help_text = subprocess.run([path, "--help"], capture_output=True, encoding="utf-8", errors="replace",
-                                   timeout=120).stdout
+        probe = subprocess.run([path, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Stop("runtime_unavailable", f"codex-call --help failed: {failure(exc)}")
-    if "--image" not in help_text:
+        raise Stop("runtime_unavailable", f"codex-call --help failed: {failure(exc)}; nothing was sent")
+    if probe.returncode != 0:
+        raise Stop("runtime_unavailable", f"codex-call --help failed (exit {probe.returncode}); nothing was sent")
+    if "--image" not in probe.stdout:
         raise Stop("runtime_unsupported", "this codex-call does not accept --image; it needs codex-call 2.24.0 or "
-                   "later (reinstall codex-pro, or update the codex-call on PATH)")
+                   "later (reinstall codex-pro, or update the codex-call on PATH); nothing was sent")
     return path
 
 
@@ -624,7 +626,7 @@ def withdraw_request(run: str, rnd: str) -> None:
 
 def call_codex(run: str, prompt: str, images: list[str], tag: str, argv: list[str], files: Step) -> str:
     settings, profile_digest = profile(run)
-    path = runtime(run)
+    path = resolve_runtime()   # cached by before_request, which already checked --help
     rnd = "1" if tag == "round1" else tag
     prompt_file = os.path.join(run, f"prompt_{tag}.md")
     output = os.path.join(run, f"codex_{tag}.md")
@@ -784,7 +786,7 @@ def before_request(run: str, rnd: str) -> None:
     reads = (("zoom_plan.json", "zoom_prompt.md", "crops/", "comparison.json", "codex_zoom.md") if rnd == "zoom"
              else INPUTS + ("codex_round1.md",))   # D1
     checked(run, (answers, seal, "privacy.json", "requests.json") + reads, then="nothing was sent")
-    resolve_runtime()   # before the login check (round 10, C5)
+    runtime(run)   # resolve and check capabilities before reading OAuth state (round 10, C5)
     problem = login_problem()   # checked here, since a failed call counts as sent (round 5, V2)
     if problem:
         raise Stop("oauth_invalid", f"{problem}; run /codex-pro:codex-setup to log in; nothing was sent")

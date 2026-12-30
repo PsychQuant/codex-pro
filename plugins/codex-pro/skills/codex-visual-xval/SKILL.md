@@ -41,9 +41,9 @@ allowed-tools:
 1. `rate_limit`、`timeout`：由 `codex-call` 的錯誤訊息判定。`oauth_invalid` 有兩個來源：`xval.py` 送出前的登入檢查
    （沒有送出），或 `codex-call` 的錯誤訊息（例如 refresh token 已失效；算作已送出）
 2. `target_invalid`：沒有圖片、圖片讀不到、詞彙表的關係詞沒有量化門檻、Claude 的答案不合 schema
-3. `runtime_unsupported`：`codex-call --help` 沒有列出 `--image`（舊版會把不認得的旗標當成 prompt 吞掉）
+3. `runtime_unsupported`：`codex-call --help` 成功但沒有列出 `--image`（舊版會把不認得的旗標當成 prompt 吞掉）
 4. `parse_failed`：Codex 的回覆不是符合 schema 的 JSON
-5. `runtime_unavailable`：找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`python3` 比 3.10 舊、`codex-call` 根本沒能啟動，或寫不進 prompt 檔
+5. `runtime_unavailable`：找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`codex-call --help` 執行失敗、`python3` 比 3.10 舊、`codex-call` 根本沒能啟動，或寫不進 prompt 檔
 6. `internal_error`：腳本內部的意外例外。照樣寫結果檔；例外的文字只留在 run 目錄的 `error.json`，結果檔只說它在那裡。
    步驟被 SIGINT 或 SIGTERM 中斷時也是這一類（它已寫出的檔照樣登記；`result` 不登記任何東西；主路徑（Python 3.10 以上）的 `result` 讀紀錄時可以被中斷，那是它自己的失敗，只從把結果檔換上去的那一步起擋住中斷到結束，所以結果檔與印出的路徑要嘛完整、要嘛沒有，也不留暫存檔；3.9 的路徑從它的第一個敘述起擋住中斷；Python 啟動時到的訊號則在寫任何東西之前結束程序，那個訊號在啟動時就被忽略的除外），只有 `ask` 在 codex-call 執行中被中斷是 `backend_error`
 7. `backend_error`：`codex-call` 啟動之後失敗、沒有更具體的類別：後端回錯誤（例如 HTTP 500）、連線中斷、
@@ -203,11 +203,11 @@ python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
 init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外在沒有比對結果、沒有計畫或計畫裡沒有題目時拒絕；
 確認隱私確認已記錄（記錄過卻不見時照實說不見）、Claude 的答案已封存；接著以帳本核對答案、封存、隱私確認與請求紀錄，
 第一輪另外核對詞彙表、影格與 run 的設定，放大輪另外核對計畫、題目檔、裁切圖與比對結果，兩輪都核對回覆檔不在那裡
-（不是 codex-call 寫的回覆會擋下請求）；解析 runtime，失敗就以那個錯誤停下（在登入檢查之前，自帶 runtime
-的檢查失敗時不讀 OAuth）；確認 Codex 已登入（`oauth_invalid`）；第一輪確認影格都在 run 的 frames 目錄內，
+（不是 codex-call 寫的回覆會擋下請求）；解析 runtime，失敗就以那個錯誤停下（在登入檢查之前，
+確認 `codex-call --help` 成功且列出 `--image`，檢查失敗時不讀 OAuth）；確認 Codex 已登入（`oauth_invalid`）；第一輪確認影格都在 run 的 frames 目錄內，
 放大輪確認裁切圖都在 run 的 crops 目錄內；`$RUN/profile.json` 有效（第一次請求之後還要與帳本相符）。任一不符就停下，
-**不送任何請求**；訊息寫 nothing was sent，但這一輪已經送過的拒絕、init 的拒絕與停下、帳本不見或讀不到時的停下，以及 runtime 檢查自己回報的錯誤（訊息是它自己的字句）除外。接著確認 `codex-call --help` 列出 `--image`（沒有就
-`runtime_unsupported`）；寫好 prompt 檔，記下請求時間（這一步先前在送出前停下的錯誤，此時清除）後送出、
+**不送任何請求**；訊息寫 nothing was sent，但這一輪已經送過的拒絕、init 的拒絕與停下、帳本不見或讀不到時的停下，以及 runtime 檢查自己回報的錯誤（訊息是它自己的字句）除外。
+檢查通過才寫好 prompt 檔，記下請求時間（這一步先前在送出前停下的錯誤，此時清除）後送出、
 驗證回覆、記下回覆的 SHA-256。從記下請求之前到 codex-call 啟動之間擋住中斷：這段期間收到的中斷要等到啟動之後才處理，
 啟動成功時這一輪就算已送出。這段期間因為其他原因停下（codex-call 沒能啟動、登記失敗、意外例外）時，在擋住的狀態下撤回
 請求；訊息在這一步寫出的檔登記之後才決定，與錯誤的 `used_up` 用同一個判斷：三種說法有優先序：(1) 判斷為沒用掉（請求不在紀錄上，或這一步還沒記下請求就停下）寫 nothing was sent；(2) 否則 codex-call 只要啟動過，一律說已經送出，不論請求紀錄此時與帳本符不符；(3) 否則請求紀錄與帳本不符（登記不進去）時說判斷不了、這一輪算用掉；以上都不是，就是請求還在紀錄上（撤回失敗），說這一輪已用掉。這一步寫出的檔只登記一次，說法與 `used_up` 都在那一次登記之後判定。送出前的檢查發現請求紀錄被改過而停下時，這一步沒有記下請求，所以寫 nothing was sent，錯誤也不算用掉。一步停下或完成之後，記錄期間的中斷一律忽略。它只印出狀態，Codex 的答案寫在 `$RUN/codex.json`。
@@ -262,7 +262,8 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
 | `xval.py` 送出前的登入檢查，或 `codex-call` 回報 401／unauthorized／refresh 失敗 | `oauth_invalid` | 「Codex 沒有登入或登入已失效。跑 /codex-pro:codex-setup。訊息寫 nothing was sent 時，登入後在同一個 run 重跑；否則這一輪已經用掉（refresh token 失效時圖片沒有送出，但 `codex-call` 的失敗一律當成已送出），要另開一個 run。」 |
 | `codex-call` 逾時 | `timeout` | 「超過 hard timeout。減少圖片張數，或檢查 Codex tier。」 |
 | 輸入檢查（多半在送出前；`compare`、`crops`、`sam`、`adjudicate` 發現詞彙表、影格、run 的設定或答案檔被改過時，第一輪已經送出） | `target_invalid` | 「輸入不合格：<detail>。」 |
-| `codex-call --help` 沒有 `--image` | `runtime_unsupported` | 「codex-call 不支援 --image（需要 2.24.0 以上）。重新安裝 codex-pro；用的是 PATH 上的 codex-call 時更新它。沒有送出請求。」 |
+| `codex-call --help` 執行失敗 | `runtime_unavailable` | 「codex-call --help 執行失敗（<結束碼或原因>）。沒有送出請求。」 |
+| `codex-call --help` 成功但沒有 `--image` | `runtime_unsupported` | 「codex-call 不支援 --image（需要 2.24.0 以上）。重新安裝 codex-pro；用的是 PATH 上的 codex-call 時更新它。沒有送出請求。」 |
 | Codex 回覆不合 schema | `parse_failed` | 「Codex 的回覆不是符合 schema 的 JSON。**不會自動 retry**。」 |
 | 找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`python3` 比 3.10 舊、`codex-call` 沒能啟動，或寫不進 prompt 檔 | `runtime_unavailable` | 「執行環境不足：<detail>。訊息說這一輪已用掉時，要另開一個 run；否則沒有送出請求，修好後在同一個 run 重跑。」 |
 | 步驟被 SIGINT 或 SIGTERM 中斷（`ask` 在 codex-call 執行中除外） | `internal_error` | 「這一步被中斷：<detail>。它已寫出的檔照樣登記（`result` 不登記）；`ask` 的訊息寫 nothing was sent 時可以在同一個 run 重跑，說這一輪已用掉時要另開一個 run。」 |

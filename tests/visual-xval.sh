@@ -872,6 +872,10 @@ esac
 cat > "$WORK/stubbin/codex-call" <<'STUB'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--help" ]; then
+  if [ "${MOCK_HELP_FAIL:-0}" = 1 ]; then
+    echo "license not accepted" >&2
+    exit 69
+  fi
   printf 'codex-call\n  --output FILE\n'
   [ "${MOCK_HELP_IMAGE:-1}" = "1" ] && printf '  --image FILE   attach an image\n'
   exit 0
@@ -1429,11 +1433,20 @@ assert_contains "$RUN_OUT" '"error": "target_invalid"' "a run with 13 images is 
 assert_contains "$RUN_OUT" "at most 12 images" "the refusal states the limit of 12 images"
 
 # Runtime image capability preflight: an old runtime is refused before anything is sent.
+MOCK_HELP_FAIL=1 CFFIXED_USER_HOME="$WORK/nologin" xval ask --run "$WORK/run1" --round 1
+assert_eq "5" "$RUN_STATUS" "a failed --help stops ask (#67)"
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a failed --help takes precedence over missing login"
+assert_contains "$RUN_OUT" "codex-call --help failed (exit 69)" "the probe failure names the command and exit status"
+assert_contains "$RUN_OUT" "nothing was sent" "a failed probe leaves the round unused"
+refute_contains "$RUN_OUT" "license not accepted" "the probe's stderr stays out of the report"
+assert_no_file "$WORK/mock.log" "a failed --help sends no request"
+assert_no_file "$WORK/run1/requests.json" "a failed --help records no request"
 RUN_STATUS=0
 RUN_OUT=$(HOME="$WORK/home" MOCK_HELP_IMAGE=0 MOCK_LOG="$WORK/mock.log" MOCK_PROMPTS="$WORK/prompts.txt" \
   PATH="$WORK/stubbin:$PATH" python3 "$SCRIPTS/xval.py" ask --run "$WORK/run1" --round 1 --model m --effort e --max-time 30 2>&1) || RUN_STATUS=$?
 assert_eq "5" "$RUN_STATUS" "a runtime without --image stops the run (exit 5)"
 assert_contains "$RUN_OUT" '"error": "runtime_unsupported"' "a runtime without --image is runtime_unsupported"
+assert_contains "$RUN_OUT" "nothing was sent" "a successful probe missing --image leaves the round unused"
 assert_no_file "$WORK/mock.log" "no request is sent to a runtime without --image"
 
 # Answers written beforehand may name the frames by their original file names (#23 verify I15).
