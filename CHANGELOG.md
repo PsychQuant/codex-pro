@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Issue: [#84](https://github.com/PsychQuant/codex-pro/issues/84)
+
+- `codex-setup` 的 Check 2 找不到自己的目錄時會直接說明，不再改用 `PATH` 上的 `codex-call`。此前 `SKILL_DIR` 是空的或寫錯時，報告會說 runtime 可用，其實沒有檢查到這個 plugin 的 runtime。
+
 Issue: [#82](https://github.com/PsychQuant/codex-pro/issues/82)
 
 - `codex-status` 也跳脫 `$`。Codex CLI 會把兩個 `$` 之間的文字當成數學式，所以 `file:app/$post/$id.tsx` 之類的值會少字，或多出反斜線。

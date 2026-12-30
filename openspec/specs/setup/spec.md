@@ -65,11 +65,11 @@ code:
 ---
 ### Requirement: Setup command produces structured readiness report
 
-The plugin SHALL expose a `/codex-pro:codex-setup` command that, when invoked, outputs a Markdown table containing at least three checks: Codex OAuth token file presence, the plugin's bundled producer runtime (`runtime/codex-pro-call --check`, resolved from the skill's own directory), and plugin manifest self-check. The runtime check SHALL NOT require `codex-call` on PATH or the `parallel-ai-agents` plugin; a `codex-call` on PATH SHALL be used only when the tree has no executable wrapper file of its own and no plugin manifest (a legacy mirror), and SHALL be reported as a legacy PATH fallback. A plugin that has its manifest and no executable wrapper file, and any tree whose wrapper fails its own integrity check, SHALL be reported as package corruption and SHALL NOT fall back to PATH. The plugin manifest self-check SHALL read the `.claude-plugin/plugin.json` of the plugin that is running, below the plugin root that Claude Code writes in place of `${CLAUDE_PLUGIN_ROOT}` when it loads the skill, whatever the current directory is; it SHALL NOT read the manifest of the current directory instead. The self-check SHALL load no module from the current directory or from a directory named in `PYTHONPATH`, and SHALL write nothing to them. Each row MUST contain four columns: Check name, Status indicator (✓ / ✗ / ⚠), Detail describing the current state, and Remediation describing how to resolve a non-passing state or `N/A` when nothing is required.
+The plugin SHALL expose a `/codex-pro:codex-setup` command that, when invoked, outputs a Markdown table containing at least three checks: Codex OAuth token file presence, the plugin's bundled producer runtime (`runtime/codex-pro-call --check`, resolved from the skill's own directory), and plugin manifest self-check. The runtime check SHALL NOT require `codex-call` on PATH or the `parallel-ai-agents` plugin; a `codex-call` on PATH SHALL be used only when the tree has no executable wrapper file of its own and no plugin manifest (a legacy mirror), and SHALL be reported as a legacy PATH fallback. When the skill's own directory cannot be found, the runtime check of either version of the skill (Claude Code and Codex) SHALL say so and SHALL NOT use a `codex-call` on PATH. A plugin that has its manifest and no executable wrapper file, and any tree whose wrapper fails its own integrity check, SHALL be reported as package corruption and SHALL NOT fall back to PATH. The plugin manifest self-check SHALL read the `.claude-plugin/plugin.json` of the plugin that is running, below the plugin root that Claude Code writes in place of `${CLAUDE_PLUGIN_ROOT}` when it loads the skill, whatever the current directory is; it SHALL NOT read the manifest of the current directory instead. The self-check SHALL load no module from the current directory or from a directory named in `PYTHONPATH`, and SHALL write nothing to them. Each row MUST contain four columns: Check name, Status indicator (✓ / ✗ / ⚠), Detail describing the current state, and Remediation describing how to resolve a non-passing state or `N/A` when nothing is required.
 
 #### Scenario: All checks pass
 
-- **WHEN** the user invokes `/codex-pro:codex-setup` in an environment where `~/.codex/auth.json` exists and is readable, the bundled wrapper's `--check` passes, and the plugin manifest parses successfully
+- **WHEN** the user invokes `/codex-pro:codex-setup` in an environment where `~/.codex/auth.json` is readable and has mode 600, the bundled wrapper's `--check` passes, and the plugin manifest parses successfully
 - **THEN** the command outputs a Markdown table with at least three rows, every Status cell set to ✓
 - **AND** the trailing summary contains the literal substring "ready"
 
@@ -101,6 +101,12 @@ All checks passed — codex-pro ready.
 - **WHEN** the plugin manifest exists and the bundled wrapper is missing, not executable, or reports a digest mismatch, while an unrelated `codex-call` exists on PATH
 - **THEN** the producer runtime row Status is ✗ and names package corruption
 - **AND** the Remediation cell instructs the user to reinstall the codex-pro plugin, and the PATH executable is not used
+
+#### Scenario: The skill's own directory cannot be found
+
+- **WHEN** the directory given to the runtime check is empty, does not exist, or holds no `SKILL.md`, while a `codex-call` exists on PATH
+- **THEN** the producer runtime row Status is ✗ and says that the directory was not found
+- **AND** the PATH executable is neither run nor reported as a fallback
 
 #### Scenario: Bundled runtime cannot run on this machine
 
@@ -147,6 +153,18 @@ source: idd-57-manifest-self-check-source
 updated: 2026-12-25
 code:
   - CHANGELOG.md
+  - tests/setup.sh
+-->
+
+<!-- @trace
+source: idd-84-setup-own-directory
+updated: 2026-12-30
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - scripts/generate-codex-skills.sh
+  - skills/codex-setup/SKILL.md
   - tests/setup.sh
 -->
 

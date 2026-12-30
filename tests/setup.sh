@@ -134,6 +134,7 @@ claude_root="$SETUP_TEST_ROOT/claude plugin"
 mkdir -p "$claude_root/skills/codex-setup" "$claude_root/runtime" "$claude_root/.claude-plugin" "$SETUP_TEST_ROOT/claude-path"
 claude_root=$(cd "$claude_root" && pwd -P)
 printf '{"name":"codex-pro"}\n' >"$claude_root/.claude-plugin/plugin.json"
+: >"$claude_root/skills/codex-setup/SKILL.md"
 cat >"$SETUP_TEST_ROOT/claude-path/codex-call" <<'STUB'
 #!/usr/bin/env bash
 printf invoked >"$PATH_STUB_MARKER"
@@ -193,6 +194,27 @@ assert_contains "$out" "legacy PATH fallback path=$SETUP_TEST_ROOT/claude-path/c
   "only a copy without a plugin manifest may use a codex-call from PATH"
 out=$(SKILL_DIR="$claude_root/skills/codex-setup" PATH="/usr/bin:/bin" bash "$claude_block" 2>&1)
 assert_contains "$out" "unavailable error=runtime_unavailable" "no bundled runtime and nothing on PATH is unavailable"
+
+# Without its own directory the check cannot tell which copy it is, so it uses nothing from PATH (#84).
+# spectra-scenario: setup / The skill's own directory cannot be found
+mkdir -p "$SETUP_TEST_ROOT/not a skill"
+for version in claude codex; do
+  check2_block="$SETUP_TEST_ROOT/$version-check2.sh"
+  for wrong_dir in "" "$SETUP_TEST_ROOT/no such directory" "$SETUP_TEST_ROOT/not a skill"; do
+    out=$(cd "$SETUP_TEST_ROOT" && SKILL_DIR="$wrong_dir" PATH_STUB_MARKER="$claude_marker" \
+      PATH="$SETUP_TEST_ROOT/claude-path:/usr/bin:/bin" bash "$check2_block" </dev/null 2>&1)
+    assert_eq "skill directory not found path=$wrong_dir" "$out" \
+      "the $version version uses no codex-call from PATH when its own directory is '${wrong_dir##*/}'"
+  done
+  out=$(env -u SKILL_DIR PATH="$SETUP_TEST_ROOT/claude-path:/usr/bin:/bin" bash "$check2_block" </dev/null 2>&1)
+  assert_eq "skill directory not found path=" "$out" "the $version version says so when SKILL_DIR is not set"
+  assert_no_file "$claude_marker" "the $version version runs no codex-call without its own directory"
+done
+for setup_skill in "$source_setup" "$REPO_ROOT/skills/codex-setup/SKILL.md"; do
+  grep -qF -- '| `skill directory not found path=...` | ✗ |' "$setup_skill" \
+    && pass "the table of ${setup_skill#"$REPO_ROOT"/} has a row for a directory that is not found" \
+    || fail "the table of ${setup_skill#"$REPO_ROOT"/} has a row for a directory that is not found"
+done
 
 # ── Check 4: visual-xval prerequisites (#25) ────────────────────
 vx_block="$SETUP_TEST_ROOT/vx-check.sh"
@@ -553,6 +575,7 @@ pass_home="$SETUP_TEST_ROOT/passing home"
 mkdir -p "$pass_home/.codex" "$check3_plugin/runtime" "$check3_plugin/skills/codex-setup"
 printf '{"fake":"token"}\n' >"$pass_home/.codex/auth.json"
 chmod 600 "$pass_home/.codex/auth.json"
+: >"$check3_plugin/skills/codex-setup/SKILL.md"
 printf '#!/usr/bin/env bash\n[ "${1:-}" = "--check" ] && echo "ok runtime=fixture"\n' >"$check3_plugin/runtime/codex-pro-call"
 chmod +x "$check3_plugin/runtime/codex-pro-call"
 check1_block="$SETUP_TEST_ROOT/claude-check1.sh"
@@ -615,6 +638,7 @@ skill_dir="$bundle_root/skills/codex-setup"
 mkdir -p "$skill_dir" "$bundle_root/bin"
 bundle_root=$(cd "$bundle_root" && pwd -P)
 skill_dir="$bundle_root/skills/codex-setup"
+: >"$skill_dir/SKILL.md"
 
 # A wrapper inside a path containing spaces is preferred and checked.
 cat > "$bundle_root/bin/codex-pro-call" <<'STUB'
