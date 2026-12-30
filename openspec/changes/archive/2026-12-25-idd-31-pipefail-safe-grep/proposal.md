@@ -5,7 +5,7 @@ issue #31：`tests/*.sh` 的檢查多半寫成 `echo "$X" | grep -q PATTERN`，�
 ## What Changes
 
 - `tests/` 底下每一處 pipe 到安靜 `grep` 的檢查都改成 here-string：`grep -q PATTERN <<<"$X"`。`pipefail` 保留，不加 helper。
-- 三處把指令的輸出 pipe 給 `grep` 的檢查，先在同一個條件裡存成變數，指令失敗時檢查照樣失敗。`tests/e2e.sh` 的四處先確認內容不是空的。
+- 三處把指令的輸出 pipe 給 `grep` 的檢查，先在同一個條件裡存成變數，指令失敗時條件照樣不成立。`tests/e2e.sh` 的四處先確認內容不是空的，`tests/static.sh` 以 `claude` 的替身核對它怎麼處理結果檔。
 - `tests/static.sh` 新增檢查，掃描 `tests/` 底下的每一支 `*.sh`，指出每一處 pipe 到安靜 `grep` 的檔案與行號。它是防護，不是 shell parser：規格的表列出一定抓得到與一定不誤報的寫法，表以外的寫法不保證。
 - 真的需要這種寫法的那一行，行尾要有 `# pipe-grep: allowed (<reason>)`。
 
@@ -24,7 +24,7 @@ issue #31：`tests/*.sh` 的檢查多半寫成 `echo "$X" | grep -q PATTERN`，�
 ### Modified Capabilities
 
 - `tests`: 新增「檢查不得 pipe 到安靜的 grep」的 requirement，以及執行它的靜態檢查。
-- `e2e-tests`: 結果檔讀不到時同樣以 5 結束。
+- `e2e-tests`: 結果檔讀不到時同樣以 5 結束；靜態測試只以 `claude` 的替身啟動 `tests/e2e.sh`。
 
 ## Impact
 

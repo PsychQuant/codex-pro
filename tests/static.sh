@@ -242,6 +242,39 @@ assert_eq 262155 "${#pipe_text}" "the text of this test has 256 KB behind the ma
 assert_eq 40 "$pipe_right" "256 KB behind the match: every here-string check gives the right answer"
 printf '  - the same check as a pipe missed the match in %s of 20 runs on this system (not asserted)\n' "$pipe_old"
 
+# What tests/e2e.sh does with the result file needs no Codex: a stand-in for `claude` writes the file, or none (#31).
+# spectra-scenario: e2e-tests / Result file path verified at fixture-local path
+# spectra-scenario: e2e-tests / Missing required heading fails the run
+e2e_root=$(mktemp -d) || { echo "FATAL: no temporary directory for the end-to-end script" >&2; exit 1; }   # or the real claude would run
+printf '#!/bin/sh\nshift\nexec "$@"\n' >"$e2e_root/timeout"   # macOS has none
+printf '#!/bin/sh\ncase "$*" in *"/.codex-pro/"*) [ -z "$E2E_UNREADABLE" ] || exit 1 ;; esac\nexec /bin/cat "$@"\n' >"$e2e_root/cat"
+printf '#!/bin/sh\n[ -z "$E2E_BODY" ] || { mkdir -p .codex-pro && printf "$E2E_BODY" >.codex-pro/review-20260101T000000Z.md; }\n' >"$e2e_root/claude"
+chmod +x "$e2e_root/timeout" "$e2e_root/cat" "$e2e_root/claude"
+e2e_with() {   # e2e_with <body that the stand-in writes> [unreadable] : the exit code, then what was printed
+  local out rc=0
+  out=$(PATH="$e2e_root:$PATH" E2E_BODY="$1" E2E_UNREADABLE="${2:-}" bash "$REPO_ROOT/tests/e2e.sh" --skill review --scenario mixed 2>&1) || rc=$?
+  printf '%s %s' "$rc" "$out"
+}
+# spectra-scenario: e2e-tests / tests/run.sh does not invoke e2e.sh
+assert_eq "" "$(grep -v '^#' "$REPO_ROOT/tests/run.sh" | grep -E 'e2e\.sh|run_layer.*e2e|LAYERS.*e2e|^[[:space:]]*e2e([[:space:]]|$)')" \
+  "e2e: tests/run.sh does not start it"
+assert_eq "yes" "$(sed -n '2,/^[^#]/p' "$REPO_ROOT/tests/run.sh" | tr '[:upper:]\n' '[:lower:] ' | grep -c 'layer 3.*opt-in' | sed 's/^1$/yes/')" \
+  "e2e: the header of tests/run.sh says that Layer 3 is opt-in"
+e2e_both='## Summary\nfine\n## Findings\nnone\n'
+assert_eq "0 " "$(e2e_with "$e2e_both" | head -c 2)" "e2e: a result file with both headings passes"
+e2e_out=$(e2e_with '')
+assert_eq "5 " "${e2e_out:0:2}" "e2e: no result file ends with exit code 5"
+assert_contains "$e2e_out" "FAIL: result file not found" "e2e: and it is said that there is none"
+e2e_out=$(e2e_with "$e2e_both" unreadable)
+assert_eq "5 " "${e2e_out:0:2}" "e2e: a result file that cannot be read ends with exit code 5"
+assert_contains "$e2e_out" "cannot be read" "e2e: and it is said that it cannot be read"
+e2e_out=$(e2e_with '## Summary\nfine\n')
+assert_eq "6 " "${e2e_out:0:2}" "e2e: a missing heading fails the run"
+assert_contains "$e2e_out" "review/mixed: '## Findings' heading" "e2e: and it is named with the skill and the scenario"
+e2e_out=$(e2e_with '\n')
+assert_eq "6 " "${e2e_out:0:2}" "e2e: a result file without text fails the run"
+rm -rf "$e2e_root"
+
 # ── CI workflow (#60) ────────────────────────────────────────────
 # The workflow itself runs on GitHub. Here it is compared with the text that has the required properties, comments and
 # blank lines aside: a filter, a condition or a permission can be written in too many ways to look for each of them.
