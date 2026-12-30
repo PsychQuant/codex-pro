@@ -4,6 +4,7 @@
 - [x] 1.2 比較文字的三個檢查函式少於三個引數時算失敗
 - [x] 1.3 `tests/visual-xval.sh` 的契約檢查要收到完整的答案，兩項過時的性質照目前的 SKILL.md 改正
 - [x] 1.4 `tests/verified.sh` 沒有子行程編號時算失敗
+- [x] 1.5 `tests/lib/assert.sh` 做不出暫存目錄時在第一項檢查之前停下；`tests/run-dispatcher.sh` 有 `mktemp` 失敗的 fixture
 
 ## 2. static layer
 

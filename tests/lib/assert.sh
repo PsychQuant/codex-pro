@@ -15,6 +15,13 @@ command_not_found_handle() {
   return 127
 }
 
+# Every layer makes its fixtures below a directory of mktemp. Without one, "$WORK/..." names a path in the root directory,
+# so the layer stops here, before its first check.
+if ! assert_probe=$(mktemp -d) || [ ! -d "$assert_probe" ] || ! rmdir "$assert_probe"; then
+  echo "FATAL: no temporary directory can be made: no check ran" >&2
+  exit 1
+fi
+
 # Colours (skipped if stdout is not a tty)
 if [ -t 1 ]; then
   C_PASS='\033[0;32m'

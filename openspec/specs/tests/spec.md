@@ -731,7 +731,7 @@ code:
 ---
 ### Requirement: Test dispatcher honors layer process status
 
-`tests/run.sh` SHALL preserve each layer process exit status and SHALL require both a zero process status and a parsed summary with zero failures before counting a summarized layer as passing. A non-zero layer without a summary and a non-zero layer that prints a zero-failure summary MUST both count as failed layers and MUST make the aggregate command exit non-zero. The regression SHALL run through an isolated fixture layer directory so it does not execute the normal suite recursively. A check that did not run SHALL NOT count as a pass: under bash 4 or later a layer that calls a command or helper that does not exist SHALL end with a non-zero status, and under every bash the dispatcher SHALL count a layer as failed when the output of the layer holds the message "command not found" for one of its own scripts; a helper that compares two texts SHALL fail when it does not get three arguments; a check that reads the answer of another program SHALL pass only on the whole expected answer, and a check that a process is gone SHALL fail when the process was never recorded.
+`tests/run.sh` SHALL preserve each layer process exit status and SHALL require both a zero process status and a parsed summary with zero failures before counting a summarized layer as passing. A non-zero layer without a summary and a non-zero layer that prints a zero-failure summary MUST both count as failed layers and MUST make the aggregate command exit non-zero. The regression SHALL run through an isolated fixture layer directory so it does not execute the normal suite recursively. A check that did not run SHALL NOT count as a pass: under bash 4 or later a layer that calls a command or helper that does not exist SHALL end with a non-zero status, and under every bash the dispatcher SHALL count a layer as failed when the output of the layer holds the message "command not found" for one of its own scripts; a layer SHALL stop with a non-zero status before its first check when no temporary directory can be made; a helper that compares two texts SHALL fail when it does not get three arguments; a check that reads the answer of another program SHALL pass only on the whole expected answer, and a check that a process is gone SHALL fail when the process was never recorded.
 
 #### Scenario: Fatal layer without summary fails aggregate gate
 
@@ -747,6 +747,11 @@ code:
 
 - **WHEN** a layer that uses `tests/lib/assert.sh` calls a helper that is not defined, under bash 4 or later, also in a subshell
 - **THEN** the layer names it, ends with a non-zero status before its summary, and the dispatcher records it as failed
+
+#### Scenario: A layer without a temporary directory stops
+
+- **WHEN** `mktemp -d` fails for a layer that uses `tests/lib/assert.sh`
+- **THEN** the layer says so and ends with a non-zero status, runs none of its checks, and writes no fixture into the root directory
 
 
 <!-- @trace

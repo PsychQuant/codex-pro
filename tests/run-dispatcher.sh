@@ -118,6 +118,17 @@ for helper in assert_eq assert_contains refute_contains; do
   assert_contains "$out" "$helper takes 3 arguments and got 2" "$helper refuses a call with two arguments"
   assert_eq "0 1" "$(tail -1 <<<"$out")" "$helper counts such a call as a failure"
 done
+# Without a temporary directory "$WORK/..." names a path in the root directory: the layer has to stop before its first check.
+# spectra-scenario: tests / A layer without a temporary directory stops
+mkdir -p "$DISPATCHER_TEST_ROOT/no-mktemp"
+printf '%s\n' '#!/bin/sh' 'echo "mktemp: no" >&2' 'exit 1' > "$DISPATCHER_TEST_ROOT/no-mktemp/mktemp"
+chmod +x "$DISPATCHER_TEST_ROOT/no-mktemp/mktemp"
+printf '%s\n' '#!/usr/bin/env bash' "PATH=$(printf %q "$DISPATCHER_TEST_ROOT/no-mktemp"):\$PATH" \
+  "source $(printf %q "$SCRIPT_DIR/lib/assert.sh")" 'pass "a check of this layer"' 'report_summary "no-temporary-directory"' \
+  > "$DISPATCHER_TEST_ROOT/no-temporary-directory.sh"
+run_fixture_case no-temporary-directory 1 "a layer without a temporary directory"
+assert_contains "$output" "FATAL: no temporary directory" "the layer says that it has no temporary directory"
+refute_contains "$output" "a check of this layer" "and runs none of its checks"
 # A program that a check runs may print the same words; only a line of the layer's own scripts counts.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "/x/block.sh: line 3: python3: command not found"' \
   'echo "fixture summary: 1 pass / 0 fail / 1 total"' > "$DISPATCHER_TEST_ROOT/quoted-message.sh"

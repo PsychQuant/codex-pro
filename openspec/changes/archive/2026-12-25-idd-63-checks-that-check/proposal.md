@@ -6,6 +6,7 @@
 
 - 一個 layer 呼叫不存在的函式或指令時算失敗：bash 4 以上由 `tests/lib/assert.sh` 結束整個 layer，bash 3.2 由 `tests/run.sh` 讀 shell 印出的那一行判定；`tests/run-dispatcher.sh` 有對應的 fixture。
 - 比較文字的檢查函式要收到三個引數，少了就算失敗。
+- 做不出暫存目錄時，layer 在第一項檢查之前就停下。此前 `mktemp -d` 失敗會留下空字串，測試就把 fixture 寫進根目錄，而且繼續跑。
 - `tests/visual-xval.sh` 的契約檢查要收到完整的答案；`tests/verified.sh` 沒有子行程編號時算失敗。
 - `tests/static.sh` 的 `bash -n` 涵蓋 bundle 產生器、runtime wrapper 與每個 skill 的腳本；CI workflow 只接受可列印的 ASCII，並找出每一種跨行指令的寫法。
 - `tests/codex-plugin.sh` 讀得懂 pre-release 版本的 tag、名字帶數字的 skill，與「11 skills」這種寫法；規格補上三項已經在檢查的性質。
