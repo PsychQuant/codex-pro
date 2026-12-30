@@ -869,8 +869,8 @@ if [ -x "$GENERATOR" ]; then
       printf '\n%s\n' "$2" >>"$skill_file"
       text=$("$MANIFEST_REPO/scripts/generate-codex-skills.sh" --output "$MANIFEST_REPO/residue output" 2>&1) || status=$?
       cp -- "$TEST_TMP_ROOT/residue-keep.md" "$skill_file"
-      if [ "$status" -ne 0 ] && printf '%s' "$text" | grep -qF "host residue ($3)" \
-         && printf '%s' "$text" | grep -qF "Host wording (#13)"; then
+      if [ "$status" -ne 0 ] && grep -qF "host residue ($3)" <<<"$text" \
+         && grep -qF "Host wording (#13)" <<<"$text"; then
         pass "$4"
       else
         fail "$4 (status=$status): $text"

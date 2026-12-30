@@ -154,60 +154,68 @@ run_resolver() {
   RESOLVER_OUT=$(cd "$tp/$sub" && HOME="$th" SKILL_DIR="$(dirname "$CONFIG_SKILL")" bash -c "$STEP4" 2>&1) || RESOLVER_RC=$?
   rm -rf "$th" "$tp"
 }
+# must_resolve <the same arguments>: for profiles that are fine. When the resolver fails, what it printed is shown here and
+# does not count in the checks.
+must_resolve() {
+  run_resolver "$@"
+  [ "$RESOLVER_RC" -ne 0 ] || return 0
+  printf '    the resolver printed: %s\n' "$RESOLVER_OUT"
+  RESOLVER_OUT="(the resolver ended with exit $RESOLVER_RC)"
+}
 
 # ── Scenario 1: no profile → all defaults + both "does not exist" ──
-run_resolver "" ""
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-5.6-sol +\| \(default\) +\|' \
+must_resolve "" ""
+grep -qE '^\| model +\| gpt-5.6-sol +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
   && pass "no-profile: model=gpt-5.6-sol (default)" || fail "no-profile: model row wrong: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 600 +\| \(default\) +\|' \
+grep -qE '^\| max_time +\| 600 +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
   && pass "no-profile: max_time=600 (default)" || fail "no-profile: max_time row wrong"
-echo "$RESOLVER_OUT" | grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' \
+grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
   && pass "no-profile: auth=chatgpt (default) (#35)" || fail "no-profile: auth row wrong"
-echo "$RESOLVER_OUT" | grep -q 'Global profile:  ~/.codex-pro/profile.yaml (does not exist)' \
+grep -q 'Global profile:  ~/.codex-pro/profile.yaml (does not exist)' <<<"$RESOLVER_OUT" \
   && pass "no-profile: global file reported as not existing" || fail "no-profile: global existence wrong"
-echo "$RESOLVER_OUT" | grep -q 'Project profile: .codex-pro/profile.yaml (does not exist; looked from the working directory up to ' \
+grep -q 'Project profile: .codex-pro/profile.yaml (does not exist; looked from the working directory up to ' <<<"$RESOLVER_OUT" \
   && pass "no-profile: project line says where it looked (#19)" || fail "no-profile: project existence wrong"
 
 # ── Scenario 2: global-only {model: gpt-5.0} → model=global, rest default ──
-run_resolver $'model: gpt-5.0\n' ""
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-5.0 +\| global +\|' \
+must_resolve $'model: gpt-5.0\n' ""
+grep -qE '^\| model +\| gpt-5.0 +\| global +\|' <<<"$RESOLVER_OUT" \
   && pass "global-only: model=gpt-5.0 source=global" || fail "global-only: model row wrong: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -qE '^\| effort +\| xhigh +\| \(default\) +\|' \
+grep -qE '^\| effort +\| xhigh +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
   && pass "global-only: effort still default" || fail "global-only: effort row wrong"
 
 # ── Scenario 3: project-only {max_time: 1200} → max_time=project, rest default ──
-run_resolver "" $'max_time: 1200\n'
-echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 1200 +\| project +\|' \
+must_resolve "" $'max_time: 1200\n'
+grep -qE '^\| max_time +\| 1200 +\| project +\|' <<<"$RESOLVER_OUT" \
   && pass "project-only: max_time=1200 source=project" || fail "project-only: max_time row wrong: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-5.6-sol +\| \(default\) +\|' \
+grep -qE '^\| model +\| gpt-5.6-sol +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
   && pass "project-only: model still default" || fail "project-only: model row wrong"
 
 # ── Scenario 4: mixed (global model + project max_time) ──
-run_resolver $'model: gpt-5.0\n' $'max_time: 900\n'
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-5.0 +\| global +\|' \
+must_resolve $'model: gpt-5.0\n' $'max_time: 900\n'
+grep -qE '^\| model +\| gpt-5.0 +\| global +\|' <<<"$RESOLVER_OUT" \
   && pass "mixed: model from global" || fail "mixed: model row wrong: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 900 +\| project +\|' \
+grep -qE '^\| max_time +\| 900 +\| project +\|' <<<"$RESOLVER_OUT" \
   && pass "mixed: max_time from project" || fail "mixed: max_time row wrong"
 
 # ── Scenario 5: project overrides global for same field ──
-run_resolver $'model: gpt-5.0\n' $'model: gpt-4.5\n'
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| gpt-4.5 +\| project +\|' \
+must_resolve $'model: gpt-5.0\n' $'model: gpt-4.5\n'
+grep -qE '^\| model +\| gpt-4.5 +\| project +\|' <<<"$RESOLVER_OUT" \
   && pass "override: project model wins over global" || fail "override: model row wrong: $RESOLVER_OUT"
 rowcount=$(echo "$RESOLVER_OUT" | grep -cE '^\| (model|effort|max_time|focus_default|auth|api_key_helper) ')
 assert_eq "6" "$rowcount" "exactly 6 schema rows emitted"
 
 # ── Scenario 6 (#19): the project profile is found from a subdirectory ──
-run_resolver "" $'max_time: 1200\n' "plugins/inner"
-echo "$RESOLVER_OUT" | grep -qE '^\| max_time +\| 1200 +\| project +\|' \
+must_resolve "" $'max_time: 1200\n' "plugins/inner"
+grep -qE '^\| max_time +\| 1200 +\| project +\|' <<<"$RESOLVER_OUT" \
   && pass "subdirectory: the profile at the repository root applies (#19)" || fail "subdirectory: max_time row wrong: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -q 'Project profile: ../../.codex-pro/profile.yaml (exists)' \
+grep -q 'Project profile: ../../.codex-pro/profile.yaml (exists)' <<<"$RESOLVER_OUT" \
   && pass "subdirectory: the file that was found is printed" || fail "subdirectory: found file not printed: $RESOLVER_OUT"
 
 # ── Scenario 7 (#18): strict parsing stops, names layer, file and line ──
 strict() {   # strict <label> <project yaml> <expected text>
   run_resolver "" "$2"
-  if [ "$RESOLVER_RC" -eq 3 ] && printf '%s' "$RESOLVER_OUT" | grep -q 'error=profile_invalid layer=project file=.codex-pro/profile.yaml' \
-     && printf '%s' "$RESOLVER_OUT" | grep -qF -- "$3" && ! printf '%s' "$RESOLVER_OUT" | grep -q '^| model'; then
+  if [ "$RESOLVER_RC" -eq 3 ] && grep -q 'error=profile_invalid layer=project file=.codex-pro/profile.yaml' <<<"$RESOLVER_OUT" \
+     && grep -qF -- "$3" <<<"$RESOLVER_OUT" && ! grep -q '^| model' <<<"$RESOLVER_OUT"; then
     pass "strict: $1 is refused with file and line, and no table is printed"
   else
     fail "strict: $1 (rc=$RESOLVER_RC): $RESOLVER_OUT"
@@ -228,39 +236,40 @@ case "$RESOLVER_OUT" in
   *"layer=global file=~/.codex-pro/profile.yaml line=1"*) pass "strict: a bad global profile is named as the global layer" ;;
   *) fail "strict: a bad global profile is named as the global layer: $RESOLVER_OUT" ;;
 esac
-run_resolver "" $'\n# a comment\n\nmodel: fake-model-a\nfocus_default:\n'
-echo "$RESOLVER_OUT" | grep -qE '^\| model +\| fake-model-a +\| project +\|' \
+must_resolve "" $'\n# a comment\n\nmodel: fake-model-a\nfocus_default:\n'
+grep -qE '^\| model +\| fake-model-a +\| project +\|' <<<"$RESOLVER_OUT" \
   && pass "strict: blank lines, whole-line comments and an empty focus_default are accepted" \
   || fail "strict: valid file refused: $RESOLVER_OUT"
 
 # ── Scenario 8 (#35): auth is global-only and never switches by itself ──
-run_resolver $'auth: api-key\napi_key_helper: print-my-key --quiet\n' ""
-echo "$RESOLVER_OUT" | grep -qE '^\| auth +\| api-key +\| global +\|' \
+must_resolve $'auth: api-key\napi_key_helper: print-my-key --quiet\n' ""
+grep -qE '^\| auth +\| api-key +\| global +\|' <<<"$RESOLVER_OUT" \
   && pass "auth: api-key in the global profile is the route" || fail "auth: global route wrong: $RESOLVER_OUT"
-run_resolver "" $'auth: api-key\n'
-echo "$RESOLVER_OUT" | grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' \
+must_resolve "" $'auth: api-key\n'
+grep -qE '^\| auth +\| chatgpt +\| \(default\) +\|' <<<"$RESOLVER_OUT" \
   && pass "auth: a project profile cannot select the route" || fail "auth: project route was used: $RESOLVER_OUT"
-echo "$RESOLVER_OUT" | grep -q '^Notice: `auth` in the project profile' \
+grep -q '^Notice: `auth` in the project profile' <<<"$RESOLVER_OUT" \
   && pass "auth: the ignored project setting is said in one line" || fail "auth: no notice: $RESOLVER_OUT"
 th=$(mktemp -d); tp=$(mktemp -d)
-env_out=$(cd "$tp" && HOME="$th" OPENAI_API_KEY=made-up-key-value CODEX_API_KEY=made-up-key-value python3 "$RESOLVER_PY" --format json 2>&1)
+env_rc=0
+env_out=$(cd "$tp" && HOME="$th" OPENAI_API_KEY=made-up-key-value CODEX_API_KEY=made-up-key-value python3 "$RESOLVER_PY" --format json 2>&1) || env_rc=$?
 rm -rf "$th" "$tp"
-case "$env_out" in
+case "$env_rc $env_out" in
   *made-up-key-value*) fail "auth: an exported key is never printed" ;;
-  *'"auth": "chatgpt"'*) pass "auth: an exported key neither selects the route nor is printed" ;;
-  *) fail "auth: unexpected output with an exported key: $env_out" ;;
+  "0 "*'"auth": "chatgpt"'*) pass "auth: an exported key neither selects the route nor is printed" ;;
+  *) fail "auth: unexpected output with an exported key: exit $env_rc, $env_out" ;;
 esac
 
 # ── Scenario 9: outside a repository only the working directory is looked at ──
 th=$(mktemp -d); tp=$(mktemp -d); mkdir -p "$tp/.codex-pro" "$tp/child"
 printf 'model: fake-model-a\n' > "$tp/.codex-pro/profile.yaml"
-out=$(cd "$tp/child" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1 | head -1)
+out=$(cd "$tp/child" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1) && out=$(head -1 <<<"$out") || out="the resolver failed: $out"
 rm -rf "$th" "$tp"
 assert_eq "gpt-5.6-sol" "$out" "outside a repository a profile in a parent directory is not taken"
 
 # ── Scenario 10: the home directory as working directory is one layer, the global one ──
 th=$(mktemp -d); mkdir -p "$th/.codex-pro"; printf 'model: fake-model-a\n' > "$th/.codex-pro/profile.yaml"
-out=$(cd "$th" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1 | sed -n 6p)
+out=$(cd "$th" && HOME="$th" python3 "$RESOLVER_PY" --format lines 2>&1) && out=$(sed -n 6p <<<"$out") || out="the resolver failed: $out"
 rm -rf "$th"
 assert_eq "global" "$out" "the global profile is not counted a second time as the project layer"
 

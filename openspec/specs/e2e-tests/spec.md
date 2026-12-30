@@ -105,7 +105,7 @@ After the Claude session completes (exit 0 or otherwise), the script SHALL verif
 
 - **WHEN** the script completes Claude invocation
 - **THEN** the script SHALL check for `<fixture>/.codex-pro/<skill>-*.md` (glob with skill name prefix)
-- **AND** if the file does not exist, the script SHALL exit code 5
+- **AND** if the file does not exist or cannot be read, the script SHALL exit code 5
 
 #### Scenario: Mixed scenario verifies required H2 headings
 
@@ -152,10 +152,30 @@ After the Claude session completes (exit 0 or otherwise), the script SHALL verif
 - **THEN** each of the 4 mandatory H2 sections (`## Assumptions Challenged`, `## Failure Modes`, `## Alternative Approaches`, `## Trade-off Counterarguments`) MUST be present
 - **AND** each section body MUST contain at least 200 substantive characters (whitespace-stripped)
 
+
+<!-- @trace
+source: idd-31-pipefail-safe-grep
+updated: 2026-12-25
+code:
+  - CHANGELOG.md
+  - tests/adversarial-review.sh
+  - tests/cancel.sh
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/config.sh
+  - tests/e2e.sh
+  - tests/lib/e2e-claude-print.sh
+  - tests/lib/pipe_grep.py
+  - tests/result.sh
+  - tests/review.sh
+  - tests/static.sh
+  - tests/verified.sh
+-->
+
 ---
 ### Requirement: e2e is opt-in and excluded from default tests/run.sh
 
-The `tests/run.sh` aggregate test runner MUST NOT dispatch `tests/e2e.sh` automatically. The `tests/run.sh` header comment SHALL note Layer 3 e2e is opt-in via `bash tests/e2e.sh --skill <name> --scenario <name>`. The `tests/e2e-checklist.md` Layer 3 manual checklist SHALL include the explicit script invocation, quota budget estimate (~10 codex-call + ~500k Claude API tokens for the full 10-combination matrix), expected time budget (10-30 minutes), and rate-limit recovery procedure. The `CLAUDE.md` Tests section SHALL include Layer 3 row noting opt-in nature; the `README.md` Tests section SHALL also note Layer 3 as a release gate (not commit gate).
+The `tests/run.sh` aggregate test runner MUST NOT dispatch `tests/e2e.sh` automatically. The static layer SHALL start it only with a stand-in for `claude`, which sends no request, to check what it does with the result file. The `tests/run.sh` header comment SHALL note Layer 3 e2e is opt-in via `bash tests/e2e.sh --skill <name> --scenario <name>`. The `tests/e2e-checklist.md` Layer 3 manual checklist SHALL include the explicit script invocation, quota budget estimate (~10 codex-call + ~500k Claude API tokens for the full 10-combination matrix), expected time budget (10-30 minutes), and rate-limit recovery procedure. The `CLAUDE.md` Tests section SHALL include Layer 3 row noting opt-in nature; the `README.md` Tests section SHALL also note Layer 3 as a release gate (not commit gate).
 
 #### Scenario: tests/run.sh does not invoke e2e.sh
 
@@ -187,4 +207,23 @@ code:
   - README.md
   - tests/lib/e2e-claude-print.sh
   - tests/run.sh
+-->
+
+<!-- @trace
+source: idd-31-pipefail-safe-grep
+updated: 2026-12-25
+code:
+  - CHANGELOG.md
+  - tests/adversarial-review.sh
+  - tests/cancel.sh
+  - tests/codex-plugin.sh
+  - tests/codex-skills-parity.sh
+  - tests/config.sh
+  - tests/e2e.sh
+  - tests/lib/e2e-claude-print.sh
+  - tests/lib/pipe_grep.py
+  - tests/result.sh
+  - tests/review.sh
+  - tests/static.sh
+  - tests/verified.sh
 -->

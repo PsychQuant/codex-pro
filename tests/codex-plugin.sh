@@ -609,8 +609,8 @@ if [ "$checker_source_exit" -ne 0 ] || [ -z "$checker_source" ]; then
 else
   pass "embedded native plugin checker source is extractable"
 
-  if printf '%s\n' "$checker_source" | grep -Fq ' | None' \
-    && ! printf '%s\n' "$checker_source" | grep -Fxq 'from __future__ import annotations'; then
+  if grep -Fq ' | None' <<<"$checker_source" \
+    && ! grep -Fxq 'from __future__ import annotations' <<<"$checker_source"; then
     fail "embedded native plugin checker defers PEP 604 annotations for Python 3.9"
   else
     pass "embedded native plugin checker defers PEP 604 annotations for Python 3.9"

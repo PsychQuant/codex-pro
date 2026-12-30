@@ -265,7 +265,7 @@ json.dump(spec, open(sys.argv[1], "w"))
 PY
   local out rc=0
   out=$( cd "$CASE/cwd" && python3 "$HARNESS" start --spec "$CASE/spec.json" 2>&1 ) || rc=$?
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '"error": "target_invalid"' && [ ! -e "$CASE/cwd/.codex-pro" ]; then
+  if [ "$rc" -eq 1 ] && grep -q '"error": "target_invalid"' <<<"$out" && [ ! -e "$CASE/cwd/.codex-pro" ]; then
     pass "spec refused before anything starts: $1"
   else
     fail "spec refused before anything starts: $1 (rc=$rc): $out"

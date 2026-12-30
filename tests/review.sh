@@ -282,6 +282,7 @@ done
 
 # Equivalent of SKILL.md Step 1 collection logic, isolated for test.
 # Mirrors the contract in plugins/codex-pro/skills/codex-review/SKILL.md.
+# The skill pipes into `grep -q`, which is safe there because its blocks do not set pipefail; this script does (#31).
 collect_review_target() {
   # Outputs target body to stdout, error class to file specified by ERROR_FILE
   local per_file_cap=$((64 * 1024))
@@ -294,7 +295,7 @@ collect_review_target() {
   local diff_rc=$?
   local target_marker="diff"
   local diff_body=""
-  if [ $diff_rc -eq 128 ] && echo "$diff_out" | grep -qE "unknown revision|ambiguous argument 'HEAD'"; then
+  if [ $diff_rc -eq 128 ] && grep -qE "unknown revision|ambiguous argument 'HEAD'" <<<"$diff_out"; then
     target_marker="diff (pre-first-commit)"
     diff_body=$( { git diff --cached 2>/dev/null; git diff 2>/dev/null; } )
   else
@@ -318,8 +319,8 @@ collect_review_target() {
   while IFS= read -r f; do
     [ -z "$f" ] && continue
     [ ! -f "$f" ] && continue
-    local binary=0
-    if git check-attr binary "$f" 2>/dev/null | grep -q 'binary: set'; then
+    local binary=0 attr
+    if attr=$(git check-attr binary "$f" 2>/dev/null) && grep -q 'binary: set' <<<"$attr"; then
       binary=1
     elif python3 -c "import sys; sys.exit(0 if b'\x00' in open(sys.argv[1],'rb').read(8192) else 1)" "$f" 2>/dev/null; then
       binary=1
@@ -413,17 +414,17 @@ if [ "$RC" -eq 0 ]; then
 else
   fail "behavioral mixed: collect exit non-zero (rc=$RC)"
 fi
-if echo "$OUT" | grep -q '+modified line'; then
+if grep -q '+modified line' <<<"$OUT"; then
   pass "behavioral mixed: tracked diff present in target body"
 else
   fail "behavioral mixed: tracked diff missing"
 fi
-if echo "$OUT" | grep -qE '### Untracked file: \.?/?untracked_normal\.txt'; then
+if grep -qE '### Untracked file: \.?/?untracked_normal\.txt' <<<"$OUT"; then
   pass "behavioral mixed: untracked file path heading present"
 else
   fail "behavioral mixed: untracked path heading missing"
 fi
-if echo "$OUT" | grep -q 'fresh content'; then
+if grep -q 'fresh content' <<<"$OUT"; then
   pass "behavioral mixed: untracked file content injected"
 else
   fail "behavioral mixed: untracked content missing"
@@ -437,18 +438,18 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "behavioral binary: collect exit 0" || fail "behavioral binary: exit non-zero"
-if echo "$OUT" | grep -q '### Untracked binaries omitted'; then
+if grep -q '### Untracked binaries omitted' <<<"$OUT"; then
   pass "behavioral binary: 'Untracked binaries omitted' section present"
 else
   fail "behavioral binary: omit section missing"
 fi
-if echo "$OUT" | grep -q 'untracked_image.png'; then
+if grep -q 'untracked_image.png' <<<"$OUT"; then
   pass "behavioral binary: png path listed"
 else
   fail "behavioral binary: png path missing"
 fi
 # Binary content (literal "binary data") must NOT appear in body
-if echo "$OUT" | grep -q 'binary data'; then
+if grep -q 'binary data' <<<"$OUT"; then
   fail "behavioral binary: binary content injected (should be path-only)"
 else
   pass "behavioral binary: content NOT injected (path-only)"
@@ -462,7 +463,7 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "behavioral oversize: collect exit 0" || fail "behavioral oversize: exit non-zero"
-if echo "$OUT" | grep -q 'truncated at 64KB of 100000 bytes'; then
+if grep -q 'truncated at 64KB of 100000 bytes' <<<"$OUT"; then
   pass "behavioral oversize: truncation marker with byte count present"
 else
   fail "behavioral oversize: truncation marker missing"
@@ -476,12 +477,12 @@ ERROR_FILE="$TMP/err"
 OUT=$(cd "$TMP" && collect_review_target)
 RC=$?
 [ "$RC" -eq 0 ] && pass "behavioral empty-repo: collect exit 0" || fail "behavioral empty-repo: exit non-zero (rc=$RC)"
-if echo "$OUT" | grep -q 'target=diff (pre-first-commit)'; then
+if grep -q 'target=diff (pre-first-commit)' <<<"$OUT"; then
   pass "behavioral empty-repo: target marker 'diff (pre-first-commit)' present"
 else
   fail "behavioral empty-repo: target marker missing"
 fi
-if echo "$OUT" | grep -q 'fresh untracked'; then
+if grep -q 'fresh untracked' <<<"$OUT"; then
   pass "behavioral empty-repo: untracked content collected via fallback path"
 else
   fail "behavioral empty-repo: untracked content missing in fallback"

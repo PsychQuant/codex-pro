@@ -145,6 +145,11 @@ Issue: [#13](https://github.com/PsychQuant/codex-pro/issues/13)
 - `allowed-tools` 在原生版只移除 Claude Code 專屬的項目；沒有查證 Codex 是否讀這個欄位。轉換後的文字沒有在 Codex 裡實際執行過。
 - 測試：`tests/codex-skills-parity.sh` 對六種殘留各加一行到來源副本，確認產生器停下並指出類別。
 
+Issue: [#31](https://github.com/PsychQuant/codex-pro/issues/31)
+
+- `tests/` 底下的檢查不再把內容 pipe 給安靜的 `grep`（`grep -q` 一類）。這些腳本開著 `pipefail`，而 `grep -q` 在第一個符合處就結束，還在寫的那一端收到 SIGPIPE，整條 pipeline 因此失敗，儘管內容符合。要求「有」的檢查會無故失敗，要求「沒有」的檢查會在禁止的字出現時照樣通過。11 個檔案的 69 處都改成 here-string（`grep -q PATTERN <<<"$X"`），`pipefail` 保留。其中三處接在指令後面，現在先把輸出存成變數，指令失敗時條件照樣不成立，和原本的 pipe 相同。`tests/config.sh` 也看設定解析器的結束碼，`tests/cancel.sh` 看取出說明文字的程式的結束碼。`tests/e2e.sh` 的四處先確認結果檔的內容不是空的，結果檔讀不到時以 5 結束；`tests/static.sh` 以 `claude` 的替身核對這些結束碼，不送出請求。
+- `tests/static.sh` 以 `tests/lib/pipe_grep.py` 掃描 `tests/` 的每一支 `*.sh`，指出每一處這種 pipe 的檔案與行號。真的需要的那一行，行尾要寫 `# pipe-grep: allowed (<reason>)`。它是防護，不是 shell parser：`openspec/specs/tests` 的表列出一定抓得到與一定不誤報的寫法，測試直接讀那張表逐列驗證；表以外的寫法不保證，已知的列在 issue #43。符號連結、不是 UTF-8、或讀到檔尾時引號或 here-document 還沒結束的腳本會讓測試失敗，不略過。
+
 Issue: [#21](https://github.com/PsychQuant/codex-pro/issues/21)
 
 - **新 skill `/codex-pro:codex-verified`（`$codex-verified`）：verified delegation**。把有客觀檢查的工作（證明、測試、build）連同 check 指令與 pass token 交給 Codex，在工作目錄的副本裡用 `codex exec -s workspace-write` 執行，Codex 自己反覆跑 check。結束後 harness（`scripts/verified.py`）不看 Codex 的回覆，用原始檔加上 spec 允許修改的部分重建一個驗證目錄，自己再跑一次 check；exit 0 而且印出一行等於 pass token 才接受。使用者的目錄不會被改；Codex 改掉 check 腳本、改掉可編輯區段以外的內容、或新增檔案，都進不了驗證目錄。

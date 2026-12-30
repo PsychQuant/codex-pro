@@ -25,7 +25,7 @@
 #   2  — usage error (bad flag / missing arg)
 #   3  — environment error (claude CLI missing, plugin path missing)
 #   4  — Anthropic API rate-limited after 3 retries
-#   5  — result file missing after Claude session completed
+#   5  — result file missing or unreadable after Claude session completed
 #   6  — result file structural / behavioral verification failed
 
 set -uo pipefail
@@ -99,7 +99,7 @@ esac
 echo "── e2e: skill=$SKILL scenario=$SCENARIO ──"
 
 # ── Fixture setup ────────────────────────────────────────────────
-FIXTURE=$(mktemp -d)
+FIXTURE=$(mktemp -d) || { echo "ERROR: no temporary directory for the fixture" >&2; exit 3; }
 trap 'rm -rf "$FIXTURE"' EXIT
 
 case "$SCENARIO" in
@@ -136,12 +136,13 @@ fi
 echo "  result file: $result_file"
 
 # ── Verification ─────────────────────────────────────────────────
-RESULT_BODY=$(cat "$result_file")
+RESULT_BODY=$(cat "$result_file") || { echo "FAIL: $result_file cannot be read" >&2; exit 5; }
 FAIL_COUNT_BEFORE=$FAIL_COUNT
 
+# An empty body holds nothing: a here-string would give grep one empty line, which some patterns match.
 verify_substring() {
   local needle="$1" msg="$2"
-  if printf '%s' "$RESULT_BODY" | grep -q -- "$needle"; then
+  if [ -n "$RESULT_BODY" ] && grep -q -- "$needle" <<<"$RESULT_BODY"; then
     pass "$msg"
   else
     fail "$msg (missing substring: '$needle')"
@@ -156,7 +157,7 @@ verify_substring() {
 # run). Helper retained for future best-effort (non-heading) substrings.
 verify_substring_warn() {
   local needle="$1" msg="$2"
-  if printf '%s' "$RESULT_BODY" | grep -q -- "$needle"; then
+  if [ -n "$RESULT_BODY" ] && grep -q -- "$needle" <<<"$RESULT_BODY"; then
     pass "$msg"
   else
     printf '  ⚠ %s (best-effort, Codex output non-deterministic; not a failure)\n' "$msg (missing substring: '$needle')" >&2
@@ -165,7 +166,7 @@ verify_substring_warn() {
 
 verify_not_substring() {
   local needle="$1" msg="$2"
-  if printf '%s' "$RESULT_BODY" | grep -q -- "$needle"; then
+  if [ -n "$RESULT_BODY" ] && grep -q -- "$needle" <<<"$RESULT_BODY"; then
     fail "$msg (unexpected substring found: '$needle')"
   else
     pass "$msg"
@@ -221,7 +222,7 @@ case "$SCENARIO" in
     verify_substring 'effort: high' "$SKILL/with-profile: project profile effort=high reflected in frontmatter"
     # profile_source must be non-default (project, or mixed if a real global
     # profile also exists on the test machine).
-    if printf '%s' "$RESULT_BODY" | grep -qE 'profile_source: (project|mixed)'; then
+    if [ -n "$RESULT_BODY" ] && grep -qE 'profile_source: (project|mixed)' <<<"$RESULT_BODY"; then
       pass "$SKILL/with-profile: profile_source is project|mixed (profile was resolved)"
     else
       fail "$SKILL/with-profile: profile_source not project|mixed (profile not resolved?)"
