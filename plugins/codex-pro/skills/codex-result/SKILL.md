@@ -76,7 +76,7 @@ case "$SELECT_MODE" in
   latest_all)
     # --latest no arg: 跨 prefix 用 filename 內 ISO8601 portion 排序、不是 lexical of full filename
     # （prefix `adversarial-review-` < `rescue-` < `review-` 會讓 review 永遠勝出、不反映時序）
-    TARGET=$(ls .codex-pro/*.md 2>/dev/null | python3 -c "
+    TARGET=$(ls .codex-pro/*.md 2>/dev/null | python3 -I -B -X utf8 -c "
 import sys, re
 files = sys.stdin.read().splitlines()
 def key(p):

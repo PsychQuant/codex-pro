@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Issue: [#70](https://github.com/PsychQuant/codex-pro/issues/70)
+
+- 執行設定解析器、圖片驗證及自動驗收腳本時，Python 不再從 `PYTHONPATH` 載入專案的同名模組。背景驗收程序也沿用這項隔離，使用者指定的檢查指令仍保留原有環境。
+
+Issues: [#55](https://github.com/PsychQuant/codex-pro/issues/55), [#69](https://github.com/PsychQuant/codex-pro/issues/69)
+
+- 專案裡即使有 `re.py` 或 `json.py`，`codex-result --latest` 仍能選到最新檔案，`codex-visual-xval` 的 Step 4.1 也能正確寫出設定。兩者的內嵌 Python 都不會再載入目前目錄的模組或留下 `__pycache__`。
+- 靜態測試會逐一檢查來源套件的 `SKILL.md` 和 `references/*.md`。內嵌 Python 缺少 `-I -B` 時會指出檔名、行號與指令。
+
 Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
 
 - `codex-setup` 的 Check 3（plugin manifest 自我檢查）改用 `plugin_root="${CLAUDE_PLUGIN_ROOT}"`。此前寫成帶預設值的 `${CLAUDE_PLUGIN_ROOT:-$(pwd)}`，Claude Code 載入 skill 時只替換一字不差的 `${CLAUDE_PLUGIN_ROOT}`，帶預設值的寫法原樣留下，執行時又沒有這個變數，所以檢查讀的是目前工作目錄：一般專案裡回報 `not_found`，在別的 plugin 的 repo 裡則回報那個 plugin。Codex 版本本來就不含這項檢查，產生的副本不變。

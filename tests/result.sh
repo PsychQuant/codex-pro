@@ -127,6 +127,10 @@ fi
 # Behavioral runtime section (D5: mktemp + fake .codex-pro/ fixture)
 # ══════════════════════════════════════════════════════════════════
 
+# Use the actual selection code, including its interpreter flags (#55).
+selection=$(python3 -I -B "$SCRIPT_DIR/lib/md_fences.py" block "$RESULT_SKILL" \
+  '## Step 2: Selection logic — filename lexical order' bash 1) || exit 1
+
 run_result() {
   local pos_file="" latest_flag="" latest_skill=""
   while [ $# -gt 0 ]; do
@@ -156,23 +160,15 @@ run_result() {
     echo "Error: .codex-pro/ not yet created — run /codex-pro:codex-review, /codex-pro:codex-rescue, or /codex-pro:codex-adversarial-review first." >&2
     return 2
   fi
-  local target=""
+  local target mode=latest_all
   if [ -n "$pos_file" ]; then
-    target=".codex-pro/$pos_file"
+    mode=positional
   elif [ -n "$latest_skill" ]; then
-    target=$(find .codex-pro -maxdepth 1 -name "${latest_skill}-*.md" -type f 2>/dev/null | sort | tail -1)
-  else
-    # Cross-prefix latest — sort by ISO8601 timestamp portion of filename
-    target=$(find .codex-pro -maxdepth 1 -name '*.md' -type f 2>/dev/null | python3 -c "
-import sys, re
-files = sys.stdin.read().splitlines()
-def key(p):
-    m = re.search(r'(\d{8}T\d{6}Z?)', p)
-    return m.group(1) if m else ''
-files = [f for f in files if key(f)]
-print(sorted(files, key=key)[-1] if files else '')
-")
+    mode=latest_skill
   fi
+  target=$(SELECT_MODE="$mode" POSITIONAL_FILE="$pos_file" LATEST_SKILL="$latest_skill" \
+    bash -c "$selection"'
+printf "%s" "$TARGET"')
   if [ -z "$target" ] || [ ! -f "$target" ]; then
     if [ -n "$pos_file" ]; then
       echo "Error: File not found in .codex-pro/. Run /codex-pro:codex-status to list available files." >&2
@@ -265,6 +261,16 @@ if echo "$LATEST_ALL_OUT" | grep -q '# Adversarial Review' && [ "$LATEST_ALL_RC"
 else
   fail "behavioral: --latest (no arg) wrong (out='$LATEST_ALL_OUT')"
 fi
+
+# spectra-scenario: result / A project with its own re.py
+for module in re enum types functools; do
+  printf '%s\n' 'raise RuntimeError("project module loaded")' >"$TMP_POS/$module.py"
+done
+before=$(cd "$TMP_POS" && find . -print | sort)
+latest_shadowed=$(cd "$TMP_POS" && unset PYTHONDONTWRITEBYTECODE PYTHONPATH && run_result --latest 2>&1)
+assert_eq 0 "$?" "behavioral: the shipped --latest selection works alongside project modules"
+assert_eq "$LATEST_ALL_OUT" "$latest_shadowed" "behavioral: project modules cannot change the selected result"
+assert_eq "$before" "$(cd "$TMP_POS" && find . -print | sort)" "behavioral: no bytecode or other files appear"
 
 # ── (k) Mutex argument rejection ─────────────────────────────────
 MUTEX_OUT=$(cd "$TMP_POS" && run_result review-20260601T120000Z.md --latest 2>&1)

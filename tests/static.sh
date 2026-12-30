@@ -79,6 +79,36 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
   fi
 done
 
+# Inline Python must be isolated from the project that invokes a skill (#55, #69).
+# Include new skills and reference examples without maintaining a list of names.
+check_inline_python() {
+  find "$1" -type f \( -name SKILL.md -o -path '*/references/*.md' \) \
+    -exec python3 -I -B "$SCRIPT_DIR/lib/inline_python.py" {} +
+}
+if inline_out=$(check_inline_python "$REPO_ROOT/plugins/$PLUGIN_NAME" 2>&1); then
+  pass "inline Python in skills and reference examples uses -I -B"
+else
+  fail "inline Python requires -I -B before the program: $inline_out"
+fi
+
+inline_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-inline.XXXXXX") || exit 1
+mkdir -p "$inline_root/skills/extra skill" "$inline_root/references"
+skill_example="$inline_root/skills/extra skill/SKILL.md"
+ref_example="$inline_root/references/example.md"
+printf '%s\n' '```sh' 'python3 -I -B - "$RUN" <<PY' 'PY' '```' >"$skill_example"
+printf '%s\n' '```bash' 'python3 -I -B -c "import json"' '```' >"$ref_example"
+check_inline_python "$inline_root"
+assert_eq 0 "$?" "inline Python: both examples are accepted with both flags"
+sed 's/-I -B - /- -I -B /' "$skill_example" >"$inline_root/changed"
+mv "$inline_root/changed" "$skill_example"
+sed 's/-I -B //' "$ref_example" >"$inline_root/changed"
+mv "$inline_root/changed" "$ref_example"
+inline_out=$(check_inline_python "$inline_root" 2>&1); inline_status=$?
+assert_eq 1 "$inline_status" "inline Python: the same check rejects unsafe programs"
+assert_contains "$inline_out" "$skill_example:2: python3 - -I -B" "inline Python: flags after stdin are arguments"
+assert_contains "$inline_out" "$ref_example:2: python3 -c" "inline Python: missing flags in a reference are reported"
+rm -rf -- "$inline_root"
+
 # ── 3. bash -n on test scripts and batch template ───────────────
 for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh \
           "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"; do

@@ -109,7 +109,7 @@ PROFILE_ERROR=""
 PROFILE_DETAIL=""
 PROFILE_NOTICE=""
 PROFILE_STATUS=0
-PROFILE_RESOLVED=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format lines --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
+PROFILE_RESOLVED=$(python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py" --format lines --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
 if [ "$PROFILE_STATUS" -eq 0 ]; then
   {
     IFS= read -r MODEL; IFS= read -r EFFORT; IFS= read -r MAX_TIME; IFS= read -r FOCUS_DEFAULT

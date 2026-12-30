@@ -98,7 +98,7 @@ uv（SAM 環境安裝時）的快取與需要時安裝的受管理 Python、直�
 停在這裡。使用者確認可以送出之後，才記錄這次確認：
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" confirm-privacy --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" confirm-privacy --run "$RUN"
 ```
 
 `ask` 沒有這筆紀錄就不送任何請求（`target_invalid`）。提醒只寫在文件裡時，跳過提醒的 run 與沒跳過的
@@ -107,7 +107,7 @@ python3 "$SKILL_DIR/scripts/xval.py" confirm-privacy --run "$RUN"
 ## Step 3: 建立 run、Claude 作答、封存
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" init --run "$RUN" --vocab <vocab.json> --first-side <你的模型 ID> [--sequence] <image>...
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" init --run "$RUN" --vocab <vocab.json> --first-side <你的模型 ID> [--sequence] <image>...
 ```
 
 `--first-side` 寫你自己的模型 ID（例如 `claude-opus-5-5`；在原生 Codex 版裡執行時就是 Codex 宿主模型的名稱）。
@@ -126,7 +126,7 @@ Claude 依序用 Read 看 `$RUN/frames/f01.png`…，依詞彙表與 `references
 寫完立刻封存，之後不得再改：
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" seal --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" seal --run "$RUN"
 ```
 
 每一步寫下的紀錄都連同 SHA-256 登記在 `$RUN/ledger.json`（帳本）。之後的步驟讀到的紀錄若內容不同、被刪掉，
@@ -166,8 +166,8 @@ Bash 呼叫都是新的 shell，
 
 ```bash
 PROFILE_STATUS=0
-PROFILE_JSON=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
-PROFILE_STATUS="$PROFILE_STATUS" PROFILE_JSON="$PROFILE_JSON" python3 - "$RUN" <<'PY'
+PROFILE_JSON=$(python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort,max_time 2>&1) || PROFILE_STATUS=$?
+PROFILE_STATUS="$PROFILE_STATUS" PROFILE_JSON="$PROFILE_JSON" python3 -I -B -X utf8 - "$RUN" <<'PY'
 import json, os, re, sys
 status, text = os.environ["PROFILE_STATUS"], os.environ["PROFILE_JSON"]
 if status == "0":
@@ -196,7 +196,7 @@ PY
 只有沒有標記檔的舊式鏡像才用 PATH 上的 `codex-call`。run 目錄裡的檔不參與這個決定：
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
 ```
 
 `xval.py ask` 依序：這一輪已經送過就拒絕、放大輪已不採用就拒絕（兩者只記在 `errors.jsonl`，不取代 run 的錯誤）；
@@ -282,7 +282,7 @@ runtime preflight 失敗（`package_corruption`，或自帶 runtime 的檢查回
 ## Step 6: 比對
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" compare --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" compare --run "$RUN"
 ```
 
 先以帳本核對詞彙表、影格、run 的設定與兩邊的答案：Claude 的答案或封存在封存之後被改過，就停在 `target_invalid`，
@@ -301,7 +301,7 @@ SAM 排在放大輪之前：放大輪的請求失敗時，依 Step 5 會直接�
 而 SAM 本來就不依賴 Codex。
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" sam --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" sam --run "$RUN"
 ```
 
 - `not_applicable`：圖片不是同一支影片的連續影格（沒有 `--sequence`）。跳過。
@@ -313,7 +313,7 @@ python3 "$SKILL_DIR/scripts/xval.py" sam --run "$RUN"
 ## Step 8: 放大輪
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" crops --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" crops --run "$RUN"
 ```
 
 每個有範圍可看的分歧，從原解析度的複本（沒有的話就是第一輪的複本）裁出一張圖並縮放（最多 2 倍，長邊不超過
@@ -343,8 +343,8 @@ subagent、也不要替它修格式：你知道原答，看到不同的答案而
 都會被拒絕、不送出任何東西，這不是 run 的錯誤，結果檔會註明放大輪未採用。
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" seal --run "$RUN" --zoom
-python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round zoom
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" seal --run "$RUN" --zoom
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round zoom
 ```
 
 `seal --zoom` 用與 Codex 回覆相同的規則檢查答案（不合格就 `target_invalid`）。
@@ -362,8 +362,8 @@ python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round zoom
 ## Step 9: 裁決與結果檔
 
 ```bash
-python3 "$SKILL_DIR/scripts/xval.py" adjudicate --run "$RUN"
-python3 "$SKILL_DIR/scripts/xval.py" result --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" adjudicate --run "$RUN"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" result --run "$RUN"
 ```
 
 run 停在 Step 5 時也要跑這兩步：沒有比對結果時 `adjudicate` 照樣正常結束，`result` 讀 `$RUN/error.json`

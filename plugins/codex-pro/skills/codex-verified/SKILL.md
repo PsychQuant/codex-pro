@@ -69,7 +69,7 @@ allowed-tools:
 用共用的 profile 解析器取得預設值（#18）：
 
 ```bash
-python3 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort
+python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py" --format json --relevant model,effort
 ```
 
 exit status 不是 0 就停下，把那一行 `error=profile_invalid …` 告訴使用者（結果類別 `target_invalid`，不啟動任何東西）。
@@ -99,7 +99,7 @@ profile 的 `auth` 也不適用：`codex exec` 用 Codex CLI 自己的登入狀�
 啟動（一個前景 Bash 呼叫，幾秒內返回）：
 
 ```bash
-python3 "$SKILL_DIR/scripts/verified.py" start --spec "<spec.json>"
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/verified.py" start --spec "<spec.json>"
 ```
 
 成功時印出一行 JSON：`{"run": ".codex-pro/verified-run-…", "result": ".codex-pro/verified-….md", "timeout": N}`。
@@ -110,7 +110,7 @@ python3 "$SKILL_DIR/scripts/verified.py" start --spec "<spec.json>"
 每次一個前景 Bash 呼叫，把 Step 3 印出的 `run` 原樣代入：
 
 ```bash
-python3 "$SKILL_DIR/scripts/verified.py" poll --run "<run>" --wait 100
+python3 -I -B -X utf8 "$SKILL_DIR/scripts/verified.py" poll --run "<run>" --wait 100
 printf 'poll_status=%s\n' "$?"
 ```
 
@@ -123,7 +123,7 @@ printf 'poll_status=%s\n' "$?"
 | `FAILED <class> <result file>` | 2 | Codex 沒有正常結束（類別見下表）：不接受 |
 
 輪詢次數上限是 `(timeout + check_timeout + 60) / 100` 無條件進位再加 2；超過就執行一次
-`python3 "$SKILL_DIR/scripts/verified.py" abort --run "<run>"`，再輪詢一次取得結局。使用者要求中止時也用 `abort`。
+`python3 -I -B -X utf8 "$SKILL_DIR/scripts/verified.py" abort --run "<run>"`，再輪詢一次取得結局。使用者要求中止時也用 `abort`。
 
 **嚴禁**把 start 或 poll 丟到背景後結束回合；result file 寫出之前本 task 未完成。harness 結束了某一次 poll 呼叫時，
 run 不受影響，再 poll 一次即可，不要重新 start。

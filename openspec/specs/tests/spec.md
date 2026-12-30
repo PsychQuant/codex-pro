@@ -6,6 +6,16 @@ The tests capability provides automated verification of codex-pro's structural c
 
 ## Requirements
 
+### Requirement: Shipped inline Python is isolated
+
+The static layer SHALL use `tests/lib/inline_python.py` for every `SKILL.md` and `references/*.md` under `plugins/codex-pro/`. Calls that read Python code from standard input or the command line SHALL specify both `-I` and `-B` before the program.
+
+#### Scenario: Missing or misplaced interpreter flags
+
+- **WHEN** a reference invokes inline Python without the flags, or a new skill passes them after the stdin marker
+- **THEN** the static check fails and identifies the path, line and command of each offending call
+
+---
 ### Requirement: Test runner entry point
 
 The plugin SHALL provide an executable Bash test runner at `tests/run.sh` that, when executed from the codex-pro repository root, runs all automated layers (static and behavioral) sequentially and reports an aggregate pass/fail summary. The runner MUST exit with code 0 when every assertion passes and a non-zero code when any assertion fails. The runner MUST NOT require external dependencies beyond `bash`, `python3`, and standard POSIX utilities.

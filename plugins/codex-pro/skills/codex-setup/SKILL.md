@@ -210,7 +210,7 @@ profile 的 `auth: api-key` 或 producer 的 `--auth api-key` 明確選擇）。
 
 ```bash
 ROUTE_STATUS=0
-ROUTE_LINES=$(python3 "$SKILL_DIR/../../references/resolve_profile.py" --format lines 2>&1) || ROUTE_STATUS=$?
+ROUTE_LINES=$(python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py" --format lines 2>&1) || ROUTE_STATUS=$?
 if [ "$ROUTE_STATUS" -eq 0 ]; then
   printf 'route=%s\n' "$(printf '%s\n' "$ROUTE_LINES" | sed -n 5p)"
 else

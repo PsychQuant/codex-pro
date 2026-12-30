@@ -6,6 +6,16 @@ TBD - created by archiving change 'config-profile-mechanism'. Update Purpose aft
 
 ## Requirements
 
+### Requirement: Profile consumers isolate the resolver
+
+Calls to the bundled `resolve_profile.py` in skills and reference examples SHALL start Python with `-I -B -X utf8`.
+
+#### Scenario: A project on PYTHONPATH defines a standard module
+
+- **WHEN** a valid profile is resolved from a project on `PYTHONPATH` containing its own `json.py`
+- **THEN** the result matches the clean project and no project module is loaded or cached
+
+---
 ### Requirement: Config skill registration with zero-argument display
 
 The plugin SHALL expose a `/codex-pro:codex-config` skill registered at `plugins/codex-pro/skills/codex-config/SKILL.md` with a YAML frontmatter declaring `name: codex-config`, a descriptive `description` block whose trigger keywords are codex-qualified — `codex profile` / `codex config` / `show resolved profile` / `which model` — and MUST NOT list the bare standalone terms `設定`, `配置`, `settings`, or `config` as trigger keywords (these generic terms caused the collision with the system `/config` command that this change resolves). The `allowed-tools` list MUST contain at least `Bash` (for filesystem scan + python3 parse) and `Read` (for profile YAML inspection). The skill SHALL accept zero arguments. Any argument SHALL be silently ignored (the script still proceeds to display the profile — argument has no effect on output).
