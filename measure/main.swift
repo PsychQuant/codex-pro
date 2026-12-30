@@ -12,6 +12,26 @@ if argv.count == 3, argv[1] == "--worker" {
     }
     exit(0)
 }
+// Can this process read and write in the project? Used on a real Mac, where Documents and Desktop are protected.
+func place(_ who: String) -> String {
+    let read: String
+    do { read = try String(contentsOfFile: "hello.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "hello" ? "yes" : "NO (other text)" }
+    catch { read = "NO (\((error as NSError).code))" }
+    var write = "yes"
+    do { try who.write(toFile: "written-by-\(who).txt", atomically: false, encoding: .utf8) }
+    catch { write = "NO (\((error as NSError).code))" }
+    return "\(who) read=\(read) write=\(write)\n"
+}
+func log(_ line: String) {
+    guard let path = ProcessInfo.processInfo.environment["MEASURE_LOG"], let out = fopen(path, "a") else { return }
+    fputs(line, out)
+    fclose(out)
+}
+if argv.count == 2, argv[1] == "--late" {   // a worker that uses the project after the server is gone
+    for _ in 0..<240 where getppid() != 1 { usleep(250_000) }
+    log(place("worker"))
+    exit(0)
+}
 if argv.count == 2, argv[1] == "--never" {
     var auth = (try? loadAuthRaw()) ?? [:]
     try? refreshIfNeeded(&auth)
@@ -20,7 +40,7 @@ if argv.count == 2, argv[1] == "--never" {
     exit(0)
 }
 
-func startWorker(_ beat: String) -> Int32 {
+func startWorker(_ words: [String]) -> Int32 {
     var attr: posix_spawnattr_t? = nil
     posix_spawnattr_init(&attr)
     posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
@@ -31,7 +51,7 @@ func startWorker(_ beat: String) -> Int32 {
     posix_spawn_file_actions_addopen(&files, 2, "/dev/null", O_WRONLY, 0)
     var pid: pid_t = 0
     let me = Bundle.main.executablePath ?? argv[0]
-    let args: [UnsafeMutablePointer<CChar>?] = [strdup(me), strdup("--worker"), strdup(beat), nil]
+    let args: [UnsafeMutablePointer<CChar>?] = ([me] + words).map { strdup($0) } + [nil]
     let rc = posix_spawn(&pid, me, &files, &attr, args, environ)
     return rc == 0 ? pid : -rc
 }
@@ -45,13 +65,17 @@ while let line = readLine() {
           let method = message["method"] as? String, let id = message["id"] else { continue }
     switch method {
     case "initialize":
+        if ProcessInfo.processInfo.environment["MEASURE_LOG"] != nil {
+            log(place("server"))
+            _ = startWorker(["--late"])
+        }
         reply(id, ["protocolVersion": "2025-11-25", "capabilities": ["tools": [String: Any]()],
                    "serverInfo": ["name": "measure", "version": "0"]])
     case "tools/list":
         reply(id, ["tools": [["name": "start", "description": "start a worker", "inputSchema": ["type": "object"]]]])
     case "tools/call":
         let arguments = (message["params"] as? [String: Any])?["arguments"] as? [String: Any]
-        let pid = startWorker(arguments?["beat"] as? String ?? "/tmp/beat")
+        let pid = startWorker(["--worker", arguments?["beat"] as? String ?? "/tmp/beat"])
         reply(id, ["content": [["type": "text", "text": "\(pid)"]]])
     default:
         reply(id, [:])

@@ -21,3 +21,12 @@ jobs:
         run: |
           set -o pipefail
           python3 measure/measure.py plugins/codex-pro/runtime/codex-call | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: try the script for a real Mac, with a stand-in for claude
+        run: |
+          set -o pipefail
+          echo "n (stand-in)" > "$RUNNER_TEMP/answers"
+          mkdir -p "$HOME/Documents" "$HOME/Desktop"
+          MEASURE_CLAUDE="$PWD/measure/stand-in-claude.py" MEASURE_TTY="$RUNNER_TEMP/answers" bash measure/on-your-mac.sh | tee "$RUNNER_TEMP/out"
+          sed -n '/^### codex-pro/,$p' "$RUNNER_TEMP/out" | sed '1,/^Done/d' >> "$GITHUB_STEP_SUMMARY"
+          test "$(grep -c '| read=yes write=yes | read=yes write=yes | yes |' "$RUNNER_TEMP/out")" = 12
+          for d in "$HOME" "$HOME/Documents" "$HOME/Desktop"; do test ! -e "$d/codex-pro-measure"; done
