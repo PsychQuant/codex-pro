@@ -30,11 +30,12 @@ ESTIMATE="約 1 GB：模型權重 model.safetensors 898 MB（856 MiB，2026-10-0
 check() {
   if [ -x "$ENV_DIR/bin/python" ] \
       && "$ENV_DIR/bin/python" -I -c "
+import os
 import numpy, PIL, torch, torchvision
 from huggingface_hub import try_to_load_from_cache
 from transformers import Sam2VideoModel, Sam2VideoProcessor
-Sam2VideoProcessor.from_pretrained('$MODEL_ID', revision='$MODEL_REVISION', local_files_only=True)
-assert isinstance(try_to_load_from_cache('$MODEL_ID', 'model.safetensors', revision='$MODEL_REVISION'), str)
+weights = try_to_load_from_cache('$MODEL_ID', 'model.safetensors', revision='$MODEL_REVISION')
+Sam2VideoProcessor.from_pretrained(os.path.dirname(weights), local_files_only=True)   # by its path, as in sam_track.py
 " >/dev/null 2>&1; then
     echo "installed path=$ENV_DIR"
     return 0

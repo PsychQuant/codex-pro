@@ -425,6 +425,55 @@ assert_eq "4" "$RUN_STATUS" "track without the SAM environment exits 4"
 assert_contains "$RUN_OUT" '"sam_status": "not_installed"' "track without the SAM environment reports not_installed"
 assert_no_file "$WORK/track.json" "track without the SAM environment writes no tracking output"
 
+# from_pretrained reads the name of a model as a folder first, and the skill runs in the user's project, which can hold a
+# folder of that name. The libraries are stand-ins that report what they are asked to load.
+# spectra-scenario: visual-xval / The project holds a folder with the name of the model
+mkdir -p "$WORK/sammods" "$WORK/named project/facebook/sam2.1-hiera-large"
+printf 'array = lambda image: image\n' > "$WORK/sammods/numpy.py"
+printf 'class backends:\n    class mps:\n        is_available = staticmethod(lambda: False)\n' > "$WORK/sammods/torch.py"
+mkdir -p "$WORK/sammods/PIL"
+cat > "$WORK/sammods/PIL/__init__.py" <<'PY'
+class Image:
+    shape = (2, 2, 3)
+    open = staticmethod(lambda path: Image())
+    def convert(self, mode): return self
+PY
+cat > "$WORK/sammods/huggingface_hub.py" <<'PY'
+import os
+def try_to_load_from_cache(repo, name, revision=None):
+    print("asked for", repo, name, revision)
+    path = os.path.join(os.environ["FAKE_SNAPSHOT"], name)
+    return path if os.path.exists(path) else None
+PY
+cat > "$WORK/sammods/transformers.py" <<'PY'
+import sys
+class Sam2VideoModel:
+    @classmethod
+    def from_pretrained(cls, where, **options):
+        print("model from", where, options); return cls()
+    def to(self, device): return self
+class Sam2VideoProcessor:
+    @classmethod
+    def from_pretrained(cls, where, **options):
+        print("processor from", where, options); sys.exit(7)   # what follows needs the real libraries
+PY
+printf '["f01.png"]\n' > "$WORK/sam_frames.json"
+printf '{"class": "INST", "order": ["f01.png"], "anchors": []}\n' > "$WORK/sam_anchors.json"
+sam_load() {   # what track loads, from a project that holds a folder with the name of the model
+  RUN_STATUS=0
+  RUN_OUT=$(cd "$WORK/named project" && FAKE_SNAPSHOT="$WORK/snapshot" PYTHONPATH="$WORK/sammods" python3 -B "$SCRIPTS/sam_track.py" track \
+    --frames "$WORK/sam_frames.json" --anchors "$WORK/sam_anchors.json" --out "$WORK/track.json" 2>&1) || RUN_STATUS=$?
+}
+sam_load
+assert_eq "4" "$RUN_STATUS" "track without the downloaded model exits 4, whatever folder the project holds"
+assert_contains "$RUN_OUT" '"sam_status": "not_installed"' "and reports not_installed"
+mkdir -p "$WORK/snapshot" && : > "$WORK/snapshot/model.safetensors"
+sam_load
+assert_eq "7 asked for facebook/sam2.1-hiera-large model.safetensors 665f8e2ad61cf5f53d65644ff27c8ee525124610
+model from $WORK/snapshot {'local_files_only': True}
+processor from $WORK/snapshot {'local_files_only': True}" "$RUN_STATUS $RUN_OUT" \
+  "model and processor are loaded from the pinned download by its path, not by a name the project can take"
+
 # ── sam_track.py: tip geometry ignores a thread stuck to the instrument ──
 # Synthetic 200x120 frame: bright circular view on black; a 12-px-thick shaft enters
 # from the left edge of the circle and ends at x=110; a 1-px thread continues from the
@@ -560,6 +609,11 @@ case "$py_calls" in
 esac
 run_env --check
 assert_eq "0" "$RUN_STATUS" "--check after install exits 0"
+case "$(tail -n 20 "$WORK/py.log")" in
+  *"from_pretrained('"*) fail "--check loads the model by its path, not by a name the project can take" ;;
+  *"from_pretrained(os.path.dirname(weights)"*) pass "--check loads the model by its path, not by a name the project can take" ;;
+  *) fail "--check loads the model by its path, not by a name the project can take (no such call recorded)" ;;
+esac
 assert_contains "$RUN_OUT" "installed" "--check after install reports installed"
 
 # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another

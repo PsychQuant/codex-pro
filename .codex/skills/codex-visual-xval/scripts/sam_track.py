@@ -202,11 +202,19 @@ def track(frames_path: str, anchors_path: str, out_path: str) -> None:
     try:
         import numpy as np
         import torch
+        from huggingface_hub import try_to_load_from_cache
         from PIL import Image
         from transformers import Sam2VideoModel, Sam2VideoProcessor
     except ImportError as exc:
         print(json.dumps({"sam_status": "not_installed", "detail": str(exc)}))
         sys.exit(4)
+    # The downloaded copy, by its path: from_pretrained reads a name as a folder first, and the current directory, the
+    # user's project, can hold a folder of that name.
+    weights = try_to_load_from_cache(MODEL_ID, "model.safetensors", revision=MODEL_REVISION)
+    if not isinstance(weights, str):
+        print(json.dumps({"sam_status": "not_installed", "detail": "the pinned model is not in the environment"}))
+        sys.exit(4)
+    model_dir = os.path.dirname(weights)
     with open(frames_path, encoding="utf-8") as fh:
         frame_paths = json.load(fh)
     with open(anchors_path, encoding="utf-8") as fh:
@@ -217,8 +225,8 @@ def track(frames_path: str, anchors_path: str, out_path: str) -> None:
     height, width = next(iter(images.values())).shape[:2]
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     # Only files already on disk: installing is a separate step the user consented to.
-    model = Sam2VideoModel.from_pretrained(MODEL_ID, revision=MODEL_REVISION, local_files_only=True).to(device)
-    processor = Sam2VideoProcessor.from_pretrained(MODEL_ID, revision=MODEL_REVISION, local_files_only=True)
+    model = Sam2VideoModel.from_pretrained(model_dir, local_files_only=True).to(device)
+    processor = Sam2VideoProcessor.from_pretrained(model_dir, local_files_only=True)
 
     starts = [order.index(a["frame"]) for a in plan["anchors"]]
     results: dict[str, dict] = {}
