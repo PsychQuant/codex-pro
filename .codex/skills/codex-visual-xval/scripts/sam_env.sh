@@ -49,10 +49,13 @@ install() {
     echo "使用者同意後，執行：sam_env.sh install --yes"
     exit 3
   fi
-  # The first uv that an absolute entry of PATH names: a relative entry would name a program of the project, and nothing
-  # after the cd below.
+  # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
+  # package index or another Python. The current directory is the user's project, so uv starts in /, which has none above
+  # it. The settings of the user (~/.config/uv, UV_* variables) still apply. This comes before the first program that is
+  # looked up in PATH: until then a relative entry there names programs of the project.
+  cd / || exit 1
   local uv_bin
-  uv_bin=$(type -aP uv | grep -m1 '^/')
+  uv_bin=$(type -P uv)
   if [ -z "$uv_bin" ]; then
     echo "error=uv_missing remediation=install uv (https://docs.astral.sh/uv/)"
     exit 2
@@ -68,10 +71,6 @@ install() {
     fi
     rm -rf "$ENV_DIR"   # our own broken environment: rebuild it
   fi
-  # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
-  # package index or another Python. The current directory is the user's project, so uv starts in /, which has none above
-  # it. The settings of the user (~/.config/uv, UV_* variables) still apply.
-  cd / || exit 1
   echo "installing: $ESTIMATE"
   if "$uv_bin" venv --python "$PYTHON_VERSION" "$ENV_DIR" \
       && touch "$MARKER" \
