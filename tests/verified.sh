@@ -133,9 +133,12 @@ run_case() {
 
 # Run the shipped start command with a real detached supervisor and the
 # same offline stub. Each Python interpreter must ignore PYTHONPATH (#70).
+# spectra-scenario: verified / A project on PYTHONPATH shadows json
 new_case isolated
 mkdir -p "$CASE/project"
 printf '%s\n' 'raise RuntimeError("unexpected project import")' > "$CASE/project/json.py"
+{ printf '#!/bin/sh\necho "the check sees $PYTHONPATH"\n'; sed 1d "$CASE/src/check.sh"; } > "$CASE/check.new"
+cat "$CASE/check.new" > "$CASE/src/check.sh"
 start_command=$(python3 -I -B "$SCRIPT_DIR/lib/md_fences.py" block "$SKILL" '## Step 3: 寫 spec 並啟動' bash 1)
 start_command=${start_command//<spec.json>/..\/spec.json}
 started=$(cd "$CASE/cwd" && unset PYTHONDONTWRITEBYTECODE &&
@@ -144,6 +147,7 @@ assert_eq 0 "$?" "the verified start command ignores modules on PYTHONPATH"
 isolated_run=$(printf '%s' "$started" | python3 -I -B -c 'import json,sys; print(json.load(sys.stdin)["run"])' 2>/dev/null)
 isolated_out=$(cd "$CASE/cwd" && python3 -I -B "$HARNESS" poll --run "$isolated_run" --wait 10 2>&1)
 assert_contains "$isolated_out" "REJECTED " "the detached supervisor runs the stub and rejects its empty claim"
+assert_contains "$(cat "$CASE/cwd/$isolated_run/check.log" 2>/dev/null)" "the check sees $CASE/project" "the user's check keeps the caller's PYTHONPATH"
 assert_eq "" "$(find "$CASE/project" -name __pycache__ -o -name '*.pyc')" "verified leaves no bytecode on PYTHONPATH"
 
 # ── accepted: the agent solved it and the harness's own check passes ──

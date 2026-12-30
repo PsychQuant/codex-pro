@@ -80,15 +80,18 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
 done
 
 # Inline Python must be isolated from the project that invokes a skill (#55, #69).
-# Include new skills and reference examples without maintaining a list of names.
+# Include new skills and reference examples without maintaining a list of names. --scripts: a script that is started by
+# its path takes modules from PYTHONPATH, so it needs the flags too (#70).
+# spectra-scenario: tests / Missing or misplaced interpreter flags
+# spectra-scenario: tests / A script started by its path
 check_inline_python() {
   find "$1" -type f \( -name SKILL.md -o -path '*/references/*.md' \) \
-    -exec python3 -I -B "$SCRIPT_DIR/lib/inline_python.py" {} +
+    -exec python3 -I -B "$SCRIPT_DIR/lib/inline_python.py" --scripts {} +
 }
 if inline_out=$(check_inline_python "$REPO_ROOT/plugins/$PLUGIN_NAME" 2>&1); then
-  pass "inline Python in skills and reference examples uses -I -B"
+  pass "every Python call in skills and reference examples uses -I -B"
 else
-  fail "inline Python requires -I -B before the program: $inline_out"
+  fail "Python calls require -I -B before the program: $inline_out"
 fi
 
 inline_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-inline.XXXXXX") || exit 1
@@ -107,6 +110,14 @@ inline_out=$(check_inline_python "$inline_root" 2>&1); inline_status=$?
 assert_eq 1 "$inline_status" "inline Python: the same check rejects unsafe programs"
 assert_contains "$inline_out" "$skill_example:2: python3 - -I -B" "inline Python: flags after stdin are arguments"
 assert_contains "$inline_out" "$ref_example:2: python3 -c" "inline Python: missing flags in a reference are reported"
+printf '%s\n' '```bash' 'python3 -I -B "$SKILL_DIR/scripts/a.py" go' 'python3 "$SKILL_DIR/scripts/a.py" go' '```' >"$skill_example"
+printf '%s\n' 'Look with `python3 --version`.' >"$ref_example"
+inline_out=$(check_inline_python "$inline_root" 2>&1)
+assert_eq "$skill_example:3: python3 \"\$SKILL_DIR/scripts/a.py\" go" "$inline_out" "a script started by its path needs the flags too, and nothing else is reported"
+# The three programs that the skills start by their path read and print UTF-8 whatever the locale is.
+utf8_missing=$(find "$REPO_ROOT/plugins/$PLUGIN_NAME" -type f \( -name SKILL.md -o -path '*/references/*.md' \) \
+  -exec grep -HnE 'python3 .*(resolve_profile|xval|verified)\.py' {} + | grep -v -- '-X utf8')
+assert_eq "" "$utf8_missing" "the commands that start resolve_profile.py, xval.py and verified.py use -X utf8"
 rm -rf -- "$inline_root"
 
 # ── 3. bash -n on the test scripts, the generator and every shipped script ──

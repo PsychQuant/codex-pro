@@ -231,7 +231,8 @@ fi
 |---|---|
 | `route=chatgpt` | `Sign-in: ChatGPT（預設；狀態見 OAuth token 一列）. API key: 未選用.` |
 | `route=api-key` | `Sign-in: API key（global profile 選用）. 這一版自帶的 codex-call 還沒有 API key 傳輸，producer skills 會以 auth_unsupported 停下、不會改用 ChatGPT 登入；把 ~/.codex-pro/profile.yaml 的 auth 改回 chatgpt 即可.` |
-| `route=unresolved` | `Sign-in: 無法判定 — profile 無法解析（<第二行的 error=profile_invalid … 原樣>）；producer skills 會以 profile_invalid 停下.` |
+| `route=unresolved`，第二行以 `error=profile_invalid` 開頭 | `Sign-in: 無法判定 — profile 無法解析（<第二行原樣>）；producer skills 會以 profile_invalid 停下.` |
+| `route=unresolved`，第二行是別的內容或沒有第二行 | `Sign-in: 無法判定 — 找不到或無法執行 python3（<第二行原樣>）；producer skills 也讀不到 profile.` |
 | `api_key_env=set` 而且 route 是 `chatgpt` | 多一行 `環境裡有 OPENAI_API_KEY 或 CODEX_API_KEY；它不會讓 codex-pro 改走 API key，要用得明確選擇.` |
 
 ## Readiness Report 輸出

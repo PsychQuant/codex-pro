@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+Issue: [#82](https://github.com/PsychQuant/codex-pro/issues/82)
+
+- `codex-status` 也跳脫 `$`。Codex CLI 會把兩個 `$` 之間的文字當成數學式，所以 `file:app/$post/$id.tsx` 之類的值會少字，或多出反斜線。
+- `codex-visual-xval` 的放大輪請求如果在程式啟動之前就失敗，下一次請求不再要求上一次留下的 `prompt_zoom.md` 還在：那個檔案本來就會重寫。
+- `codex-visual-xval` 的 SKILL.md 說明怎麼看 `codex-call --help` 失敗的原因，以及紀錄檔要先復原，放大輪才能再用。
+- `codex-setup` 的 Check 5 在 `python3` 不能執行時照實說明，不再說是 profile 有錯。
+- 靜態測試也檢查以路徑啟動腳本的 `python3` 指令：少了 `-I -B` 就會從 `PYTHONPATH` 載入模組。
+
+Issue: [#71](https://github.com/PsychQuant/codex-pro/issues/71)
+
+- `codex-status` 的表格照原樣顯示檔名與欄位裡的 Markdown 符號。此前只跳脫反斜線與 `|`，`file:src/__init__.py` 會顯示成 `file:src/init.py`，`<b>` 與連結也會變成格式。
+
+Issue: [#68](https://github.com/PsychQuant/codex-pro/issues/68)
+
+- `codex-visual-xval` 送出放大輪請求之前，先核對帳本裡已登記的第一輪紀錄。此前紀錄壞掉時請求照樣送出，接著 `adjudicate` 才拒絕整個 run，那一次放大輪就浪費了。
+
+Issues: [#64](https://github.com/PsychQuant/codex-pro/issues/64), [#67](https://github.com/PsychQuant/codex-pro/issues/67)
+
+- `codex-setup` 的 Check 3 與 Check 4 遇到不能執行的 `python3` 時，說明是「找不到或無法執行」，並先請使用者看直譯器自己的訊息。
+- `codex-visual-xval` 遇到不能啟動的 `codex-call` 時回報 `runtime_unavailable` 與結束碼，不再說它太舊。`codex-setup` 對 `PATH` 上的 `codex-call` 也這樣分。
+
 Issue: [#70](https://github.com/PsychQuant/codex-pro/issues/70)
 
 - 執行設定解析器、圖片驗證及自動驗收腳本時，Python 不再從 `PYTHONPATH` 載入專案的同名模組。背景驗收程序也沿用這項隔離，使用者指定的檢查指令仍保留原有環境。
@@ -75,7 +96,7 @@ Issue: [#56](https://github.com/PsychQuant/codex-pro/issues/56)
 
 - `codex-status` 的表格恢復有列。此前建表的程式把檔案清單當成引數收下，卻從標準輸入讀；`python3 -` 的標準輸入就是程式本身，已經讀完，所以不論有哪些結果檔，表格都只有表頭。
 - 整個 skill 現在是一個 Bash 區塊，由它掃描、套用 `--skill`、讀 frontmatter 並印出全部的回答，不再由模型組合片段。區塊用 `python3 -I -B -X utf8` 執行，不載入專案裡與模組同名的檔案，也不留下 `__pycache__`。
-- 只列 `.codex-pro/` 裡的一般檔案，每個檔案一列，依檔名排序；`.codex-pro` 本身可以是 symlink。檔案裡的值與檔名不會改變表格：控制字元、Unicode 換行字元與不是 UTF-8 的位元組換成空白，反斜線與 `|` 會跳脫。空的欄位顯示 `—`。
+- 只列 `.codex-pro/` 裡的一般檔案，每個檔案一列，依檔名排序；`.codex-pro` 本身可以是 symlink。檔案裡的值與檔名不會改變表格：控制字元、Unicode 換行字元與不是 UTF-8 的位元組換成空白，反斜線與 `|` 會跳脫（其他 Markdown 符號見上面的 #71）。空的欄位顯示 `—`。
 - `--skill` 沒有符合的檔案時印出一行說明，結束碼是 0。
 - `tests/status.sh` 執行出貨的 SKILL.md 裡的那個區塊，並比對全部輸出。此前測試跑的是另抄的一份邏輯，所以看不出出貨的那一份沒有輸出。
 

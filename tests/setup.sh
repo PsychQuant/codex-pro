@@ -184,6 +184,9 @@ chmod +x "$claude_root/runtime/codex-pro-call"
 out=$(run_claude_check2)
 assert_eq "package corruption source=bundled error=hash_mismatch expected=a actual=b" "$out" \
   "without a manifest, a wrapper that fails its integrity check is package corruption and PATH is not used"
+chmod 644 "$claude_root/runtime/codex-pro-call"
+assert_eq "legacy PATH fallback path=$SETUP_TEST_ROOT/claude-path/codex-call" "$(run_claude_check2)" \
+  "without a manifest, a wrapper that may not be executed is no wrapper of its own, and PATH may be used"
 rm -f "$claude_root/runtime/codex-pro-call"
 out=$(run_claude_check2)
 assert_contains "$out" "legacy PATH fallback path=$SETUP_TEST_ROOT/claude-path/codex-call" \
@@ -256,6 +259,10 @@ assert_eq "image ok" "$out" "a PATH codex-call whose help lists --image is ok"
 printf '#!/bin/sh\necho "usage: codex-call --output FILE"\n' >"$vx_bin/codex-call"
 out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
 assert_eq "image unsupported" "$out" "a PATH codex-call without --image is reported as unsupported"
+printf '#!/bin/sh\necho "--image is not known" >&2\n' >"$vx_bin/codex-call"
+out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
+assert_eq "image unsupported" "$out" "an error text that names --image does not count as help"
+# spectra-scenario: setup / The legacy PATH probe fails
 printf '#!/bin/sh\necho "license not accepted" >&2\nexit 69\n' >"$vx_bin/codex-call"
 out=$(PATH="$vx_bin:/usr/bin:/bin" bash "$vx_image_block" 2>&1)
 assert_eq "image help_failed exit=69" "$out" "a failed PATH capability probe reports its exit status (#67)"
@@ -583,6 +590,23 @@ assert_eq "$expected" "$(passing_report "$source_setup" "### 完整輸出範例�
   "the skill's report for a passing environment has the three checks at ✓ and says ready"
 assert_eq "$expected" "$(passing_report "$REPO_ROOT/openspec/specs/setup/spec.md" "##### Example: passing environment")" \
   "the spec's report for a passing environment has the same rows and the same summary"
+# The example shows one report. The template and the rule for the summary are what each report is made from.
+# report_rules <file> — check and status of each row of the template, then the rule for the ready summary.
+report_rules() {
+  python3 -I -B "$MD_FENCES" section "$1" "## Readiness Report 輸出" | awk '
+    /^[|].*[|] <Check / { split($0, cell, / *[|] */); print cell[2] "|" cell[3] }
+    /^- .*codex-pro ready/'
+}
+expected='OAuth token|<Check 1 Status>
+Producer runtime|<Check 2 Producer Status>'
+assert_eq "$expected"'
+Plugin manifest|<Check 3 Status>
+- 三項 Status 皆為 ✓ → `All checks passed — codex-pro ready.`' "$(report_rules "$source_setup")" \
+  "the skill's template has the three checks, and only three times ✓ says ready"
+assert_eq "$expected"'
+- OAuth 與 Producer runtime 皆為 ✓ → `All checks passed — codex-pro ready.`' \
+  "$(report_rules "$REPO_ROOT/skills/codex-setup/SKILL.md")" \
+  "the template of the generated skill has its two checks and the same summary"
 
 # ── Codex bundled resolver matrix ───────────────────────────────
 resolver_root="$SETUP_TEST_ROOT/resolver"
@@ -788,6 +812,7 @@ fi
 # keeps its .claude-plugin self-check; a codex-call from PATH appears only as
 # the fallback for a copy without a plugin manifest.
 source_body=$(<"$source_setup")
+# spectra-scenario: setup / Python is missing or cannot run
 for row in 'python_missing path=' 'python missing'; do
   guidance=$(grep -F "| \`$row" "$source_setup")
   assert_contains "$guidance" '找不到或無法執行' "$row accounts for broken interpreters (#64)"
@@ -932,6 +957,16 @@ printf 'auth: "api-key"\n' >"$route_home/.codex-pro/profile.yaml"
 out=$(run_route)
 assert_contains "$out" "route=unresolved" "a profile that cannot be parsed leaves the route unresolved"
 assert_contains "$out" "error=profile_invalid layer=global" "and the resolver's message is repeated"
+# spectra-scenario: setup / Python cannot run the resolver
+mkdir -p "$SETUP_TEST_ROOT/no-python"
+printf '#!/bin/sh\necho "python3: this version is not installed" >&2\nexit 127\n' >"$SETUP_TEST_ROOT/no-python/python3"
+chmod +x "$SETUP_TEST_ROOT/no-python/python3"
+out=$(run_route PATH="$SETUP_TEST_ROOT/no-python:/usr/bin:/bin")
+assert_eq "route=unresolved
+python3: this version is not installed
+api_key_env=unset" "$out" "a python3 that cannot run leaves its own message and no profile_invalid"
+guidance=$(grep -F '| `route=unresolved`' "$source_setup")
+assert_contains "$guidance" '找不到或無法執行 python3' "the report has a row for a python3 that cannot run"
 native_route="$SETUP_TEST_ROOT/native-route-check.sh"
 skill_block "$REPO_ROOT/skills/codex-setup/SKILL.md" "### Check 4: 登入方式（#35）" 1 >"$native_route"
 if cmp -s "$route_block" "$native_route"; then

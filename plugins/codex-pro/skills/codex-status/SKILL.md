@@ -86,9 +86,9 @@ def cells(name):
 
 def escaped(text):   # no text adds a cell or a line: control characters, line separators, bytes that are not UTF-8
     text = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+", " ", text or "—")
-    # Escape inline markup as well as table delimiters. GFM can also link a
-    # bare URL inside an escaped link, so break URL and email markers too.
-    return re.sub(r"[\\|_*`<\[~&@]|:(?=//)|(?<=www)\.", r"\\\g<0>", text, flags=re.IGNORECASE)
+    # Markup shows as written. Most renderers also stop linking a bare address; one that still does
+    # (cmark-gfm, an email address) links the text it shows, so no link hides where it leads.
+    return re.sub(r"[\\|_*`<\[~&@$]|:(?=//)|(?<=www)\.", r"\\\g<0>", text, flags=re.IGNORECASE)
 
 print("| filename | skill type | target / task | outcome summary | timestamp | error |")
 print("| --- | --- | --- | --- | --- | --- |")

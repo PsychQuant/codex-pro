@@ -238,8 +238,10 @@ row_case "backticks do not turn escaped backslashes into code" 'review-`foo`.md'
   '| review-\`foo\`.md | review | \`C:\\src\\file\` \| \~\~old\~\~ | — | — | — |'
 row_case "links, images, tags and entities" review-1.md 'target: [a](file) ![b](https://example.com) <b>hi</b> &gt;' \
   '| review-1.md | review | \[a](file) !\[b](https\://example.com) \<b>hi\</b> \&gt; | — | — | — |'
-row_case "automatic links in a description" rescue-1.md 'task_description: <a@example.com> www.example.com' \
-  '| rescue-1.md | rescue | \<a\@example.com> www\.example.com | — | — | — |'
+row_case "bare addresses in a description, whatever their case" rescue-1.md 'task_description: <a@example.com> www.example.com WWW.example.com' \
+  '| rescue-1.md | rescue | \<a\@example.com> www\.example.com WWW\.example.com | — | — | — |'
+row_case "two dollar signs are no formula" review-1.md 'target: file:app/$post/$id.tsx' \
+  '| review-1.md | review | file:app/\$post/\$id.tsx | — | — | — |'
 row_case "a field is read only at the start of its line" review-1.md $'old_target: x\nfindings_count: 3' \
   '| review-1.md | review | — | 3 findings | — | — |'
 # A file that cannot be read costs its own row and no other: here it is the first of two.

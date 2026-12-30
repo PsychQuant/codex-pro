@@ -645,7 +645,7 @@ The skill SHALL send the images to Codex only through `codex-call`, passing each
 #### Scenario: Not being logged in is caught before sending
 
 - **WHEN** the Codex token store is missing and the first-round request is attempted
-- **THEN** the run stops with `error: oauth_invalid`, `codex-call` is not run, and the round is not recorded as sent
+- **THEN** the run stops with `error: oauth_invalid`, `codex-call` is run for `--check` and `--help` at most, no request is sent, and the round is not recorded as sent
 
 #### Scenario: An edited Codex answer is reported
 
@@ -782,6 +782,31 @@ code:
   - tests/visual-xval.sh
 -->
 
+<!-- @trace
+source: idd-82-review-leftovers
+updated: 2026-12-30
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .codex/skills/codex-status/SKILL.md
+  - .codex/skills/codex-visual-xval/SKILL.md
+  - .codex/skills/codex-visual-xval/scripts/xval.py
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
+  - skills/codex-setup/SKILL.md
+  - skills/codex-status/SKILL.md
+  - skills/codex-visual-xval/SKILL.md
+  - skills/codex-visual-xval/scripts/xval.py
+  - tests/lib/inline_python.py
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/status.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->
+
 ---
 ### Requirement: Deterministic comparison
 
@@ -909,7 +934,7 @@ code:
 
 For each disagreement with a region to examine, the skill SHALL crop that region, resize it, and write one question file listing every crop with its question, its actual scale, and the class definitions. A relation question SHALL state the full definition of `distance_pct` and the key-point definitions of both classes, as the first round does. Both sides SHALL answer from that file and the crops alone: Claude's side by a newly started subagent that is given only the question file and the crops, Codex through a second `codex-call --image` request carrying the same text. Neither request SHALL include either side's earlier answers. Claude's zoom answers SHALL be checked by the same rules as Codex's and sealed before the Codex zoom request is sent; before adjudication the seal SHALL be recomputed, and zoom answers whose seal does not match SHALL NOT be used as evidence. When Claude's zoom answers fail the checks, the zoom round SHALL NOT be used and the run SHALL continue; this SHALL NOT be recorded as the run's error. A count question's crop SHALL contain every key point that either side gave for that class in that frame. Crops SHALL be cut from a copy at the image's full resolution, re-encoded and stripped like the others, so the zoom round sees detail the round-1 copy lost. A position crop SHALL reach at least the position threshold beyond each disputed point in both directions, measured in units of image width. A relation whose definition is not `distance_pct <` or `<=` SHALL get no zoom question, since its answer is never used. A position question SHALL ask for the key points of every object of that class in the crop. A disagreement with no key point to frame, which includes every count disagreement on a class without a key-point definition, or whose crop would cover the whole image, SHALL get no zoom question. The question file SHALL state the order in which the crops are attached and the actual enlargement, which SHALL keep the longer side at or below 2048 pixels. The zoom plan and question file SHALL be recorded when they are written and checked before the request, and only crops inside the run directory SHALL be sent. The comparison SHALL be recorded when it is written and checked before the crops are made and before adjudication, and the crops SHALL NOT be made again once Claude's zoom answers are sealed.
 
-Before recording or sending the zoom request, the skill SHALL check every record already entered in the run's ledger, including first-round records the zoom step does not otherwise read. A removed or changed record SHALL stop the request with `target_invalid`, the affected record names and `nothing was sent`. This additional check SHALL leave unentered files and outputs due later alone. The existing checks on the zoom inputs and reply destination still apply.
+Before recording or sending the zoom request, the skill SHALL check every record already entered in the run's ledger, including first-round records the zoom step does not otherwise read. A removed or changed record SHALL stop the request with `target_invalid`, the affected record names and `nothing was sent`. This additional check SHALL leave unentered files and outputs due later alone, and the prompt of a zoom request that never started, which this step writes again. The existing checks on the zoom inputs and reply destination still apply.
 
 #### Scenario: A first-round record no longer matches before zoom
 
@@ -1037,6 +1062,31 @@ code:
   - skills/codex-visual-xval/scripts/result_file.py
   - .agents/skills/spectra-propose/SKILL.md
   - plugins/codex-pro/skills/codex-visual-xval/scripts/codex_errors.py
+-->
+
+<!-- @trace
+source: idd-82-review-leftovers
+updated: 2026-12-30
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .codex/skills/codex-status/SKILL.md
+  - .codex/skills/codex-visual-xval/SKILL.md
+  - .codex/skills/codex-visual-xval/scripts/xval.py
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
+  - skills/codex-setup/SKILL.md
+  - skills/codex-status/SKILL.md
+  - skills/codex-visual-xval/SKILL.md
+  - skills/codex-visual-xval/scripts/xval.py
+  - tests/lib/inline_python.py
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/status.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
 -->
 
 ---

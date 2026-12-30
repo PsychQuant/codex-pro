@@ -785,9 +785,10 @@ def before_request(run: str, rnd: str) -> None:
     # before the request is not codex-call's, so it stops the request (round 12, G3)
     if rnd == "zoom":
         # A broken first-round record would make adjudication impossible (#68). Check only recognised
-        # ledger names in addition to zoom's own inputs, which still need checks even without an entry.
+        # ledger names in addition to zoom's own inputs, which still need checks even without an entry. The
+        # prompt is written again below; one from a request that never started is not a record to keep.
         reads = ("zoom_plan.json", "zoom_prompt.md", "crops/", "comparison.json", "codex_zoom.md")
-        reads += tuple(name for name in entries if is_record(name))
+        reads += tuple(name for name in entries if is_record(name) and name != "prompt_zoom.md")
     else:
         reads = INPUTS + ("codex_round1.md",)   # D1
     checked(run, (answers, seal, "privacy.json", "requests.json") + reads, then="nothing was sent")

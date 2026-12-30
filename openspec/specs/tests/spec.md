@@ -8,12 +8,43 @@ The tests capability provides automated verification of codex-pro's structural c
 
 ### Requirement: Shipped inline Python is isolated
 
-The static layer SHALL use `tests/lib/inline_python.py` for every `SKILL.md` and `references/*.md` under `plugins/codex-pro/`. Calls that read Python code from standard input or the command line SHALL specify both `-I` and `-B` before the program.
+The static layer SHALL use `tests/lib/inline_python.py` for every `SKILL.md` and `references/*.md` under `plugins/codex-pro/`. Every call that reads Python code from standard input or the command line, or that starts a script by its path, SHALL specify both `-I` and `-B` before the program. A call that only asks Python for its version or its help is exempt.
 
 #### Scenario: Missing or misplaced interpreter flags
 
 - **WHEN** a reference invokes inline Python without the flags, or a new skill passes them after the stdin marker
 - **THEN** the static check fails and identifies the path, line and command of each offending call
+
+#### Scenario: A script started by its path
+
+- **WHEN** a skill starts a bundled script by its path without the flags
+- **THEN** the static check fails and identifies the path, line and command, because Python would also look for modules in `PYTHONPATH`
+
+
+<!-- @trace
+source: idd-82-review-leftovers
+updated: 2026-12-30
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .codex/skills/codex-status/SKILL.md
+  - .codex/skills/codex-visual-xval/SKILL.md
+  - .codex/skills/codex-visual-xval/scripts/xval.py
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
+  - skills/codex-setup/SKILL.md
+  - skills/codex-status/SKILL.md
+  - skills/codex-visual-xval/SKILL.md
+  - skills/codex-visual-xval/scripts/xval.py
+  - tests/lib/inline_python.py
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/status.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->
 
 ---
 ### Requirement: Test runner entry point

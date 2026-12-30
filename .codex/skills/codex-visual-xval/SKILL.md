@@ -54,7 +54,7 @@ allowed-tools:
    **`codex-call` 只要失敗，一律當成已送出**：錯誤訊息的字樣證明不了什麼都沒送出（後端的錯誤事件原文照印，
    收到回應之前的失敗都只印 `HTTP 0`），所以這一輪已經用掉，不重送。常見的送出前狀況改由 `xval.py` 在呼叫之前
    自己檢查：Codex 是否已登入（`codex-call` 讀的那一份 `~/.codex/auth.json` 存在且有 token，不讀出內容；它在帳號
-   家目錄，設了 `CFFIXED_USER_HOME` 時改在那裡，與 `HOME` 無關）、影格與題目是否就緒；沒過就不呼叫 `codex-call`，訊息會寫 nothing was sent。
+   家目錄，設了 `CFFIXED_USER_HOME` 時改在那裡，與 `HOME` 無關）、影格與題目是否就緒；沒過就不送出請求，訊息會寫 nothing was sent。
    檢查不到的是 refresh token 已失效（久未使用）：檢查會通過，`codex-call` 在 refresh 時失敗，這一輪用掉，
    但圖片沒有送出。請使用者重新登入，再另開一個 run
 8. `package_corruption`：codex-pro 套件自帶的 runtime 缺檔、不可執行或雜湊不符（wrapper 自己的檢查發現），或套件帶有標記檔卻沒有可用的 wrapper。不改用 PATH 上的 `codex-call`；在登入檢查之前停下，沒有送出
@@ -204,7 +204,7 @@ python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round 1
 `xval.py ask` 依序：這一輪已經送過就拒絕、放大輪已不採用就拒絕（兩者只記在 `errors.jsonl`，不取代 run 的錯誤）；
 init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外在沒有比對結果、沒有計畫或計畫裡沒有題目時拒絕；
 確認隱私確認已記錄（記錄過卻不見時照實說不見）、Claude 的答案已封存；接著以帳本核對答案、封存、隱私確認與請求紀錄，
-第一輪另外核對詞彙表、影格與 run 的設定，放大輪另外核對計畫、題目檔、裁切圖與比對結果，兩輪都核對回覆檔不在那裡
+第一輪另外核對詞彙表、影格與 run 的設定，放大輪另外核對計畫、題目檔、裁切圖、比對結果與帳本裡其他已登記的紀錄，兩輪都核對回覆檔不在那裡
 （不是 codex-call 寫的回覆會擋下請求）；解析 runtime，失敗就以那個錯誤停下（在登入檢查之前，
 確認 `codex-call --help` 成功且列出 `--image`，檢查失敗時不讀 OAuth）；確認 Codex 已登入（`oauth_invalid`）；第一輪確認影格都在 run 的 frames 目錄內，
 放大輪確認裁切圖都在 run 的 crops 目錄內；`$RUN/profile.json` 有效（第一次請求之後還要與帳本相符）。任一不符就停下，
@@ -264,7 +264,7 @@ init 還沒嘗試就拒絕，沒完成就停在 init 的錯誤；放大輪另外
 | `xval.py` 送出前的登入檢查，或 `codex-call` 回報 401／unauthorized／refresh 失敗 | `oauth_invalid` | 「Codex 沒有登入或登入已失效。跑 $codex-setup。訊息寫 nothing was sent 時，登入後在同一個 run 重跑；否則這一輪已經用掉（refresh token 失效時圖片沒有送出，但 `codex-call` 的失敗一律當成已送出），要另開一個 run。」 |
 | `codex-call` 逾時 | `timeout` | 「超過 hard timeout。減少圖片張數，或檢查 Codex tier。」 |
 | 輸入檢查（多半在送出前；`compare`、`crops`、`sam`、`adjudicate` 發現詞彙表、影格、run 的設定或答案檔被改過時，第一輪已經送出） | `target_invalid` | 「輸入不合格：<detail>。」 |
-| `codex-call --help` 執行失敗 | `runtime_unavailable` | 「codex-call --help 執行失敗（<結束碼或原因>）。沒有送出請求。」 |
+| `codex-call --help` 執行失敗 | `runtime_unavailable` | 「codex-call --help 執行失敗（<結束碼或原因>）。沒有送出請求。要看原因，直接執行同一支程式的 `--help`：套件自帶的 `codex-pro-call`，沒有自帶時是 PATH 上的 `codex-call`。」 |
 | `codex-call --help` 成功但沒有 `--image` | `runtime_unsupported` | 「codex-call 不支援 --image（需要 2.24.0 以上）。重新安裝 codex-pro；用的是 PATH 上的 codex-call 時更新它。沒有送出請求。」 |
 | Codex 回覆不合 schema | `parse_failed` | 「Codex 的回覆不是符合 schema 的 JSON。**不會自動 retry**。」 |
 | 找不到 `codex-call`、自帶 runtime 的檢查回報平台不支援或缺 Swift、`python3` 比 3.10 舊、`codex-call` 沒能啟動，或寫不進 prompt 檔 | `runtime_unavailable` | 「執行環境不足：<detail>。訊息說這一輪已用掉時，要另開一個 run；否則沒有送出請求，修好後在同一個 run 重跑。」 |
@@ -351,7 +351,7 @@ python3 -I -B -X utf8 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round zoom
 ```
 
 `ask --round zoom` 送出前會核對帳本裡所有已登記的紀錄，包括第一輪的 prompt、原始回覆與影格。
-任何一筆被移除或改過，就以 `target_invalid` 停下，點名檔案並說明 `nothing was sent`，放大輪仍可使用。
+任何一筆被移除或改過，就以 `target_invalid` 停下，點名檔案並說明 `nothing was sent`。把檔案復原成登記時的內容之後，放大輪仍可使用；復原不了就要另開一個 run。
 
 `seal --zoom` 用與 Codex 回覆相同的規則檢查答案（不合格就 `target_invalid`）。
 

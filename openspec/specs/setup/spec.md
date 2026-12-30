@@ -318,7 +318,7 @@ code:
 ---
 ### Requirement: Setup reports the sign-in route
 
-`/codex-pro:codex-setup` SHALL report which sign-in route is selected, in a line of its own after the readiness table and outside the table's count of checks needing attention. It SHALL resolve the route with the shared profile resolver, SHALL NOT read or print any API key, and SHALL NOT run `api_key_helper`. When the route is `api-key` it SHALL say that this version has no API-key transport and that producers stop with `auth_unsupported` without falling back. When the profile cannot be parsed it SHALL say that the route cannot be determined and repeat the resolver's message. When an API key is exported in the environment and the route is `chatgpt`, it SHALL say that the exported key does not select the route.
+`/codex-pro:codex-setup` SHALL report which sign-in route is selected, in a line of its own after the readiness table and outside the table's count of checks needing attention. It SHALL resolve the route with the shared profile resolver, SHALL NOT read or print any API key, and SHALL NOT run `api_key_helper`. When the route is `api-key` it SHALL say that this version has no API-key transport and that producers stop with `auth_unsupported` without falling back. When the profile cannot be parsed it SHALL say that the route cannot be determined and repeat the resolver's message. When the resolver could not run, it SHALL say that `python3` is missing or cannot run, and not that the profile is wrong. When an API key is exported in the environment and the route is `chatgpt`, it SHALL say that the exported key does not select the route.
 
 #### Scenario: Default route
 
@@ -331,6 +331,11 @@ code:
 - **THEN** the report SHALL say the exported key does not select the API-key route
 - **AND** the key's value SHALL NOT appear in the report
 
+#### Scenario: Python cannot run the resolver
+
+- **WHEN** the resolver leaves no `profile_invalid` message, because `python3` is missing or cannot run
+- **THEN** the report SHALL say that the route cannot be determined because `python3` is missing or cannot run, with the message that was printed
+
 <!-- @trace
 source: idd-18-19-35-profile-resolver-and-sign-in-route
 updated: 2026-12-16
@@ -340,6 +345,31 @@ code:
   - plugins/codex-pro/skills/codex-config/SKILL.md
   - plugins/codex-pro/skills/codex-setup/SKILL.md
   - tests/config.sh
+-->
+
+<!-- @trace
+source: idd-82-review-leftovers
+updated: 2026-12-30
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .codex/skills/codex-status/SKILL.md
+  - .codex/skills/codex-visual-xval/SKILL.md
+  - .codex/skills/codex-visual-xval/scripts/xval.py
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
+  - skills/codex-setup/SKILL.md
+  - skills/codex-status/SKILL.md
+  - skills/codex-visual-xval/SKILL.md
+  - skills/codex-visual-xval/scripts/xval.py
+  - tests/lib/inline_python.py
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/status.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
 -->
 
 ---
