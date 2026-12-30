@@ -178,6 +178,13 @@ assert_no_file "$claude_marker" "a symbolic-link wrapper is not run"
 rm -f "$claude_root/runtime/codex-pro-call"
 
 rm -f "$claude_root/.claude-plugin/plugin.json"
+# A copy without a manifest that has an executable wrapper of its own is not a legacy mirror.
+printf '#!/usr/bin/env bash\nprintf "error=hash_mismatch expected=a actual=b\\n"\nexit 2\n' >"$claude_root/runtime/codex-pro-call"
+chmod +x "$claude_root/runtime/codex-pro-call"
+out=$(run_claude_check2)
+assert_eq "package corruption source=bundled error=hash_mismatch expected=a actual=b" "$out" \
+  "without a manifest, a wrapper that fails its integrity check is package corruption and PATH is not used"
+rm -f "$claude_root/runtime/codex-pro-call"
 out=$(run_claude_check2)
 assert_contains "$out" "legacy PATH fallback path=$SETUP_TEST_ROOT/claude-path/codex-call" \
   "only a copy without a plugin manifest may use a codex-call from PATH"
