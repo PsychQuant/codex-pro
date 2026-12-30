@@ -2,35 +2,6 @@
 
 ## Unreleased
 
-Issue: [#83](https://github.com/PsychQuant/codex-pro/issues/83)
-
-- `codex-visual-xval` 兩輪請求送出之前，都用 `adjudicate` 的規則核對 run 裡的每一筆紀錄。此前有兩種情況請求照樣送出，整個 run 接著才被拒絕：`sam` 執行到一半被強制結束，留下沒有登記的 `anchors.json` 與 `sam_frames.json`；第一輪之前 `init` 的紀錄不見了。SKILL.md 說明前一種怎麼復原。
-
-Issue: [#84](https://github.com/PsychQuant/codex-pro/issues/84)
-
-- `codex-setup` 的 Check 2 找不到自己的目錄時會直接說明，不再改用 `PATH` 上的 `codex-call`。此前 `SKILL_DIR` 是空的或寫錯時，報告會說 runtime 可用，其實沒有檢查到這個 plugin 的 runtime。
-
-Issue: [#82](https://github.com/PsychQuant/codex-pro/issues/82)
-
-- `codex-status` 也跳脫 `$`。Codex CLI 會把兩個 `$` 之間的文字當成數學式，所以 `file:app/$post/$id.tsx` 之類的值會少字，或多出反斜線。
-- `codex-visual-xval` 的放大輪請求如果在程式啟動之前就失敗，下一次請求不再要求上一次留下的 `prompt_zoom.md` 還在：那個檔案本來就會重寫。
-- `codex-visual-xval` 的 SKILL.md 說明怎麼看 `codex-call --help` 失敗的原因，以及紀錄檔要先復原，放大輪才能再用。
-- `codex-setup` 的 Check 5 在 `python3` 不能執行時照實說明，不再說是 profile 有錯。
-- 靜態測試也檢查以路徑啟動腳本的 `python3` 指令：少了 `-I -B` 就會從 `PYTHONPATH` 載入模組。
-
-Issue: [#71](https://github.com/PsychQuant/codex-pro/issues/71)
-
-- `codex-status` 的表格照原樣顯示檔名與欄位裡的 Markdown 符號。此前只跳脫反斜線與 `|`，`file:src/__init__.py` 會顯示成 `file:src/init.py`，`<b>` 與連結也會變成格式。
-
-Issue: [#68](https://github.com/PsychQuant/codex-pro/issues/68)
-
-- `codex-visual-xval` 送出放大輪請求之前，先核對帳本裡已登記的第一輪紀錄。此前紀錄壞掉時請求照樣送出，接著 `adjudicate` 才拒絕整個 run，那一次放大輪就浪費了。
-
-Issues: [#64](https://github.com/PsychQuant/codex-pro/issues/64), [#67](https://github.com/PsychQuant/codex-pro/issues/67)
-
-- `codex-setup` 的 Check 3 與 Check 4 遇到不能執行的 `python3` 時，說明是「找不到或無法執行」，並先請使用者看直譯器自己的訊息。
-- `codex-visual-xval` 遇到不能啟動的 `codex-call` 時回報 `runtime_unavailable` 與結束碼，不再說它太舊。`codex-setup` 對 `PATH` 上的 `codex-call` 也這樣分。
-
 Issue: [#70](https://github.com/PsychQuant/codex-pro/issues/70)
 
 - 執行設定解析器、圖片驗證及自動驗收腳本時，Python 不再從 `PYTHONPATH` 載入專案的同名模組。背景驗收程序也沿用這項隔離，使用者指定的檢查指令仍保留原有環境。
@@ -101,6 +72,35 @@ Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 
 - `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
 - 新增模型名稱檢查（`tests/lib/model_literals.py`，由 `tests/static.sh` 執行）：`roles.yaml` 以外，已追蹤檔案裡的每個模型名稱都要列在 `tests/model-literals.allow.json`。清單分兩類，各自一份：`mirror` 是可以出現模型名稱的檔案，裡面的名稱必須等於 `roles.default.model`；`frozen` 是不跟著預設值走的名稱（釘住來源的 runtime、測試裡虛構的值、過去執行的紀錄），每一筆要有同一行上的錨點文字與理由，沒有錨點的同名字串仍然照 `mirror` 檢查。比對不分大小寫。`CHANGELOG.md`、`changelog/`、`openspec/` 與兩份 inventory 列出的產生檔不掃。之後 `default` 換代時，這個檢查會失敗到每一處都更新為止。
+
+Issue: [#83](https://github.com/PsychQuant/codex-pro/issues/83)
+
+- `codex-visual-xval` 兩輪請求送出之前，都用 `adjudicate` 的規則核對 run 裡的每一筆紀錄。此前有兩種情況請求照樣送出，整個 run 接著才被拒絕：`sam` 執行到一半被強制結束，留下沒有登記的 `anchors.json` 與 `sam_frames.json`；第一輪之前 `init` 的紀錄不見了。SKILL.md 說明前一種怎麼復原。
+
+Issue: [#84](https://github.com/PsychQuant/codex-pro/issues/84)
+
+- `codex-setup` 的 Check 2 找不到自己的目錄時會直接說明，不再改用 `PATH` 上的 `codex-call`。此前 `SKILL_DIR` 是空的或寫錯時，報告會說 runtime 可用，其實沒有檢查到這個 plugin 的 runtime。
+
+Issue: [#82](https://github.com/PsychQuant/codex-pro/issues/82)
+
+- `codex-status` 也跳脫 `$`。Codex CLI 會把兩個 `$` 之間的文字當成數學式，所以 `file:app/$post/$id.tsx` 之類的值會少字，或多出反斜線。
+- `codex-visual-xval` 的放大輪請求如果在程式啟動之前就失敗，下一次請求不再要求上一次留下的 `prompt_zoom.md` 還在：那個檔案本來就會重寫。
+- `codex-visual-xval` 的 SKILL.md 說明怎麼看 `codex-call --help` 失敗的原因，以及紀錄檔要先復原，放大輪才能再用。
+- `codex-setup` 的 Check 5 在 `python3` 不能執行時照實說明，不再說是 profile 有錯。
+- 靜態測試也檢查以路徑啟動腳本的 `python3` 指令：少了 `-I -B` 就會從 `PYTHONPATH` 載入模組。
+
+Issue: [#71](https://github.com/PsychQuant/codex-pro/issues/71)
+
+- `codex-status` 的表格照原樣顯示檔名與欄位裡的 Markdown 符號。此前只跳脫反斜線與 `|`，`file:src/__init__.py` 會顯示成 `file:src/init.py`，`<b>` 與連結也會變成格式。
+
+Issue: [#68](https://github.com/PsychQuant/codex-pro/issues/68)
+
+- `codex-visual-xval` 送出放大輪請求之前，先核對帳本裡已登記的第一輪紀錄。此前紀錄壞掉時請求照樣送出，接著 `adjudicate` 才拒絕整個 run，那一次放大輪就浪費了。
+
+Issues: [#64](https://github.com/PsychQuant/codex-pro/issues/64), [#67](https://github.com/PsychQuant/codex-pro/issues/67)
+
+- `codex-setup` 的 Check 3 與 Check 4 遇到不能執行的 `python3` 時，說明是「找不到或無法執行」，並先請使用者看直譯器自己的訊息。
+- `codex-visual-xval` 遇到不能啟動的 `codex-call` 時回報 `runtime_unavailable` 與結束碼，不再說它太舊。`codex-setup` 對 `PATH` 上的 `codex-call` 也這樣分。
 
 Issue: [#56](https://github.com/PsychQuant/codex-pro/issues/56)
 

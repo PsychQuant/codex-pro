@@ -1095,6 +1095,26 @@ The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.
 
 
 <!-- @trace
+source: idd-63-checks-that-check
+updated: 2026-12-25
+code:
+  - .github/workflows/tests.yml
+  - CHANGELOG.md
+  - README.md
+  - tests/codex-plugin.sh
+  - tests/e2e-checklist.md
+  - tests/lib/assert.sh
+  - tests/lib/e2e-claude-print.sh
+  - tests/run-dispatcher.sh
+  - tests/run.sh
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/status.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
+-->
+
+<!-- @trace
 source: idd-60-github-actions-suite
 updated: 2026-12-25
 code:
@@ -1111,26 +1131,6 @@ code:
   - tests/run.sh
   - tests/setup.sh
   - tests/static.sh
-  - tests/verified.sh
-  - tests/visual-xval.sh
--->
-
-<!-- @trace
-source: idd-63-checks-that-check
-updated: 2026-12-25
-code:
-  - .github/workflows/tests.yml
-  - CHANGELOG.md
-  - README.md
-  - tests/codex-plugin.sh
-  - tests/e2e-checklist.md
-  - tests/lib/assert.sh
-  - tests/lib/e2e-claude-print.sh
-  - tests/run-dispatcher.sh
-  - tests/run.sh
-  - tests/setup.sh
-  - tests/static.sh
-  - tests/status.sh
   - tests/verified.sh
   - tests/visual-xval.sh
 -->
