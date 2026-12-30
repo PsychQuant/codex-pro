@@ -84,6 +84,12 @@ Issue: [#15](https://github.com/PsychQuant/codex-pro/issues/15)、[#8](https://g
 - 契約第 4 節（`references/profile-contract.md`）寫明：`codex-call` 沒有穩定性保證（PsychQuant/parallel-ai-agents#35 追蹤），自己呼叫它的 external consumer 要釘選（commit 或 SHA-256）、啟動時先做不連網的 smoke check、失敗時分類並停下。codex-pro 不依賴 PATH 上的 `codex-call`，所以不宣告 `parallel-ai-agents` 的最低版本。
 - 這次在 Linux 容器裡實作：resolver 以 fixture 測過，自帶 runtime 的實際執行（需要 macOS 與 Swift）沒有跑。
 
+Issue: [#57](https://github.com/PsychQuant/codex-pro/issues/57)
+
+- `openspec/specs/setup/spec.md` 寫明 `/codex-pro:codex-setup` 的 plugin manifest 自我檢查讀哪一份檔案：正在執行的 plugin 自己的 `.claude-plugin/plugin.json`，目前工作目錄是哪裡都一樣。檢查不從目前工作目錄或 `PYTHONPATH` 載入模組，也不在那裡寫入任何東西。此前規格只要求有這項檢查，把 #53 的修正改回去也不算違反規格。
+- 同一份規格改正一句過時的話。Claude Code 版不再保留原本的 PATH 查找：它從自己的目錄找自帶的 `runtime/codex-pro-call`，只有舊式鏡像（沒有可以執行的 wrapper 檔，也沒有 plugin manifest）才用 PATH 上的 `codex-call`。
+- `tests/setup.sh` 裡檢查這些 scenario 的測試加上 `spectra-scenario` 標記。「不寫入任何東西」改成比對執行前後的檔案清單，此前只找 `__pycache__` 與 `.pyc`；`$codex-setup` 的 runtime 檢查改成執行產生的 SKILL.md 裡那一段，此前測的是測試檔裡的一份複本。規格的「passing environment」例子原本沒有測試，現在三項檢查的出貨區塊會在全部就緒的環境裡執行，SKILL.md 的全綠範例的檢查項目、狀態、處理方式與總結句也要與規格的例子一致。`codex-setup` 的行為沒有改變。
+
 Issue: [#25](https://github.com/PsychQuant/codex-pro/issues/25)
 
 - `/codex-pro:codex-setup` 另外回報 visual-xval 的前置需求：`python3` 3.10 以上、`sips` 與 sRGB 色彩描述檔、runtime 是否支援 `--image`（自帶 runtime 已涵蓋，只有舊式 PATH 退路才探測 `--help`），以及 SAM 2.1 環境是否已安裝（只看檔案在不在，不執行）。這幾行不計入「N 項檢查」，也不改變總結句：缺項時只有 visual-xval 不可用，其他 skill 不受影響。
