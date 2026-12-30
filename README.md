@@ -132,7 +132,7 @@ codex plugin marketplace add PsychQuant/codex-pro --ref main --json
 git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'
 ```
 
-列表裡沒有的版本，`marketplace add` 會失敗，不會退回 `main`。這時可以改用完整的 commit SHA（40 個字元）固定：在 [`main` 的 commit 記錄](https://github.com/PsychQuant/codex-pro/commits/main)選定要用的那一個 commit，寫成 `--ref '<完整 SHA>'`。沒有 tag 的版本，版本號改完之後可能還有修正，所以要選哪一個 commit 由你決定，不要只看版本號。
+列表裡沒有的版本，`marketplace add` 會失敗，不會退回 `main`。這時可以改用完整的 commit SHA（40 個字元）固定：在 [`main` 的 commit 記錄](https://github.com/PsychQuant/codex-pro/commits/main)選定要用的那一個 commit，寫成 `--ref '<完整 SHA>'`。沒有 tag 的版本，版本號改完之後可能還有修正，所以要選哪一個 commit 由你決定，不要只看版本號，也不要選 0.8.0 以前的（原因見下面的切換步驟）。
 
 `plugin list --marketplace ...` 對尚未設定的名稱可能仍以空陣列、exit 0 回應，所以第二行
 的 marketplace listing 是必要驗證，不能只看 exit status。
@@ -179,7 +179,7 @@ codex plugin list --marketplace codex-pro --json
 - `main` 與最近一版常寫著同一個版本號，只看 `version` 分不出來，要看 marketplace 目錄的 commit：`git -C "<installedRoot>" rev-parse HEAD`。`installedRoot` 在 `marketplace add` 的輸出裡。這個 commit 要等於 tag 指到的 commit。
 - 確認之後開一個**新 task**，跑 `$codex-setup` 確認環境。
 - 要改回最新的開發版本，把 `'v<version>'` 換成 `main`。
-- Codex 原生套件從 0.8.0 開始才有，更早的版本不能這樣安裝。
+- 只選 0.8.0 以後的版本。Codex 原生套件從 0.8.0 開始才有；更早的 commit 也裝得上、不會報錯，但裝到的是給 Claude Code 用的套件。
 
 這組指令、用完整 SHA 固定與啟動時自動更新，都在 Linux 與 macOS 上用 Codex CLI 0.180.0 跑過；版本 tag 用的是本機的 marketplace 來源。開新 task 載入 skill、Codex App 與 GitHub 上真的 tag 還沒有試過。人工測試見 [`tests/e2e-checklist.md`](./tests/e2e-checklist.md) 的 N4。
 

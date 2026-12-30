@@ -213,6 +213,8 @@ row_case "control characters in a value, and a space at its end" review-1.md $'t
   '| review-1.md | review | a \[2Jb c | — | — | — |'
 row_case "a byte that is not UTF-8 and a line separator in a value" review-1.md $'target: a\377b\342\200\250c' \
   '| review-1.md | review | a b c | — | — | — |'
+row_case "a paragraph separator, and several such characters in a row, are one space" review-1.md $'target: a\342\200\251\001\002b' \
+  '| review-1.md | review | a b | — | — | — |'
 row_case "a pipe in a file name" 'review-a|b.md' 'findings_count: 2' \
   '| review-a\|b.md | review | — | 2 findings | — | — |'
 row_case "a newline in a file name" $'review-1\n.md' 'findings_count: 2' \
@@ -236,8 +238,26 @@ row_case "backticks do not turn escaped backslashes into code" 'review-`foo`.md'
   '| review-\`foo\`.md | review | \`C:\\src\\file\` \| \~\~old\~\~ | — | — | — |'
 row_case "links, images, tags and entities" review-1.md 'target: [a](file) ![b](https://example.com) <b>hi</b> &gt;' \
   '| review-1.md | review | \[a](file) !\[b](https\://example.com) \<b>hi\</b> \&gt; | — | — | — |'
-row_case "automatic links in a description" rescue-1.md 'task_description: <a@example.com> www.example.com' \
-  '| rescue-1.md | rescue | \<a\@example.com> www\.example.com | — | — | — |'
+row_case "bare addresses in a description, whatever their case" rescue-1.md 'task_description: <a@example.com> www.example.com WWW.example.com' \
+  '| rescue-1.md | rescue | \<a\@example.com> www\.example.com WWW\.example.com | — | — | — |'
+row_case "two dollar signs are no formula" review-1.md 'target: file:app/$post/$id.tsx' \
+  '| review-1.md | review | file:app/\$post/\$id.tsx | — | — | — |'
+row_case "a field is read only at the start of its line" review-1.md $'old_target: x\nfindings_count: 3' \
+  '| review-1.md | review | — | 3 findings | — | — |'
+# A file that cannot be read costs its own row and no other: here it is the first of two.
+unreadable_case() {   # unreadable_case <label>, with the file as standard input
+  rm -rf "$WORK/row"
+  mkdir -p "$WORK/row/.codex-pro"
+  cat >"$WORK/row/.codex-pro/visual-xval-1.md"
+  printf -- '---\nagreement_rate: 0.5\n---\n' >"$WORK/row/.codex-pro/visual-xval-2.md"
+  status_case "$1" "$WORK/row" "" 0 "$TABLE
+| visual-xval-1.md | visual-xval | — | (unparseable frontmatter) | — | — |
+| visual-xval-2.md | visual-xval | — | 50.0% agreement | — | — |"
+}
+# spectra-scenario: status / Malformed frontmatter in single file does not abort
+unreadable_case "a value that is no number does not stop the other rows" <<<$'---\nagreement_rate: 1.2.3\n---'
+unreadable_case "a block of fields that does not start the file is not its frontmatter" \
+  <<<$'a first line\n---\nagreement_rate: 0.9\n---'
 # spectra-scenario: status / Contents and names cannot change the table / an empty field
 row_case "an empty field does not take the next line" review-1.md $'target:\nfindings_count: 3\nerror: \nmodel: other' \
   '| review-1.md | review | — | 3 findings | — | — |'

@@ -80,15 +80,18 @@ for skill_dir in "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/"*/; do
 done
 
 # Inline Python must be isolated from the project that invokes a skill (#55, #69).
-# Include new skills and reference examples without maintaining a list of names.
+# Include new skills and reference examples without maintaining a list of names. --scripts: a script that is started by
+# its path takes modules from PYTHONPATH, so it needs the flags too (#70).
+# spectra-scenario: tests / Missing or misplaced interpreter flags
+# spectra-scenario: tests / A script started by its path
 check_inline_python() {
   find "$1" -type f \( -name SKILL.md -o -path '*/references/*.md' \) \
-    -exec python3 -I -B "$SCRIPT_DIR/lib/inline_python.py" {} +
+    -exec python3 -I -B "$SCRIPT_DIR/lib/inline_python.py" --scripts {} +
 }
 if inline_out=$(check_inline_python "$REPO_ROOT/plugins/$PLUGIN_NAME" 2>&1); then
-  pass "inline Python in skills and reference examples uses -I -B"
+  pass "every Python call in skills and reference examples uses -I -B"
 else
-  fail "inline Python requires -I -B before the program: $inline_out"
+  fail "Python calls require -I -B before the program: $inline_out"
 fi
 
 inline_root=$(mktemp -d "${TMPDIR:-/tmp}/codex-pro-inline.XXXXXX") || exit 1
@@ -107,13 +110,24 @@ inline_out=$(check_inline_python "$inline_root" 2>&1); inline_status=$?
 assert_eq 1 "$inline_status" "inline Python: the same check rejects unsafe programs"
 assert_contains "$inline_out" "$skill_example:2: python3 - -I -B" "inline Python: flags after stdin are arguments"
 assert_contains "$inline_out" "$ref_example:2: python3 -c" "inline Python: missing flags in a reference are reported"
+printf '%s\n' '```bash' 'python3 -I -B "$SKILL_DIR/scripts/a.py" go' 'python3 "$SKILL_DIR/scripts/a.py" go' '```' >"$skill_example"
+printf '%s\n' 'Look with `python3 --version`.' >"$ref_example"
+inline_out=$(check_inline_python "$inline_root" 2>&1)
+assert_eq "$skill_example:3: python3 \"\$SKILL_DIR/scripts/a.py\" go" "$inline_out" "a script started by its path needs the flags too, and nothing else is reported"
+# The three programs that the skills start by their path read and print UTF-8 whatever the locale is.
+utf8_missing=$(find "$REPO_ROOT/plugins/$PLUGIN_NAME" -type f \( -name SKILL.md -o -path '*/references/*.md' \) \
+  -exec grep -HnE 'python3 .*(resolve_profile|xval|verified)\.py' {} + | grep -v -- '-X utf8')
+assert_eq "" "$utf8_missing" "the commands that start resolve_profile.py, xval.py and verified.py use -X utf8"
 rm -rf -- "$inline_root"
 
-# ── 3. bash -n on test scripts and batch template ───────────────
-for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh \
-          "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"; do
-  [ -e "$sh" ] || continue
-  if bash -n "$sh" 2>/dev/null; then
+# ── 3. bash -n on the test scripts, the generator and every shipped script ──
+# On macOS this shows that bash 3.2 can read them. It does not show it for the inside of a "$( )", which 3.2 reads only
+# when it runs the line. The generated copies below skills/ and .codex/ are byte-identical (codex-skills-parity).
+for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh "$REPO_ROOT/scripts"/*.sh \
+          "$REPO_ROOT/plugins/$PLUGIN_NAME/runtime/codex-pro-call" \
+          "$REPO_ROOT/plugins/$PLUGIN_NAME/skills"/*/scripts/*.sh \
+          "$REPO_ROOT/plugins/$PLUGIN_NAME/skills"/*/references/*.sh; do
+  if [ -r "$sh" ] && bash -n "$sh" 2>/dev/null; then   # a pattern without a match is a failure too
     pass "bash -n ok: ${sh#$REPO_ROOT/}"
   else
     fail "bash -n failed: ${sh#$REPO_ROOT/}"
@@ -121,6 +135,7 @@ for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh \
 done
 
 # ── 4. Batch template pinned by sha256 ──────────────────────────
+# spectra-scenario: tests / Batch template pinned by hash / reference hash
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 
@@ -176,6 +191,8 @@ YML
 # ci_check <file> : prints the lines that differ, "-" for a lost one and "+" for an added one
 ci_check() {
   [ -r "$1" ] || { echo "the workflow file is missing"; return 1; }
+  # Some characters end a line in YAML and not here (CR, U+0085, U+2028): the rest of a comment would be read as a key.
+  ! LC_ALL=C grep -n '[^ -~]' "$1" || { echo "a character that is not printable ASCII"; return 1; }
   diff -u "$ci_root/expected.yml" <(sed -E '/^[[:space:]]*(#|$)/d' "$1") | sed -n '3,$p' | grep '^[-+]'
   return "${PIPESTATUS[0]}"
 }
@@ -183,7 +200,38 @@ ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
 assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: it is the text with every required property"
 # A "#" line inside a command of several lines ("run: |", "run: >-") belongs to the command: it can switch the command
 # off, and ci_check would take it for a comment. So every command stands on one line.
-assert_eq "" "$(grep -nE '[|>][-+0-9]*$' "$ci_root/expected.yml")" "CI workflow: no command spans several lines"
+# Reported: a run: whose value does not start with a letter or a slash, a key that is written in another way, and a
+# plain value that goes on in the next line (#63).
+ci_several_lines() {
+  awk '/^ *(#|$)/ { next }
+       open && match($0, /[^ ]/) > open { print line }
+       { open = 0 }
+       /run["\047]? *:|\? *run/ {
+         if ($0 !~ /^ *(- )?run: [A-Za-z\/]/) { print; next }
+         open = index($0, "run:"); line = $0
+       }' "$1"
+}
+assert_eq "" "$(ci_several_lines "$ci_root/expected.yml")" "CI workflow: no command spans several lines"
+while IFS= read -r start; do
+  printf '      - name: x\n        %s\n          bash tests/run.sh\n        env:\n' "$start" >"$ci_root/several.yml"
+  assert_eq "        $start" "$(ci_several_lines "$ci_root/several.yml")" "CI workflow: '$start' with a second line is found"
+done <<'STARTS'
+run: |
+run: |2-
+run: >-
+run: >- # note
+run: "bash
+run: 'bash
+run:
+run: !!str |
+run: &a >-
+run: exec
+"run": >-
+run : >-
+? run
+STARTS
+printf '      - run: exec\n        name: x\n      - run: exec\n\n    env:\n' >"$ci_root/several.yml"
+assert_eq "" "$(ci_several_lines "$ci_root/several.yml")" "CI workflow: a command on one line is not reported"
 # spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
 # ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names it
 ci_broken() {
@@ -207,6 +255,11 @@ ci_broken "--smoke" '/--smoke$/d'
 ci_broken "if: github.event_name == 'push'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: github.event_name == 'push'/"
 ci_broken "continue-on-error" 's/^    timeout-minutes: 30$/    continue-on-error: true/'
 ci_broken "paths" 's/^    branches: \[main\]$/    paths: ["plugins\/**"]/'
+for end in '\r' '\302\205' '\342\200\250' '\342\200\251'; do   # what YAML reads as the end of the comment
+  { cat "$ci_workflow"; printf "# a comment${end}env: {X: y}\n"; } >"$ci_root/tests.yml"
+  ci_out=$(ci_check "$ci_root/tests.yml" 2>&1); ci_rc=$?
+  assert_eq 1 "$ci_rc" "CI workflow: a comment that holds the line end $end is refused"
+done
 ci_out=$(ci_check "$ci_root/none.yml" 2>&1); ci_rc=$?
 assert_eq 1 "$ci_rc" "CI workflow: a missing file is refused"
 assert_contains "$ci_out" "missing" "CI workflow: and the check says that it is missing"

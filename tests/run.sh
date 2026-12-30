@@ -109,6 +109,13 @@ run_layer() {
   local out exit_code=0
   out=$(bash "$layer_path" 2>&1) || exit_code=$?
   printf '%s\n' "$out"
+  # A call to a helper that does not exist is a check that did not run. The bash of macOS (3.2) does not end the layer
+  # (see lib/assert.sh), and prints "<script>: line N: <name>: command not found" like every bash. The second form is
+  # the message of lib/assert.sh in a layer that goes on because it ignores SIGTERM.
+  local line missing=""
+  while IFS= read -r line; do
+    case "$line" in "$LAYER_DIR"/*": line "*": command not found"|"FATAL: "*": command not found: a check did not run") missing="$line" ;; esac
+  done <<<"$out"
   # Parse "summary: N pass / N fail / N total" (strip ANSI colour codes first)
   local summary_line
   summary_line=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'summary: [0-9]+ pass / [0-9]+ fail' | tail -1)
@@ -118,7 +125,10 @@ run_layer() {
     f=$(printf '%s\n' "$summary_line" | sed -E 's/.*pass \/ ([0-9]+) fail.*/\1/')
     TOTAL_PASS=$((TOTAL_PASS + p))
     TOTAL_FAIL=$((TOTAL_FAIL + f))
-    if [ "$f" -eq 0 ] && [ "$exit_code" -eq 0 ]; then
+    if [ -n "$missing" ]; then
+      LAYERS_FAIL+=1
+      FAILED_LAYERS+=("$layer (a check did not run: ${missing#"$LAYER_DIR"/}; exit=$exit_code)")
+    elif [ "$f" -eq 0 ] && [ "$exit_code" -eq 0 ]; then
       LAYERS_PASS+=1
     else
       LAYERS_FAIL+=1

@@ -24,8 +24,9 @@ Vendored Swift runtime 以 `FileManager.homeDirectoryForCurrentUser` 取得
 checkout 舊的 tag：那會蓋掉被忽略的 `.claude/.idd/local.json`（見 `CLAUDE.md` 的 Development workflow
 第 7 項）。有哪些 skill 由 commit 決定，`main` 上的清單屬於下一版。
 
-tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改用 `main` 上的這一份，skill 清單以那個 tag 的
-`skills/` 目錄為準（`git ls-tree --name-only <tag> skills/`）。
+tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改用 `main` 上的這一份。照做時把指令裡的
+版本 tag 換成要測的那個 tag（這一份寫的是目前這一版），skill 清單以那個 tag 的 `skills/` 目錄為準
+（`git ls-tree --name-only '<tag>' skills/`）。
 
 ### 測試紀錄欄位
 
@@ -142,8 +143,9 @@ tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改�
 ### N4. 更新、重新安裝與 CLI rollback
 
 - [ ] 跑 `codex plugin marketplace upgrade codex-pro --json`，確認 Git snapshot refresh 成功。
-  這時的 marketplace 是用這一版的 tag 加入的，所以 commit 不能改變；結束碼是 0、`upgradedRoots` 是空的，
-  就是預期的結果。
+  這時的 marketplace 是用這一版的 tag 加入的，所以 commit 不能改變；結束碼是 0、commit 不變就是
+  預期的結果。`upgradedRoots` 通常是空的；加入 marketplace 之後還沒有啟動過 Codex 時，第一次更新會列出一筆，
+  也是正常的。
 - [ ] 跑 `codex plugin remove codex-pro@codex-pro --json` 後，再跑 `codex plugin add
   codex-pro@codex-pro --json`；開**另一個新 task**，再確認版本、N2 列出的 skill 與
   `$codex-setup`，並填好紀錄的「N4 更新並重裝之後」。
@@ -153,8 +155,9 @@ tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改�
 
 - [ ] 跑 `git ls-remote --tags https://github.com/PsychQuant/codex-pro 'v*'`，選出比這一版早、
   而且有 tag 的版本，以下寫成 `v<version>`。沒有更早的
-  tag 時，把以下的 `v<version>` 換成 `main` 上一個較早的 commit 的完整 SHA，並記下那個 commit 的
-  `.codex-plugin/plugin.json` 寫的版本。
+  tag 時，把以下的 `v<version>` 換成 `main` 上一個較早的 commit 的完整 SHA：它的
+  `.codex-plugin/plugin.json` 要寫著比這一版低的版本。記下那個版本；沒有這個檔的 commit 早於 0.8.0，
+  不是 Codex 原生套件，不要選。
 - [ ] 先不移除，直接跑 `codex plugin marketplace add PsychQuant/codex-pro --ref 'v<version>' --json`。
   預期：被拒絕，訊息含 `already added from a different source`，而且原本的安裝沒有改變。
   如果 CLI 改成直接換 ref，記下 CLI 版本並更新 README 的說明；先照「完整移除」移除乾淨，

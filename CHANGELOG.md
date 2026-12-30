@@ -40,6 +40,18 @@ Issue: [#60](https://github.com/PsychQuant/codex-pro/issues/60)
 - `tests/codex-plugin.sh` 的「過深巢狀」案例在每個 Python 與每台機器上結果相同。Python 3.14 的 JSON 解析器依 stack 大小決定深度上限，GitHub 的 Linux runner 讀得完原本的十萬層；案例改成一百萬層，並把 stack 設成 8 MB；macOS 上有些 Python 固定用 16 MB，一百萬層同樣放不下。
 - `tests/codex-runtime.sh` 的「啟動失敗時不編造 run id」檢查現在會執行。它呼叫的 `refute_contains` 此前只在 `tests/visual-xval.sh` 裡有定義，現在移到 `tests/lib/assert.sh`。
 
+Issue: [#63](https://github.com/PsychQuant/codex-pro/issues/63)
+
+- 測試裡沒有執行到的檢查不再算通過：呼叫不存在的檢查函式時，那個 layer 算失敗，並印出函式的名字與行號。此前只在畫面上留下一行 `command not found`，摘要仍是 0 失敗。macOS 內建的 bash 3.2 也適用，由 `tests/run.sh` 讀那一行判定。比較文字的三個檢查函式要收到三個引數，少了就算失敗。
+- `tests/visual-xval.sh` 檢查 SKILL.md 契約的那一段，要收到完整的答案才算通過。此前它中途停止也算通過，75 項性質因此沒有一項在檢查；其中兩項的文字後來改過，現在照目前的 SKILL.md 檢查。`tests/verified.sh` 沒有記到子行程的編號時算失敗，不再說它「已經不在」。
+- 做不出暫存目錄時，每個測試 layer 在第一項檢查之前就停下。此前它會把 fixture 寫進根目錄並繼續跑，留下的檔案還會影響下一次測試。
+- 在 git hook 裡跑測試（`GIT_DIR` 一類的變數指向目前的 repository）時，fixture 不再 commit 到那個 repository，也不再改它的 `user.name`。
+- `tests/static.sh` 的 `bash -n` 也讀 bundle 產生器、runtime wrapper 與每個 skill 附的腳本。CI workflow 只接受可列印的 ASCII 字元，因為有些字元在 YAML 裡會結束註解；跨行的指令不論用哪一種寫法都找得出來。
+- 補上審查指出的測試缺口：`codex-status` 的 U+2029、連續控制字元、欄位只在行首讀取、不在檔案開頭的欄位區塊；`codex-visual-xval` 讀設定檔時的 `-X utf8`；`codex-setup` 原生套件雜湊不符與不能執行的 wrapper，以及 Check 3 不寫入任何檔案（比對內容，不只看時間）。
+- `README.md` 與檢核表說明：0.8.0 以前的 commit 也裝得上，但裝到的是給 Claude Code 用的套件，所以不要選。
+- `tests/e2e-checklist.md`：用 `main` 的檢核表測舊的 tag 時，要把指令裡的版本 tag 換成要測的那一個；N4 說明 `upgradedRoots` 何時會列出一筆。檢查檢核表版本 tag 的測試也接受 `0.12.0-rc.1` 這種 pre-release 版本；「不寫 skill 數量」的檢查也找得到「11 skills」這種寫法。
+- `tests/e2e.sh` 在沒有 `timeout` 的 Mac 上先說明缺了什麼，不再把它當成測試結果。
+
 Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。
@@ -61,11 +73,40 @@ Issue: [#22](https://github.com/PsychQuant/codex-pro/issues/22)
 - `codex-batch` 的 skill 說明（frontmatter `description`）不再寫模型名稱：上一次換代時漏改的舊名稱留在這一行，來源與兩份產生的副本都是。現在寫「model and reasoning effort chosen per run」，與這個 skill 實際做法一致（每次執行時詢問，並給預設值）。
 - 新增模型名稱檢查（`tests/lib/model_literals.py`，由 `tests/static.sh` 執行）：`roles.yaml` 以外，已追蹤檔案裡的每個模型名稱都要列在 `tests/model-literals.allow.json`。清單分兩類，各自一份：`mirror` 是可以出現模型名稱的檔案，裡面的名稱必須等於 `roles.default.model`；`frozen` 是不跟著預設值走的名稱（釘住來源的 runtime、測試裡虛構的值、過去執行的紀錄），每一筆要有同一行上的錨點文字與理由，沒有錨點的同名字串仍然照 `mirror` 檢查。比對不分大小寫。`CHANGELOG.md`、`changelog/`、`openspec/` 與兩份 inventory 列出的產生檔不掃。之後 `default` 換代時，這個檢查會失敗到每一處都更新為止。
 
+Issue: [#83](https://github.com/PsychQuant/codex-pro/issues/83)
+
+- `codex-visual-xval` 兩輪請求送出之前，都用 `adjudicate` 的規則核對 run 裡的每一筆紀錄。此前有兩種情況請求照樣送出，整個 run 接著才被拒絕：`sam` 執行到一半被強制結束，留下沒有登記的 `anchors.json` 與 `sam_frames.json`；第一輪之前 `init` 的紀錄不見了。SKILL.md 說明前一種怎麼復原。
+
+Issue: [#84](https://github.com/PsychQuant/codex-pro/issues/84)
+
+- `codex-setup` 的 Check 2 找不到自己的目錄時會直接說明，不再改用 `PATH` 上的 `codex-call`。此前 `SKILL_DIR` 是空的或寫錯時，報告會說 runtime 可用，其實沒有檢查到這個 plugin 的 runtime。
+
+Issue: [#82](https://github.com/PsychQuant/codex-pro/issues/82)
+
+- `codex-status` 也跳脫 `$`。Codex CLI 會把兩個 `$` 之間的文字當成數學式，所以 `file:app/$post/$id.tsx` 之類的值會少字，或多出反斜線。
+- `codex-visual-xval` 的放大輪請求如果在程式啟動之前就失敗，下一次請求不再要求上一次留下的 `prompt_zoom.md` 還在：那個檔案本來就會重寫。
+- `codex-visual-xval` 的 SKILL.md 說明怎麼看 `codex-call --help` 失敗的原因，以及紀錄檔要先復原，放大輪才能再用。
+- `codex-setup` 的 Check 5 在 `python3` 不能執行時照實說明，不再說是 profile 有錯。
+- 靜態測試也檢查以路徑啟動腳本的 `python3` 指令：少了 `-I -B` 就會從 `PYTHONPATH` 載入模組。
+
+Issue: [#71](https://github.com/PsychQuant/codex-pro/issues/71)
+
+- `codex-status` 的表格照原樣顯示檔名與欄位裡的 Markdown 符號。此前只跳脫反斜線與 `|`，`file:src/__init__.py` 會顯示成 `file:src/init.py`，`<b>` 與連結也會變成格式。
+
+Issue: [#68](https://github.com/PsychQuant/codex-pro/issues/68)
+
+- `codex-visual-xval` 送出放大輪請求之前，先核對帳本裡已登記的第一輪紀錄。此前紀錄壞掉時請求照樣送出，接著 `adjudicate` 才拒絕整個 run，那一次放大輪就浪費了。
+
+Issues: [#64](https://github.com/PsychQuant/codex-pro/issues/64), [#67](https://github.com/PsychQuant/codex-pro/issues/67)
+
+- `codex-setup` 的 Check 3 與 Check 4 遇到不能執行的 `python3` 時，說明是「找不到或無法執行」，並先請使用者看直譯器自己的訊息。
+- `codex-visual-xval` 遇到不能啟動的 `codex-call` 時回報 `runtime_unavailable` 與結束碼，不再說它太舊。`codex-setup` 對 `PATH` 上的 `codex-call` 也這樣分。
+
 Issue: [#56](https://github.com/PsychQuant/codex-pro/issues/56)
 
 - `codex-status` 的表格恢復有列。此前建表的程式把檔案清單當成引數收下，卻從標準輸入讀；`python3 -` 的標準輸入就是程式本身，已經讀完，所以不論有哪些結果檔，表格都只有表頭。
 - 整個 skill 現在是一個 Bash 區塊，由它掃描、套用 `--skill`、讀 frontmatter 並印出全部的回答，不再由模型組合片段。區塊用 `python3 -I -B -X utf8` 執行，不載入專案裡與模組同名的檔案，也不留下 `__pycache__`。
-- 只列 `.codex-pro/` 裡的一般檔案，每個檔案一列，依檔名排序；`.codex-pro` 本身可以是 symlink。檔案裡的值與檔名不會改變表格：控制字元、Unicode 換行字元與不是 UTF-8 的位元組換成空白，反斜線與 `|` 會跳脫。空的欄位顯示 `—`。
+- 只列 `.codex-pro/` 裡的一般檔案，每個檔案一列，依檔名排序；`.codex-pro` 本身可以是 symlink。檔案裡的值與檔名不會改變表格：控制字元、Unicode 換行字元與不是 UTF-8 的位元組換成空白，反斜線與 `|` 會跳脫（其他 Markdown 符號見上面的 #71）。空的欄位顯示 `—`。
 - `--skill` 沒有符合的檔案時印出一行說明，結束碼是 0。
 - `tests/status.sh` 執行出貨的 SKILL.md 裡的那個區塊，並比對全部輸出。此前測試跑的是另抄的一份邏輯，所以看不出出貨的那一份沒有輸出。
 
@@ -92,6 +133,12 @@ Issue: [#15](https://github.com/PsychQuant/codex-pro/issues/15)、[#8](https://g
 - 原生 Codex 版的三個 producer skill 現在由來源檔的 resolver 改寫而成（只換宿主說明、runtime 目錄與套件標記三處），產生結果與上一版逐位元相同；產生後若還留有 Claude 套件的字樣，生成會失敗。
 - 契約第 4 節（`references/profile-contract.md`）寫明：`codex-call` 沒有穩定性保證（PsychQuant/parallel-ai-agents#35 追蹤），自己呼叫它的 external consumer 要釘選（commit 或 SHA-256）、啟動時先做不連網的 smoke check、失敗時分類並停下。codex-pro 不依賴 PATH 上的 `codex-call`，所以不宣告 `parallel-ai-agents` 的最低版本。
 - 這次在 Linux 容器裡實作：resolver 以 fixture 測過，自帶 runtime 的實際執行（需要 macOS 與 Swift）沒有跑。
+
+Issue: [#57](https://github.com/PsychQuant/codex-pro/issues/57)
+
+- `openspec/specs/setup/spec.md` 寫明 `/codex-pro:codex-setup` 的 plugin manifest 自我檢查讀哪一份檔案：正在執行的 plugin 自己的 `.claude-plugin/plugin.json`，目前工作目錄是哪裡都一樣。檢查不從目前工作目錄或 `PYTHONPATH` 載入模組，也不在那裡寫入任何東西。此前規格只要求有這項檢查，把 #53 的修正改回去也不算違反規格。
+- 同一份規格改正一句過時的話。Claude Code 版不再保留原本的 PATH 查找：它從自己的目錄找自帶的 `runtime/codex-pro-call`，只有舊式鏡像（沒有可以執行的 wrapper 檔，也沒有 plugin manifest）才用 PATH 上的 `codex-call`。
+- `tests/setup.sh` 裡檢查這些 scenario 的測試加上 `spectra-scenario` 標記。「不寫入任何東西」改成比對執行前後的檔案清單，此前只找 `__pycache__` 與 `.pyc`；`$codex-setup` 的 runtime 檢查改成執行產生的 SKILL.md 裡那一段，此前測的是測試檔裡的一份複本。規格的「passing environment」例子原本沒有測試，現在三項檢查的出貨區塊會在全部就緒的環境裡執行，SKILL.md 的全綠範例的檢查項目、狀態、處理方式與總結句也要與規格的例子一致。`codex-setup` 的行為沒有改變。
 
 Issue: [#25](https://github.com/PsychQuant/codex-pro/issues/25)
 

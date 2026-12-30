@@ -53,10 +53,16 @@ Claude Code 載入本 skill 時會顯示本 skill 的 base directory。先以該
 設定 `SKILL_DIR`，不得從目前工作目錄推測，再執行以下純 read-only Bash：
 
 ```bash
-BUNDLE_ROOT="$(cd "$SKILL_DIR/../.." && pwd -P)"
+if [ -n "${SKILL_DIR:-}" ] && [ -f "$SKILL_DIR/SKILL.md" ]; then
+  BUNDLE_ROOT="$(cd "$SKILL_DIR/../.." && pwd -P)"
+else
+  BUNDLE_ROOT=""
+fi
 wrapper="$BUNDLE_ROOT/runtime/codex-pro-call"
 
-if [ ! -L "$BUNDLE_ROOT/runtime" ] && [ -d "$BUNDLE_ROOT/runtime" ] && [ ! -L "$wrapper" ] && [ -f "$wrapper" ] && [ -x "$wrapper" ]; then
+if [ -z "$BUNDLE_ROOT" ]; then
+  echo "skill directory not found path=${SKILL_DIR:-}"
+elif [ ! -L "$BUNDLE_ROOT/runtime" ] && [ -d "$BUNDLE_ROOT/runtime" ] && [ ! -L "$wrapper" ] && [ -f "$wrapper" ] && [ -x "$wrapper" ]; then
   wrapper_status=0
   wrapper_output=$("$wrapper" --check 2>&1) || wrapper_status=$?
   if [ "$wrapper_status" -eq 0 ]; then
@@ -91,6 +97,7 @@ fi
 | `unavailable ... error=unsupported_platform` | ✗ | producer 僅支援 macOS | consumer skills 仍可使用 |
 | `unavailable ... error=swift_missing` | ✗ | 找不到可執行的 Swift compiler | 安裝或修復 Xcode Command Line Tools |
 | `unavailable error=runtime_unavailable` | ✗ | 無 bundled runtime，也無 legacy PATH 相容路徑 | 更新或重新安裝 codex-pro |
+| `skill directory not found path=...` | ✗ | 找不到本 skill 的目錄，runtime 沒有檢查，也沒有使用 PATH 上的 `codex-call` | 把 `SKILL_DIR` 設成本 skill 的目錄，再執行這一段 |
 
 > codex-pro 自帶 `codex-call`（`runtime/codex-pro-call` 驗過雜湊才執行 `runtime/codex-call`），不需要另外安裝
 > `parallel-ai-agents`，也不使用 PATH 上的 `codex-call`（#15）。runtime 放在 `runtime/` 而不是 `bin/`：Claude Code
@@ -231,7 +238,8 @@ fi
 |---|---|
 | `route=chatgpt` | `Sign-in: ChatGPT（預設；狀態見 OAuth token 一列）. API key: 未選用.` |
 | `route=api-key` | `Sign-in: API key（global profile 選用）. 這一版自帶的 codex-call 還沒有 API key 傳輸，producer skills 會以 auth_unsupported 停下、不會改用 ChatGPT 登入；把 ~/.codex-pro/profile.yaml 的 auth 改回 chatgpt 即可.` |
-| `route=unresolved` | `Sign-in: 無法判定 — profile 無法解析（<第二行的 error=profile_invalid … 原樣>）；producer skills 會以 profile_invalid 停下.` |
+| `route=unresolved`，第二行以 `error=profile_invalid` 開頭 | `Sign-in: 無法判定 — profile 無法解析（<第二行原樣>）；producer skills 會以 profile_invalid 停下.` |
+| `route=unresolved`，第二行是別的內容或沒有第二行 | `Sign-in: 無法判定 — 找不到或無法執行 python3（<第二行原樣>）；producer skills 也讀不到 profile.` |
 | `api_key_env=set` 而且 route 是 `chatgpt` | 多一行 `環境裡有 OPENAI_API_KEY 或 CODEX_API_KEY；它不會讓 codex-pro 改走 API key，要用得明確選擇.` |
 
 ## Readiness Report 輸出

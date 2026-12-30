@@ -4,9 +4,10 @@
 A program is inline when Python reads it from standard input (`python3 -`, or no program at all) or from the command
 line (`python3 -c`, `python3 -m`). Python then looks for modules in the current directory first, which is the user's
 project. -I leaves that directory and the PYTHON* variables out; -B writes no __pycache__. A script that is started by
-its path is not inline: Python looks beside the script.
+its path is not inline: Python looks beside the script. It does look in PYTHONPATH too, which can name the project (#70);
+with --scripts such a call needs the two flags as well.
 
-Usage: inline_python.py FILE...
+Usage: inline_python.py [--scripts] FILE...
 A Markdown file is read outside its fenced blocks too, except blocks marked as another language than a shell; every
 other file is read as shell. A comment line is not read. Prints `FILE:LINE: COMMAND` for each call that is none of
 the safe forms below, so a form this script does not know is reported. It does not see an interpreter that is held in a
@@ -25,10 +26,12 @@ SHELL = ("", "bash", "sh", "shell", "zsh", "console")
 CALL = re.compile(r"""(?<![\w.-])python[0-9.]*(?![\w.-])["']?""")
 # what may follow the word: the two flags first (or after a -X or -W with its value); the path of a .py file, after any
 # option that names no program; a version option
-SAFE = re.compile(r"""[ \t]+(?:(?:-[XW][ \t]+\S+[ \t]+)*(?:-I[ \t]+-B(?!\w)|-B[ \t]+-I(?!\w)|-(?:IB|BI)[cm]?(?!\w))"""
-                  r"""|(?:-(?:[bBdEIOqsSuvx]+|[XW][ \t]*\S+)[ \t]+)*"""
-                  r"""(?:"[^"-][^"]*\.py"|'[^'-][^']*\.py'|[^\s"'$`<>|;&()-][^\s"'`<>|;&()]*\.py)(?=[\s<>|;&)`]|$)"""
-                  r"""|-(?:V|VV|h|-version|-help)(?!\w))""")
+FLAGS = r"""(?:-[XW][ \t]+\S+[ \t]+)*(?:-I[ \t]+-B(?!\w)|-B[ \t]+-I(?!\w)|-(?:IB|BI)[cm]?(?!\w))"""
+SCRIPT = (r"""(?:-(?:[bBdEIOqsSuvx]+|[XW][ \t]*\S+)[ \t]+)*"""
+          r"""(?:"[^"-][^"]*\.py"|'[^'-][^']*\.py'|[^\s"'$`<>|;&()-][^\s"'`<>|;&()]*\.py)(?=[\s<>|;&)`]|$)""")
+VERSION = r"""-(?:V|VV|h|-version|-help)(?!\w)"""
+SAFE = re.compile(rf"""[ \t]+(?:{FLAGS}|{SCRIPT}|{VERSION})""")
+SAFE_SCRIPTS = re.compile(rf"""[ \t]+(?:{FLAGS}|{VERSION})""")
 # the word as text and not as a command: an argument of command -v or of uv, a test like [ -x .../python ], a message
 # that echo prints, the name in backticks
 LOOKUP = re.compile(r"""(?:(?:command[ \t]+-v|which|type(?:[ \t]+-\w+)?|uv)[ \t]+["']?|--python[ \t]+["']?[^\s"']*"""
@@ -63,12 +66,12 @@ def shell_lines(path, text):
             yield first + 1, line, shell[first]
 
 
-def unsafe(line, shell):
+def unsafe(line, shell, safe=SAFE):
     """The Python calls in one line that may be inline and lack -I -B."""
     for call in CALL.finditer(line):
         rest = line[call.end():]
         before = line[:call.start()]
-        if SAFE.match(rest) or (LOOKUP.search(before) and not RUN.match(rest)):
+        if safe.match(rest) or (LOOKUP.search(before) and not RUN.match(rest)):
             continue
         if QUOTED.search(before) and rest.startswith("`"):
             continue
@@ -78,6 +81,9 @@ def unsafe(line, shell):
 
 
 def main(argv):
+    safe = SAFE_SCRIPTS if argv[1:2] == ["--scripts"] else SAFE
+    if safe is SAFE_SCRIPTS:
+        argv = argv[1:]
     if len(argv) < 2:
         sys.stderr.write(__doc__)
         return 64
@@ -90,7 +96,7 @@ def main(argv):
             sys.stderr.write("%s: %s\n" % (path, error))
             return 2
         for number, line, shell in shell_lines(path, text):
-            for command in unsafe(line, shell):
+            for command in unsafe(line, shell, safe):
                 print("%s:%d: %s" % (path, number, command))
                 found += 1
     return 1 if found else 0

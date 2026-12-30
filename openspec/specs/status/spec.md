@@ -195,7 +195,7 @@ code:
 
 A result file is a regular file directly in `.codex-pro/` whose name ends in `.md` and does not start with a dot; a symbolic link, a directory or a FIFO is not one. `.codex-pro` itself MAY be a symbolic link to a directory. The block SHALL parse YAML frontmatter from each result file, and emit a markdown table to stdout with the columns (in order): `filename`, `skill type`, `target / task`, `outcome summary`, `timestamp`, `error`. The table SHALL hold exactly one row for each result file, sorted by file name; a file name that holds a newline or bytes that are not UTF-8 SHALL NOT stop the other rows. Heterogeneous frontmatter SHALL be reconciled per the design D2 mapping: `skill type` derived from filename prefix; `target / task` from frontmatter `target` (review / adversarial-review / visual-xval / verified) or `task_description` truncated to 50 characters (rescue); `outcome summary` from `findings_count` (review) or `outcome` enum value (rescue / verified) or the literal `4/4 sections` (adversarial-review) or the frontmatter `agreement_rate` rendered as a percentage followed by ` agreement` (visual-xval); `timestamp` from the filename ISO8601 portion truncated to date + HH:MM; `error` from frontmatter `error` field. Missing fields SHALL render as `—` (em dash) rather than crash or omit the row. A field with nothing after it on its own line is missing; it SHALL NOT take the next line as its value.
 
-A value from a file, or a file name, SHALL NOT change the table. After the truncation, a run of control characters, of line separators (U+2028, U+2029) or of bytes that are not UTF-8 becomes one space, then each `\` is escaped, and then each `|`.
+A value from a file, or a file name, SHALL NOT change the table. After the truncation, a run of control characters, of line separators (U+2028, U+2029) or of bytes that are not UTF-8 becomes one space, and then every character that Markdown could read as markup is escaped with a backslash: `\`, `|`, `_`, `*`, a backtick, `<`, `[`, `~`, `&`, `@` and `$`, the colon of `://` and the dot after `www`.
 
 #### Scenario: Populated .codex-pro/ produces a markdown table
 
@@ -255,8 +255,8 @@ A value from a file, or a file name, SHALL NOT change the table. After the trunc
 
 #### Scenario: Markdown in values and names is literal
 
-- **WHEN** a file name or frontmatter value contains Markdown formatting, backticks, a link, an image, an automatic link, an HTML tag or a character reference
-- **THEN** each cell SHALL display the literal text after truncation and control character replacement, with no inline formatting, link, image, HTML or character reference expansion
+- **WHEN** a file name or frontmatter value contains Markdown formatting, backticks, a link, an image, a bare address, a formula, an HTML tag or a character reference
+- **THEN** each cell SHALL display the literal text after truncation and control character replacement, with no inline formatting, image, HTML, formula or character reference expansion, and with no link whose text differs from its target
 - **AND** `file:src/__init__.py` SHALL retain all four underscores and a backslash between literal backticks SHALL appear only once
 - **AND** the table SHALL retain one six-cell row per result file
 
@@ -384,6 +384,31 @@ code:
   - scripts/generate-codex-skills.sh
   - skills/codex-status/SKILL.md
   - tests/status.sh
+-->
+
+<!-- @trace
+source: idd-82-review-leftovers
+updated: 2026-12-30
+code:
+  - .codex/skills/codex-setup/SKILL.md
+  - .codex/skills/codex-status/SKILL.md
+  - .codex/skills/codex-visual-xval/SKILL.md
+  - .codex/skills/codex-visual-xval/scripts/xval.py
+  - CHANGELOG.md
+  - plugins/codex-pro/skills/codex-setup/SKILL.md
+  - plugins/codex-pro/skills/codex-status/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/SKILL.md
+  - plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py
+  - skills/codex-setup/SKILL.md
+  - skills/codex-status/SKILL.md
+  - skills/codex-visual-xval/SKILL.md
+  - skills/codex-visual-xval/scripts/xval.py
+  - tests/lib/inline_python.py
+  - tests/setup.sh
+  - tests/static.sh
+  - tests/status.sh
+  - tests/verified.sh
+  - tests/visual-xval.sh
 -->
 
 ---

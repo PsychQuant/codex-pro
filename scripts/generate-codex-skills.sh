@@ -625,10 +625,16 @@ Codex 載入本 skill 時會提供 active `SKILL.md` 的絕對路徑。先以該
 目錄設定 `SKILL_DIR`，不得從目前工作目錄推測，再執行以下純 read-only Bash：
 
 ```bash
-BUNDLE_ROOT="$(cd "$SKILL_DIR/../.." && pwd -P)"
+if [ -n "${SKILL_DIR:-}" ] && [ -f "$SKILL_DIR/SKILL.md" ]; then
+  BUNDLE_ROOT="$(cd "$SKILL_DIR/../.." && pwd -P)"
+else
+  BUNDLE_ROOT=""
+fi
 wrapper="$BUNDLE_ROOT/bin/codex-pro-call"
 
-if [ ! -L "$BUNDLE_ROOT/bin" ] && [ -d "$BUNDLE_ROOT/bin" ] && [ ! -L "$wrapper" ] && [ -f "$wrapper" ] && [ -x "$wrapper" ]; then
+if [ -z "$BUNDLE_ROOT" ]; then
+  echo "skill directory not found path=${SKILL_DIR:-}"
+elif [ ! -L "$BUNDLE_ROOT/bin" ] && [ -d "$BUNDLE_ROOT/bin" ] && [ ! -L "$wrapper" ] && [ -f "$wrapper" ] && [ -x "$wrapper" ]; then
   wrapper_status=0
   wrapper_output=$("$wrapper" --check 2>&1) || wrapper_status=$?
   if [ "$wrapper_status" -eq 0 ]; then
@@ -665,6 +671,7 @@ fi
 | `unavailable ... error=unsupported_platform` | ✗ | producer 僅支援 macOS | consumer skills 仍可使用 |
 | `unavailable ... error=swift_missing` | ✗ | 找不到可執行的 Swift compiler | 安裝或修復 Xcode Command Line Tools |
 | `unavailable error=runtime_unavailable` | ✗ | 無 bundled runtime，也無 legacy PATH 相容路徑 | 更新或重新安裝 codex-pro |
+| `skill directory not found path=...` | ✗ | 找不到本 skill 的目錄，runtime 沒有檢查，也沒有使用 PATH 上的 `codex-call` | 把 `SKILL_DIR` 設成本 skill 的目錄，再執行這一段 |
 
 > **Claude Code 專用 manifest self-check 已由 Codex bundle 完整性檢查取代。**
 >

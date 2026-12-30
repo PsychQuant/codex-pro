@@ -18,6 +18,7 @@ XVAL_DIR="$REPO_ROOT/plugins/codex-pro/skills/codex-visual-xval"
 SCRIPTS="$XVAL_DIR/scripts"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+umask 022   # a run below a folder that other accounts can write to is refused, so no case may depend on the caller's umask
 # The login check finds the home directory the way codex-call (Foundation) does: CFFIXED_USER_HOME when
 # set, otherwise the account's own home. The suite points both at its fake one (round 7, Y7).
 export CFFIXED_USER_HOME="$WORK/home"
@@ -93,9 +94,11 @@ checks = {
     "ledger": "`$RUN/ledger.json`" in body and "例外只有兩種：尚未封存的那一輪 Claude 答案" in body,   # round 10: the profile is the second
     "compare_stops": "但照樣比對" not in body and "不比對" in body,
     "no_outside_text": "不帶 xval 以外的文字" in body and "否則寫 `invalid`" in body,
-    "profile_field_only": "不帶原值" in body,
+    "resolver_utf8": 'python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py"' in body,   # its output is read as UTF-8
+    "profile_field_only": "不帶使用者的原值" in body,
     # round 10 (C1, C2, C3, C5, D3, D9): the ledger's reach, the fifth source, derived records, the runtime class
-    "already_done_by_ledger": "移開再放回不會讓一步重來" in body and "`hires/`" in body.split("紀錄是 xval 各步驟以固定名字寫下的檔")[1][:300],
+    "already_done_by_ledger": "移開再放回不會讓一步重來" in body
+        and bool(re.search(r"紀錄是帳本追蹤的固定名字(?:(?!都不是紀錄).)*`hires/`", body, re.DOTALL)),
     "fifth_source": "外來文字只有這六種" in body and "Claude 答案裡的文字" in body and "Codex 的回覆" in body,   # round 11
     "derived_records": "推導出來的紀錄要連來源一起核對過才呈現" in body,
     "runtime_before_login": bool(re.search(r"解析 runtime，失敗就以那個錯誤停下（在登入檢查之前", body)),
@@ -133,12 +136,13 @@ checks = {
     "zoom_subagent": "- Agent" in fm and "zoom_prompt.md" in body and "subagent" in body,
     "limitations": "兩個模型一致不代表正確" in body,
 }
-print(" ".join(f"{k}={'ok' if v else 'MISSING'}" for k, v in checks.items()))
+missing = [k for k, v in checks.items() if not v]
+print(f"{len(checks)} properties, missing: {' '.join(missing) or 'none'}")
 PY
-)
-case "$skill_check" in
-  *MISSING*) fail "SKILL.md states the visual-xval contract: $skill_check" ;;
-  *) pass "SKILL.md states the visual-xval contract ($skill_check)" ;;
+) || skill_check="the check itself stopped: $skill_check"
+case "$skill_check" in   # only the whole answer passes: a check that stopped half way prints something else (#63)
+  [0-9]*" properties, missing: none") pass "SKILL.md states the visual-xval contract ($skill_check)" ;;
+  *) fail "SKILL.md states the visual-xval contract: ${skill_check:-no answer}" ;;
 esac
 # Round 3 (T8, T9): the other documents say what the program does.
 case "$(cat "$XVAL_DIR/references/vocab-format.md")" in
@@ -888,6 +892,8 @@ assert_eq "$before" "$(cd "$shadow" && find . ! -path './run/profile.json' -prin
 
 # A script invoked by its path excludes the current directory but still
 # needs isolation from PYTHONPATH. Run the actual resolver and xval calls.
+# spectra-scenario: config / A project on PYTHONPATH defines a standard module
+# spectra-scenario: visual-xval / A project on PYTHONPATH confirms privacy
 mkdir -p "$shadow/from-path"
 ( cd "$shadow" && unset PYTHONDONTWRITEBYTECODE &&
   HOME="$WORK/p41/home" SKILL_DIR="$(dirname "$SKILL")" RUN=from-path PYTHONPATH="$shadow" \
@@ -1481,6 +1487,7 @@ assert_contains "$RUN_OUT" '"error": "target_invalid"' "a run with 13 images is 
 assert_contains "$RUN_OUT" "at most 12 images" "the refusal states the limit of 12 images"
 
 # Runtime image capability preflight: an old runtime is refused before anything is sent.
+# spectra-scenario: visual-xval / The help command fails
 MOCK_HELP_FAIL=1 CFFIXED_USER_HOME="$WORK/nologin" xval ask --run "$WORK/run1" --round 1
 assert_eq "5" "$RUN_STATUS" "a failed --help stops ask (#67)"
 assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a failed --help takes precedence over missing login"
@@ -1916,29 +1923,97 @@ rm -f "$WORK/mock.log" "$WORK/prompts.txt"
 printf '{"answers": {"z01.png": {"value": false}}}\n' > "$WORK/run5/zoom_claude.json"
 xval seal --run "$WORK/run5" --zoom
 
-# A zoom request cannot rescue a run whose earlier records no longer match (#68).
-for record in prompt_round1.md frames/f08.png; do
+# A zoom request cannot rescue a run whose earlier records no longer match (#68). Every entry of the ledger is tried:
+# the records at the top of the run and one of the frames, the last one changed and the others removed.
+# spectra-scenario: visual-xval / A first-round record no longer matches before zoom
+ledger_names=$(python3 -c 'import json, sys
+names = sorted(json.load(open(sys.argv[1])))
+print("\n".join(n for n in names if "/" not in n and n != "requests.json"))' "$WORK/run5/ledger.json")
+assert_contains "$ledger_names" "codex_round1.md" "the ledger of the run lists the records of the first round"
+for record in $ledger_names frames/f08.png; do
   broken="$WORK/run5-broken"
   rm -rf "$broken"; cp -R "$WORK/run5" "$broken"
-  if [ "$record" = prompt_round1.md ]; then
-    rm "$broken/$record"
-  else
+  if [ "$record" = frames/f08.png ]; then
     printf 'changed' >> "$broken/$record"
+  else
+    rm "$broken/$record"
   fi
   rm -f "$WORK/mock.log"
   ask_with "$WORK/zoom_reply.md" "$broken" zoom
-  assert_contains "$RUN_OUT" '"error": "target_invalid"' "a broken $record stops zoom (#68)"
-  assert_contains "$RUN_OUT" "$record" "the zoom refusal identifies $record"
-  assert_contains "$RUN_OUT" "nothing was sent" "the zoom refusal confirms no request for a broken $record"
+  case "$RUN_OUT" in
+    *'"error": "target_invalid"'*"$record"*"nothing was sent"*) pass "a broken $record stops zoom and is named (#68)" ;;
+    *) fail "a broken $record stops zoom and is named (#68): $RUN_OUT" ;;
+  esac
   assert_no_file "$WORK/mock.log" "no request is sent for a broken $record"
   assert_eq "$(cat "$WORK/run5/requests.json")" "$(cat "$broken/requests.json")" "a broken $record leaves zoom unused"
 done
 
-# The additional check covers entered records only. Keep the existing checks on zoom's own inputs.
-cp -R "$WORK/run5" "$WORK/run5-extra"
-printf 'unentered\n' > "$WORK/run5-extra/frames/f99.png"
+# A ledger key that leads out of the run is no record: the file it names is not opened.
+rm -rf "$WORK/run5-key"; cp -R "$WORK/run5" "$WORK/run5-key"
+printf 'outside\n' > "$WORK/outside.txt"
+python3 - "$WORK/run5-key/ledger.json" <<'PY'
+import json, sys
+entries = json.load(open(sys.argv[1])); entries["../outside.txt"] = "0" * 64
+json.dump(entries, open(sys.argv[1], "w"))
+PY
+ask_with "$WORK/zoom_reply.md" "$WORK/run5-key" zoom
+assert_eq "0" "$RUN_STATUS" "a ledger key outside the run is not read as a record of it"
+
+# A request that never started is taken back, and its prompt is written again by the next one.
+rm -rf "$WORK/run5-start"; cp -R "$WORK/run5" "$WORK/run5-start"
+cp "$BUNDLE/runtime/codex-pro-call" "$WORK/wrapper"
+{ sed 1q "$WORK/wrapper"; printf '[ "${1:-}" != --help ] || chmod a-x "$0"\n'; sed 1d "$WORK/wrapper"; } > "$BUNDLE/runtime/codex-pro-call"
+ask_with "$WORK/zoom_reply.md" "$WORK/run5-start" zoom
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a zoom request whose program cannot start is not sent"
+cat "$WORK/wrapper" > "$BUNDLE/runtime/codex-pro-call"; chmod +x "$BUNDLE/runtime/codex-pro-call"
+assert_file "$WORK/run5-start/prompt_zoom.md" "its prompt is still there"
+rm -f "$WORK/run5-start/prompt_zoom.md"
+ask_with "$WORK/zoom_reply.md" "$WORK/run5-start" zoom
+assert_eq "0" "$RUN_STATUS" "and the next zoom request does not wait for that prompt"
+
+# A record without an entry makes adjudicate refuse the run as well (#83). `sam` writes three of them and enters them as
+# it ends, so a step that was killed leaves them so.
+# spectra-scenario: visual-xval / A record without an entry stops the zoom request
+for record in anchors.json sam_frames.json track.json frames/f99.png; do
+  rm -rf "$WORK/run5-extra" "$WORK/mock.log"; cp -R "$WORK/run5" "$WORK/run5-extra"
+  printf '{}\n' > "$WORK/run5-extra/$record"
+  ask_with "$WORK/zoom_reply.md" "$WORK/run5-extra" zoom
+  case "$RUN_OUT" in
+    *'"error": "target_invalid"'*"$record is not in the run's ledger; nothing was sent"*) pass "$record without an entry stops zoom and is named (#83)" ;;
+    *) fail "$record without an entry stops zoom and is named (#83): $RUN_OUT" ;;
+  esac
+  assert_no_file "$WORK/mock.log" "no zoom request is sent with $record without an entry"
+done
+rm "$WORK/run5-extra/frames/f99.png"
 ask_with "$WORK/zoom_reply.md" "$WORK/run5-extra" zoom
-assert_eq "0" "$RUN_STATUS" "an unentered file outside the zoom inputs does not block zoom (#68)"
+assert_eq "0" "$RUN_STATUS" "once that file is gone, zoom can still be asked"
+
+# The same rule before round 1: every record, not only those that the request reads (#83).
+# spectra-scenario: visual-xval / A record of init is gone before round 1
+new_run "$WORK/run5-first"
+ledger_names=$(python3 -c 'import json, sys
+print("\n".join(n for n in sorted(json.load(open(sys.argv[1]))) if "/" not in n))' "$WORK/run5-first/ledger.json")
+assert_contains "$ledger_names" "init_attempt.json" "the ledger before round 1 lists the attempt of init"
+for record in $ledger_names frames/f08.png anchors.json; do
+  broken="$WORK/run5-broken"
+  rm -rf "$broken" "$WORK/mock.log"; cp -R "$WORK/run5-first" "$broken"
+  if [ "$record" = anchors.json ]; then printf '{}\n' > "$broken/$record"; else rm "$broken/$record"; fi
+  ask_with "$WORK/codex_reply.md" "$broken" 1
+  case "$RUN_OUT" in
+    *'"error": "target_invalid"'*"$record"*"nothing was sent"*) pass "a broken $record stops round 1 and is named (#83)" ;;
+    *) fail "a broken $record stops round 1 and is named (#83): $RUN_OUT" ;;
+  esac
+  assert_no_file "$WORK/mock.log" "no request of round 1 is sent for a broken $record"
+  assert_no_file "$broken/requests.json" "a broken $record leaves round 1 unused"
+done
+{ sed 1q "$WORK/wrapper"; printf '[ "${1:-}" != --help ] || chmod a-x "$0"\n'; sed 1d "$WORK/wrapper"; } > "$BUNDLE/runtime/codex-pro-call"
+ask_with "$WORK/codex_reply.md" "$WORK/run5-first" 1
+assert_contains "$RUN_OUT" '"error": "runtime_unavailable"' "a request of round 1 whose program cannot start is not sent"
+cat "$WORK/wrapper" > "$BUNDLE/runtime/codex-pro-call"; chmod +x "$BUNDLE/runtime/codex-pro-call"
+assert_file "$WORK/run5-first/prompt_round1.md" "the prompt of round 1 is still there"
+rm -f "$WORK/run5-first/prompt_round1.md"
+ask_with "$WORK/codex_reply.md" "$WORK/run5-first" 1
+assert_eq "0" "$RUN_STATUS" "and the next request of round 1 does not wait for that prompt"
 rm -f "$WORK/mock.log" "$WORK/prompts.txt"
 ask_with "$WORK/zoom_reply.md" "$WORK/run5" zoom
 assert_eq "0" "$RUN_STATUS" "the zoom round exits 0"

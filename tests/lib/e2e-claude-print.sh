@@ -44,6 +44,12 @@ invoke_skill_via_claude_print() {
     INVOKE_OUTPUT=""
     return 3
   fi
+  if ! command -v timeout >/dev/null 2>&1; then   # macOS has none of its own
+    echo "ERROR: 'timeout' not in PATH (GNU coreutils; brew install coreutils)" >&2
+    INVOKE_EXIT=3
+    INVOKE_OUTPUT=""
+    return 3
+  fi
 
   local attempt
   for attempt in 1 2 3; do
