@@ -260,7 +260,7 @@ import media  # noqa: E402
 import result_file  # noqa: E402
 from run_files import (Stop, Step, INPUTS, adopt_run_dir, append_text, checked, checked_comparison,  # noqa: E402
                        checked_inputs, differences, discard, done, dump, failure, initialised, is_run_dir, keeps_error,
-                       ledger,
+                       is_record, ledger,
                        ledger_usable, named_run, present,
                        load, neutral_names, now_iso, remove, requested, run_dir, scratch, uses_up, write_bytes,
                        write_text)
@@ -781,8 +781,13 @@ def before_request(run: str, rnd: str) -> None:
         raise Stop("target_invalid", "Claude's answers are not sealed; nothing was sent")
     # what is sent is what was sealed, asked about the inputs as init wrote them (U6; round 9); a reply file there
     # before the request is not codex-call's, so it stops the request (round 12, G3)
-    reads = (("zoom_plan.json", "zoom_prompt.md", "crops/", "comparison.json", "codex_zoom.md") if rnd == "zoom"
-             else INPUTS + ("codex_round1.md",))   # D1
+    if rnd == "zoom":
+        # A broken first-round record would make adjudication impossible (#68). Check only recognised
+        # ledger names in addition to zoom's own inputs, which still need checks even without an entry.
+        reads = ("zoom_plan.json", "zoom_prompt.md", "crops/", "comparison.json", "codex_zoom.md")
+        reads += tuple(name for name in entries if is_record(name))
+    else:
+        reads = INPUTS + ("codex_round1.md",)   # D1
     checked(run, (answers, seal, "privacy.json", "requests.json") + reads, then="nothing was sent")
     resolve_runtime()   # before the login check (round 10, C5)
     problem = login_problem()   # checked here, since a failed call counts as sent (round 5, V2)

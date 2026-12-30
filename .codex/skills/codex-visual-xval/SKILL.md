@@ -349,6 +349,9 @@ python3 "$SKILL_DIR/scripts/xval.py" seal --run "$RUN" --zoom
 python3 "$SKILL_DIR/scripts/xval.py" ask --run "$RUN" --round zoom
 ```
 
+`ask --round zoom` 送出前會核對帳本裡所有已登記的紀錄，包括第一輪的 prompt、原始回覆與影格。
+任何一筆被移除或改過，就以 `target_invalid` 停下，點名檔案並說明 `nothing was sent`，放大輪仍可使用。
+
 `seal --zoom` 用與 Codex 回覆相同的規則檢查答案（不合格就 `target_invalid`）。
 
 每一輪在一個 run 裡只送一次。對同一批圖片另開一個 run 重來，程式無法把兩次連起來，而且那時已經看過

@@ -1867,6 +1867,31 @@ assert_contains "$(cat "$WORK/run5r_result.md" 2>/dev/null)" "zoom round was not
 rm -f "$WORK/mock.log" "$WORK/prompts.txt"
 printf '{"answers": {"z01.png": {"value": false}}}\n' > "$WORK/run5/zoom_claude.json"
 xval seal --run "$WORK/run5" --zoom
+
+# A zoom request cannot rescue a run whose earlier records no longer match (#68).
+for record in prompt_round1.md frames/f08.png; do
+  broken="$WORK/run5-broken"
+  rm -rf "$broken"; cp -R "$WORK/run5" "$broken"
+  if [ "$record" = prompt_round1.md ]; then
+    rm "$broken/$record"
+  else
+    printf 'changed' >> "$broken/$record"
+  fi
+  rm -f "$WORK/mock.log"
+  ask_with "$WORK/zoom_reply.md" "$broken" zoom
+  assert_contains "$RUN_OUT" '"error": "target_invalid"' "a broken $record stops zoom (#68)"
+  assert_contains "$RUN_OUT" "$record" "the zoom refusal identifies $record"
+  assert_contains "$RUN_OUT" "nothing was sent" "the zoom refusal confirms no request for a broken $record"
+  assert_no_file "$WORK/mock.log" "no request is sent for a broken $record"
+  assert_eq "$(cat "$WORK/run5/requests.json")" "$(cat "$broken/requests.json")" "a broken $record leaves zoom unused"
+done
+
+# The additional check covers entered records only. Keep the existing checks on zoom's own inputs.
+cp -R "$WORK/run5" "$WORK/run5-extra"
+printf 'unentered\n' > "$WORK/run5-extra/frames/f99.png"
+ask_with "$WORK/zoom_reply.md" "$WORK/run5-extra" zoom
+assert_eq "0" "$RUN_STATUS" "an unentered file outside the zoom inputs does not block zoom (#68)"
+rm -f "$WORK/mock.log" "$WORK/prompts.txt"
 ask_with "$WORK/zoom_reply.md" "$WORK/run5" zoom
 assert_eq "0" "$RUN_STATUS" "the zoom round exits 0"
 assert_eq "1" "$(grep -o -- '--image ' "$WORK/mock.log" | wc -l | tr -d ' ')" "the zoom round sends only the one crop"
