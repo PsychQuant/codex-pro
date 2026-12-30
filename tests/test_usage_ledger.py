@@ -288,6 +288,25 @@ class Ledger(unittest.TestCase):
         row, = self.rows()
         self.assertEqual((row["status"], row["request_id"]), ("completed", "req1"))
 
+    def test_end_response_id_survives_timeout_and_deduplicates_replay(self):
+        self.add([start("lost"), dict(kind="end", attempt_id="lost", at=clock(2),
+                                      status="timeout", response_id="R")])
+        row, = self.rows()
+        self.assertEqual((row["status"], row["response_id"], row["total_tokens"]), ("timeout", "R", None))
+        self.add([terminal("replay", response_id="R", usage={"total_tokens":100})])
+        row, = self.rows()
+        self.assertEqual((row["status"], row["total_tokens"]), ("completed", 100))
+        self.assertEqual(len(self.rows("raw")), 3)
+
+    def test_end_cannot_attach_a_different_response_to_the_same_attempt(self):
+        end = dict(kind="end", attempt_id="a", at=clock(4), status="completed", response_id="R")
+        for other in (terminal("a", response_id="S"),
+                      dict(kind="sse_eof", attempt_id="a", at=clock(1), status="missing_terminal", response_id="S")):
+            for pair in ([end, other], [other, end]):
+                with self.assertRaisesRegex(ValueError, "conflicting response IDs"):
+                    self.add(pair)
+                self.assertEqual(self.rows("raw"), [])
+
     def test_replay_can_supply_missing_usage_but_not_conflicting_totals(self):
         self.add([start("original", task="parent"), terminal("original", response_id="R"),
                   dict(terminal("copy", response_id="R", usage={"total_tokens":100}), at=clock(4))])

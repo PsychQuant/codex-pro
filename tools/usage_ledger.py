@@ -192,6 +192,9 @@ def parse(event, capture=None):
                        effective_tier=label(event.get("effective_tier")), usage=tokens(event.get("usage")))
         else:
             row.update(elapsed_ms=number(event.get("elapsed_ms")), http_status=number(event.get("http_status")))
+            # Older journals omit this key. Preserve their stored JSON on replay.
+            if rid := label(event.get("response_id")):
+                row["response_id"] = rid
     yield kind, [aid], at, row
 
 
@@ -274,12 +277,12 @@ def ingest(db, events):
                     old = db.execute("SELECT body FROM observations WHERE kind=? AND identity=?", args[:2]).fetchone()
                     if old[0] != args[3]:
                         raise ValueError("conflicting replay")
-                elif k in ("terminal", "sse_eof") and row["response_id"]:
-                    # The partial and complete captures can arrive in either order.
-                    other = "terminal" if k == "sse_eof" else "sse_eof"
-                    prior = db.execute("SELECT body FROM observations WHERE kind=? AND identity=?",
-                                       (other, args[1])).fetchone()
-                    if prior and json.loads(prior[0])["response_id"] not in (None, row["response_id"]):
+                elif k in ("terminal", "sse_eof", "end") and row.get("response_id"):
+                    # A capture, transport result and terminal can arrive in any order.
+                    prior = db.execute("""SELECT body FROM observations WHERE identity=?
+                        AND kind IN ('terminal','sse_eof','end') AND kind<>?""", (args[1], k))
+                    if any(json.loads(body).get("response_id") not in (None, row["response_id"])
+                           for (body,) in prior):
                         raise ValueError("conflicting response IDs")
 
 
@@ -306,7 +309,7 @@ def unique_responses(events):
             attempts[e["attempt_id"]][e["kind"]] = e
     by_response = defaultdict(list)
     for aid, phases in attempts.items():
-        rid = phases.get("terminal", {}).get("response_id") or phases.get("sse_eof", {}).get("response_id")
+        rid = next((phase["response_id"] for phase in phases.values() if phase.get("response_id")), None)
         by_response[rid, None if rid else aid].append((aid, phases))
 
     def priority(item):

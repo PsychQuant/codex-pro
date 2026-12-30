@@ -36,6 +36,7 @@ try finalizeOutput(c, outputFile: HOME_DIR.appendingPathComponent("result").path
 let aborted = mock("aborted")
 UsageJournal.interrupted(["usage_attempt": aborted.id], "aborted")
 let timeout = mock("timeout")
+timeout.observe("response.created", ["response": ["id": "resp_timeout"]])
 timeout.finish(hardTimeout: true)
 let limited = mock("rate_limited")
 limited.headers(HTTPURLResponse(url: fixture, statusCode: 429, httpVersion: nil, headerFields: nil)!)
@@ -47,8 +48,13 @@ let partial = mock("incomplete")
 partial.observe("response.incomplete", ["response": ["usage": ["input_tokens": 2]]])
 partial.finish()
 let failed = mock("failed")
-failed.observe("error", [:])
-failed.observe("response.failed", ["response": ["id": "resp_f", "usage": ["total_tokens": 7]]])
+let errors = StreamCollector()
+errors.statusCode = 200
+errors.usage = failed
+errors.ingest(Data(("data: {\"type\":\"error\",\"message\":\"outer\"}\n\n" +
+    "data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_f\",\"usage\":{\"total_tokens\":7}}}\n\n").utf8))
+errors.complete(transportError: nil)
+precondition((errors.streamError as NSError?)?.localizedDescription == "outer")
 failed.finish()
 '''
 
@@ -81,6 +87,9 @@ def main(runtime):
             assert {r["seat"]: r["total_tokens"] for r in rows if r["total_tokens"] is not None} == {
                 "completed": 100, "failed": 7}
             completed, = (r for r in rows if r["seat"] == "completed")
+            timeout, = (r for r in rows if r["seat"] == "timeout")
+            assert (timeout["response_id"], timeout["terminal_at"], timeout["total_tokens"]) == (
+                "resp_timeout", None, None)
             assert (completed["requested_tier"], completed["wire_tier"], completed["effective_tier"]) == (
                 "fast", "priority", "priority")
             assert (completed["response_id"], completed["request_id"]) == ("resp_1", "req_1")
