@@ -6,6 +6,26 @@ Visual cross-validation (`/codex-pro:codex-visual-xval`) lets Claude and Codex j
 
 ## Requirements
 
+### Requirement: Python path isolation for the orchestrator
+
+The skill SHALL invoke `xval.py` with `-I -B -X utf8` so its bundled imports work independently of the caller's Python search path.
+
+#### Scenario: A project on PYTHONPATH confirms privacy
+
+- **WHEN** the shipped confirmation step runs with project modules on `PYTHONPATH`
+- **THEN** the confirmation is recorded and no bytecode appears in the project
+
+---
+### Requirement: Inline programs load no module from the user's directory
+
+The inline Python that writes the resolved profile in Step 4.1 SHALL run with `-I -B -X utf8`.
+
+#### Scenario: A project with its own json.py
+
+- **WHEN** Step 4.1 runs in a project with its own `json.py` and a valid global profile
+- **THEN** it writes the same `profile.json` as in a clean project and creates no other files
+
+---
 ### Requirement: Interpreter requirement
 
 The skill's scripts SHALL require Python 3.10 or later. Under an older interpreter the orchestrator SHALL stop before loading any of its other modules. A command line without `--run`, with `--run` as its last word (no value), or with an empty one, names no run: on both interpreters the orchestrator prints its usage and exits 64, writing nothing, before any rule below. Under the older interpreter it SHALL first apply the same entry rule for `--run` as the main path: a `--run` named with `..`, or that is a symbolic link, is refused with `target_invalid` and nothing at all is written. Otherwise every step but `result` SHALL answer `error: runtime_unavailable` naming the interpreter version found and record it in the run's error history when `--run` names a run directory. The `result` step SHALL instead still write the result file, except where the Structured result file requirement says no result file is written, answer with the path it wrote and `error: runtime_unavailable`, and add nothing to the error history when it writes the file (its own failures are kept there as that requirement says). The file is in fixed text: it reads none of the run's records, so it shows none of their values (the image count and the settings included), says nothing of how far the run went, and does not show a seal it did not check as intact. The older interpreter SHALL NOT write the run's error or its ledger, which only the main path writes, so their rules have one copy. It SHALL hold SIGINT and SIGTERM from the first statement of its step until it exits, so no step there is stopped partway once it has begun; a signal held then is dropped as the process exits, and one that arrives earlier ends the process before anything is written, as the Sealed Claude answers requirement says. A stop under the older interpreter therefore leaves the run as it was: the step can be run again under Python 3.10 or later, and a result file written there shows the run as its records stand, the stop of a step other than `result` staying in the error history only.
@@ -130,16 +150,22 @@ code:
 ---
 ### Requirement: Runtime image capability preflight
 
-The `codex-visual-xval` skill SHALL confirm, before reading OAuth data or sending any request, that the resolved `codex-call` runtime accepts the `--image` option, by checking that the runtime's help output lists `--image`. When the runtime does not list `--image`, the skill SHALL write its result file with `error: runtime_unsupported`, SHALL NOT invoke the runtime with image arguments, and SHALL NOT retry.
+The `codex-visual-xval` skill SHALL confirm, before reading OAuth data or sending any request, that the resolved `codex-call --help` succeeds and lists `--image` on standard output. A failed probe SHALL yield `runtime_unavailable`. A successful probe missing `--image` SHALL yield `runtime_unsupported`. In either case the skill SHALL say that nothing was sent, write its result file with that error, and neither send nor retry the request.
+
+#### Scenario: The help command fails
+
+- **WHEN** the resolved `codex-call --help` exits with status 69
+- **THEN** the skill reports `runtime_unavailable`, the failed command and its exit status, even without a Codex login
+- **AND** no request is recorded and the runtime's diagnostic text stays out of the report
 
 #### Scenario: Old runtime is refused before sending
 
-- **WHEN** the resolved `codex-call` help output does not contain `--image`
+- **WHEN** the resolved `codex-call --help` succeeds without listing `--image`
 - **THEN** the skill writes a result file with `error: runtime_unsupported` and no request is sent
 
 #### Scenario: Supporting runtime proceeds
 
-- **WHEN** the resolved `codex-call` help output contains `--image`
+- **WHEN** the resolved `codex-call --help` succeeds and lists `--image`
 - **THEN** the skill continues to image validation
 
 

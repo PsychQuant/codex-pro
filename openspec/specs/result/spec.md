@@ -6,6 +6,16 @@ TBD - created by archiving change 'status-result-cancel'. Update Purpose after a
 
 ## Requirements
 
+### Requirement: Result loads no module from the user's directory
+
+The shipped Step 2 selection block SHALL run its inline Python with `-I -B -X utf8` and SHALL leave the user's directory unchanged.
+
+#### Scenario: A project with its own re.py
+
+- **WHEN** the user requests `--latest` without a skill name in a project containing a file named `re.py`
+- **THEN** the selected result is the same as in a clean directory and the selection creates no files, including bytecode
+
+---
 ### Requirement: Result skill registration and selection-mode argument parsing
 
 The plugin SHALL expose a `/codex-pro:codex-result` skill registered at `plugins/codex-pro/skills/codex-result/SKILL.md` with a YAML frontmatter declaring `name: codex-result`, a descriptive `description` block whose trigger keywords are codex-qualified — `show codex result file` / `display codex review output` / `顯示 codex 結果` — and MUST NOT list the bare standalone term `顯示結果` as a trigger keyword. The `allowed-tools` list MUST contain at least `Bash` and `Read`. The skill SHALL accept three mutually-exclusive selection modes: (a) a positional `<filename>` argument naming a file in `.codex-pro/` (filename only, no path prefix); (b) `--latest <skill>` where `<skill>` is one of the producer result-file prefixes `review`, `rescue`, `adversarial-review`, `visual-xval` (bare producer identifiers — result-file naming is intentionally decoupled from the `codex-`-prefixed invocation name and is unchanged by this rename); (c) `--latest` with no argument (selects the most recent result file across all producer skills). Supplying both a positional filename and `--latest` SHALL be rejected as a usage error.

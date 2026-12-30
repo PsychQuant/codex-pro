@@ -7,6 +7,15 @@ Issue: [#78](https://github.com/PsychQuant/codex-pro/issues/78)
 - 安全性：安裝 SAM 環境時，專案的 `uv.toml` 或 `pyproject.toml` 不再能指定套件和 Python 從哪裡下載。此前 `sam_env.sh install --yes` 在目前的資料夾執行 `uv`，在不信任的專案裡同意安裝時，下載的東西會來自那個專案指定的來源。現在 `uv` 在根目錄 `/` 執行；使用者自己的 `uv` 設定（`~/.config/uv`、`UV_*` 變數）照常有效，但變數裡的相對路徑會從 `/` 算起。只能經由 `PATH` 的相對路徑找到的 `uv` 視為沒有安裝。
 - 如果曾經在不信任的專案裡安裝過，那個專案指定的程式可能已經以你的權限執行過，重新安裝不能復原它做過的事。要移除留下的檔案：刪掉 `~/.codex-pro/sam-env`，再執行 `uv python uninstall 3.13`，因為 `uv` 當時下載的 Python 放在這個資料夾之外，重新安裝時會再被用到。之後再安裝一次。
 
+Issue: [#70](https://github.com/PsychQuant/codex-pro/issues/70)
+
+- 執行設定解析器、圖片驗證及自動驗收腳本時，Python 不再從 `PYTHONPATH` 載入專案的同名模組。背景驗收程序也沿用這項隔離，使用者指定的檢查指令仍保留原有環境。
+
+Issues: [#55](https://github.com/PsychQuant/codex-pro/issues/55), [#69](https://github.com/PsychQuant/codex-pro/issues/69)
+
+- 專案裡即使有 `re.py` 或 `json.py`，`codex-result --latest` 仍能選到最新檔案，`codex-visual-xval` 的 Step 4.1 也能正確寫出設定。兩者的內嵌 Python 都不會再載入目前目錄的模組或留下 `__pycache__`。
+- 靜態測試會逐一檢查來源套件的 `SKILL.md` 和 `references/*.md`。內嵌 Python 缺少 `-I -B` 時會指出檔名、行號與指令。
+
 Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
 
 - `codex-setup` 的 Check 3（plugin manifest 自我檢查）改用 `plugin_root="${CLAUDE_PLUGIN_ROOT}"`。此前寫成帶預設值的 `${CLAUDE_PLUGIN_ROOT:-$(pwd)}`，Claude Code 載入 skill 時只替換一字不差的 `${CLAUDE_PLUGIN_ROOT}`，帶預設值的寫法原樣留下，執行時又沒有這個變數，所以檢查讀的是目前工作目錄：一般專案裡回報 `not_found`，在別的 plugin 的 repo 裡則回報那個 plugin。Codex 版本本來就不含這項檢查，產生的副本不變。

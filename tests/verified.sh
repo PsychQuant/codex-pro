@@ -131,6 +131,21 @@ run_case() {
   RESULT="$CASE/cwd/${POLL_OUT##* }"
 }
 
+# Run the shipped start command with a real detached supervisor and the
+# same offline stub. Each Python interpreter must ignore PYTHONPATH (#70).
+new_case isolated
+mkdir -p "$CASE/project"
+printf '%s\n' 'raise RuntimeError("unexpected project import")' > "$CASE/project/json.py"
+start_command=$(python3 -I -B "$SCRIPT_DIR/lib/md_fences.py" block "$SKILL" '## Step 3: 寫 spec 並啟動' bash 1)
+start_command=${start_command//<spec.json>/..\/spec.json}
+started=$(cd "$CASE/cwd" && unset PYTHONDONTWRITEBYTECODE &&
+  SKILL_DIR="$(dirname "$SKILL")" STUB_MODE=claim PYTHONPATH="$CASE/project" bash -c "$start_command" 2>&1)
+assert_eq 0 "$?" "the verified start command ignores modules on PYTHONPATH"
+isolated_run=$(printf '%s' "$started" | python3 -I -B -c 'import json,sys; print(json.load(sys.stdin)["run"])' 2>/dev/null)
+isolated_out=$(cd "$CASE/cwd" && python3 -I -B "$HARNESS" poll --run "$isolated_run" --wait 10 2>&1)
+assert_contains "$isolated_out" "REJECTED " "the detached supervisor runs the stub and rejects its empty claim"
+assert_eq "" "$(find "$CASE/project" -name __pycache__ -o -name '*.pyc')" "verified leaves no bytecode on PYTHONPATH"
+
 # ── accepted: the agent solved it and the harness's own check passes ──
 new_case accept
 run_case solve
