@@ -140,6 +140,9 @@ def parse(event, capture=None):
     elif p.get("type") == "token_count":
         kind = "rollout"
     if kind in ("counter", "rollout"):
+        # Keep explicit trace IDs for auditing only. A combined row cannot
+        # establish either a new provider receipt or the time of a debit.
+        response_id = label(event.get("response_id")) or label(p.get("response_id"))
         u = obj(p.get("tokenUsage", p.get("info")))
         if u:
             if not event_id:
@@ -151,16 +154,21 @@ def parse(event, capture=None):
                        last=counter_counts(obj(u.get("last", u.get("last_token_usage")))),
                        total=counter_counts(obj(u.get("total", u.get("total_token_usage")))),
                        baseline=number(event.get("baseline")), gap=event.get("gap") is True)
+            if response_id:
+                row["response_id"] = response_id
             yield "counter", [row["account"], thread, row["epoch"], event_id], at, row
         if kind == "rollout":
-            event = dict(event, rate_limits=p.get("rate_limits"))
+            event = dict(event, rate_limits=p.get("rate_limits"), response_id=response_id)
         else:
             return
     if kind in SOURCES:
-        for typ, key, row in windows(event, kind, at, event_id):
+        # A file offset is a fallback identity only. The same poll can occur
+        # in several captures, at different offsets, without being a new read.
+        meter_id = label(event.get("event_id")) if label(event.get("poll_id")) else event_id
+        for typ, key, row in windows(event, kind, at, meter_id):
             yield typ, key, at, row
         return
-    if kind not in ("start", "terminal", "end"):
+    if kind not in ("start", "terminal", "end", "sse_eof"):
         raise ValueError("unknown event type")
     aid = label(event.get("attempt_id"))
     if not aid:
@@ -175,7 +183,11 @@ def parse(event, capture=None):
         if status not in STATUS:
             raise ValueError("invalid status")
         row.update(status=status, request_id=label(event.get("request_id")))
-        if kind == "terminal":
+        if kind == "sse_eof":
+            if status not in ("missing_terminal", "failed"):
+                raise ValueError("invalid status")
+            row["response_id"] = label(event.get("response_id"))
+        elif kind == "terminal":
             row.update(response_id=label(event.get("response_id")), model=label(event.get("model")),
                        effective_tier=label(event.get("effective_tier")), usage=tokens(event.get("usage")))
         else:
@@ -186,19 +198,36 @@ def parse(event, capture=None):
 def sse(lines, attempt, at):
     """Replay one provider attempt. No terminal => no invented success or usage."""
     data = []
+    name = None
+    response_id = None
+    request_id = None
+    saw_response = False
     saw_error = False
     saw_terminal = False
     for line in itertools.chain(lines, [""]):
         line = line.rstrip("\r\n")
-        if line.startswith("data:"):
+        if line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:"):
             data.append(line[5:].lstrip(" "))
-        elif not line and data:
+        elif not line:
+            event_name, name = name, None
+            if not data:
+                continue
             payload = "\n".join(data)
             data = []
             if payload == "[DONE]":
                 continue
             e = json.loads(payload)
-            typ = e.get("type")
+            typ = e.get("type") or event_name
+            r = obj(e.get("response"))
+            if isinstance(typ, str) and typ.startswith("response."):
+                saw_response = True
+                request_id = label(e.get("request_id")) or request_id
+                for rid in (label(r.get("id")), label(e.get("response_id"))):
+                    if rid and response_id and rid != response_id:
+                        raise ValueError("conflicting response IDs")
+                    response_id = rid or response_id
             if typ == "error":
                 saw_error = True
                 continue
@@ -206,12 +235,13 @@ def sse(lines, attempt, at):
                            "response.cancelled"):
                 continue
             saw_terminal = True
-            r = obj(e.get("response"))
             yield dict(kind="terminal", attempt_id=attempt, at=at, status=typ.split(".")[-1],
-                       response_id=r.get("id"),
+                       response_id=response_id, request_id=request_id,
                        model=r.get("model"), effective_tier=r.get("service_tier"), usage=r.get("usage"))
-    if saw_error and not saw_terminal:
-        yield dict(kind="terminal", attempt_id=attempt, at=at, status="failed")
+    if not saw_terminal and (saw_response or saw_error):
+        # EOF in an incomplete capture is not the end of the HTTP request.
+        yield dict(kind="sse_eof", attempt_id=attempt, at=at, response_id=response_id, request_id=request_id,
+                   status="failed" if saw_error else "missing_terminal")
 
 
 def connect(path):
@@ -244,6 +274,13 @@ def ingest(db, events):
                     old = db.execute("SELECT body FROM observations WHERE kind=? AND identity=?", args[:2]).fetchone()
                     if old[0] != args[3]:
                         raise ValueError("conflicting replay")
+                elif k in ("terminal", "sse_eof") and row["response_id"]:
+                    # The partial and complete captures can arrive in either order.
+                    other = "terminal" if k == "sse_eof" else "sse_eof"
+                    prior = db.execute("SELECT body FROM observations WHERE kind=? AND identity=?",
+                                       (other, args[1])).fetchone()
+                    if prior and json.loads(prior[0])["response_id"] not in (None, row["response_id"]):
+                        raise ValueError("conflicting response IDs")
 
 
 def read_journal(directory):
@@ -261,70 +298,126 @@ def observations(db):
         yield dict(json.loads(body), seq=seq, schema=version, kind=k, at=at)
 
 
-def receipts(events):
+def unique_responses(events):
+    """Group by provider ID when observed, otherwise only by stable attempt ID."""
     attempts = defaultdict(dict)
     for e in events:
-        if e["kind"] in ("start", "terminal", "end"):
+        if e["kind"] in ("start", "terminal", "end", "sse_eof"):
             attempts[e["attempt_id"]][e["kind"]] = e
-    seen = set()
-    for aid, phases in sorted(attempts.items(), key=lambda item: item[1].get(
-            "terminal", next(iter(item[1].values())))["at"]):
-        a, t, end = (phases.get(k, {}) for k in ("start", "terminal", "end"))
-        rid = t.get("response_id")
-        # A fresh process may replay a terminal under a new attempt ID. Its raw
-        # evidence is retained, but it cannot add to provider totals again.
-        if rid and rid in seen:
+    by_response = defaultdict(list)
+    for aid, phases in attempts.items():
+        rid = phases.get("terminal", {}).get("response_id") or phases.get("sse_eof", {}).get("response_id")
+        by_response[rid, None if rid else aid].append((aid, phases))
+
+    def priority(item):
+        aid, phases = item
+        # Prefer a real terminal to an interrupted copy, then the earliest terminal.
+        evidence = phases.get("terminal") or next(iter(phases.values()))
+        return ("terminal" not in phases, evidence["at"], "start" not in phases, aid)
+
+    for (rid, _), copies in by_response.items():
+        aid, phases = min(copies, key=priority)
+        if len(copies) == 1:
+            yield aid, phases, rid, counts(phases.get("terminal", {}).get("usage", {})), False
             continue
-        if rid:
-            seen.add(rid)
+        # A replay may fill in missing counts. Never choose a winner for conflicting
+        # numbers, or add the same provider response twice. Raw phases stay intact.
+        usage = [counts(p.get("terminal", {}).get("usage", {})) for _, p in copies]
+        values = {k: {c[k] for c in usage if c[k] is not None} for k in TOKEN_KEYS}
+        conflict = any(len(v) > 1 for v in values.values())
+        merged = {k: None if conflict else next(iter(v), None) for k, v in values.items()}
+        yield aid, phases, rid, merged, conflict
+
+
+def receipts(events):
+    for aid, phases, rid, c, conflict in unique_responses(events):
+        a, t, end, eof = (phases.get(k, {}) for k in ("start", "terminal", "end", "sse_eof"))
         start, finish = a.get("at"), end.get("at") or t.get("at")
         elapsed = end.get("elapsed_ms")
         if elapsed is None and start and finish and finish >= start:
             elapsed = round((dt.datetime.fromisoformat(finish[:-1]) -
                              dt.datetime.fromisoformat(start[:-1])).total_seconds()*1000)
-        c = counts(t.get("usage", {}))
         inp, cached, out, reason, total = (c[k] for k in TOKEN_KEYS[:5])
         net = inp-cached if None not in (inp, cached) and inp >= cached else None
         complete = (None not in (net, out, reason, total) and reason <= out and total == inp+out
                     and t.get("status") == "completed")
         coverage = "complete" if complete else "partial" if any(v is not None for v in c.values()) else "unknown"
         row = {k: a.get(k) for k in TAGS + ("backend", "credential")}
-        yield dict(row, **c, attempt_id=aid, response_id=rid, request_id=t.get("request_id") or end.get("request_id"),
-                   at=start or finish, start=start, finish=finish, terminal_at=t.get("at"), elapsed_ms=elapsed,
-                   status=end.get("status") or t.get("status") or "open_unknown",
+        yield dict(row, **c, attempt_id=aid, response_id=rid,
+                   request_id=t.get("request_id") or end.get("request_id") or eof.get("request_id"),
+                   at=start or finish or eof.get("at"), start=start, finish=finish,
+                   terminal_at=t.get("at"), elapsed_ms=elapsed,
+                   status=end.get("status") or t.get("status") or eof.get("status") or "open_unknown",
                    terminal_status=t.get("status"), http_status=end.get("http_status"),
                    returned_model=t.get("model"), model=t.get("model") or a.get("requested_model"),
                    effective_tier=t.get("effective_tier"), speed=t.get("effective_tier") or a.get("requested_tier"),
                    speed_source="effective" if t.get("effective_tier") else
                    "requested" if a.get("requested_tier") else None,
-                   net_new_input_tokens=net, coverage=coverage)
+                   net_new_input_tokens=net, coverage=coverage, replay_conflict=conflict)
+
+
+def time_batches(events, kind):
+    # observations() is ordered by UTC time. A SQLite sequence number breaks
+    # display ties but conveys no chronology across concurrent importers.
+    rows = (e for e in events if e["kind"] == kind)
+    for _, batch in itertools.groupby(rows, key=lambda e: e["at"]):
+        yield list(batch)
 
 
 def counters(events):
-    prev = {}
-    for e in events:
-        if e["kind"] != "counter":
-            continue
-        key = (e["account"], e["thread"], e["epoch"])
-        base = e["baseline"] if e["baseline"] is not None else prev.get(key)
-        total = e["total"]["total_tokens"]
-        delta, state = None, "unknown"
-        if e["thread"] and e["epoch"] and None not in (base, total):
-            if total < base:
+    previous = {}
+    seen = set()
+    for batch in time_batches(events, "counter"):
+        totals = defaultdict(set)
+        for e in batch:
+            totals[e["account"], e["thread"], e["epoch"]].add(
+                (e["source"], e["total"]["total_tokens"]))
+        current = defaultdict(dict)
+        for e in batch:
+            thread = (e["account"], e["thread"])
+            epoch = e["epoch"]
+            key = (*thread, epoch)
+            total = e["total"]["total_tokens"]
+            series = (epoch, e["source"])
+            # A baseline describes the beginning of an epoch, never each
+            # notification. A source switch or intervening epoch breaks adjacency.
+            base = e["baseline"] if key not in seen else previous.get(thread, {}).get(series)
+            seen.add(key)
+            delta, state = None, "unknown"
+            if len(totals[key]) > 1:
                 state = "discontinuity"
-            else:
-                delta, state = total-base, "observed"
-        prev[key] = total
-        yield dict(e, observed_delta=delta, state=state, scope="thread",
-                   coverage="gap" if e["gap"] else "endpoints_only")
+                total = None
+            elif (e["thread"] and epoch and series not in current[thread]
+                  and None not in (base, total)):
+                if total < base:
+                    state = "discontinuity"
+                else:
+                    delta, state = total-base, "observed"
+            current[thread][series] = total
+            yield dict(e, observed_delta=delta, state=state, scope="thread",
+                       coverage="gap" if e["gap"] else "endpoints_only")
+        previous.update(current)
+
+
+def meter_timeline(events):
+    for batch in time_batches(events, "meter"):
+        values = defaultdict(set)
+        for e in batch:
+            if e["freshness"] == "fresh":
+                key = (e["account"], e["limit"], e["minutes"])
+                values[key].add((e["reset"], e["used"], e["confirmed_refill"]))
+        for e in batch:
+            key = (e["account"], e["limit"], e["minutes"])
+            if e["freshness"] == "fresh" and len(values[key]) > 1:
+                # A later import can reveal a conflict. Invalidate both readings
+                # and the following interval without changing the raw observations.
+                e = dict(e, conflict=True)
+            yield key, e
 
 
 def meters(events, attempts):
     prev = {}
-    for e in events:
-        if e["kind"] != "meter":
-            continue
-        key = (e["account"], e["limit"], e["minutes"])
+    for key, e in meter_timeline(events):
         old = prev.get(key)
         state, delta, since = "unknown", None, None
         overlap = []
@@ -490,6 +583,7 @@ def main():
         # No filenames, input fragments, error bodies, SQL parameter values or credentials.
         why = str(exc) if type(exc) is ValueError and str(exc) in {
             "invalid sort", "invalid grouping", "provider-only filters", "conflicting replay",
+            "conflicting response IDs",
             "need stable counter observation ID", "need stable observation ID", "missing observation time",
             "missing timezone", "need stable attempt ID", "need --attempt and --at", "unsupported schema",
             "invalid status", "unknown event type", "missing directory", "invalid capture"} else type(exc).__name__

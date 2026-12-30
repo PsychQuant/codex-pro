@@ -242,6 +242,12 @@ scripts/generate-codex-skills.sh
 
 會同步產生 repo 根層與 `.codex/` 兩個完整 bundle，包含十一個 skills、nested resources、shared references、runtime wrapper、runtime snapshot 與 `.codex-bundle-files` inventory。不要直接編輯這些受管產物；修改來源後重生，並以 `bash tests/codex-skills-parity.sh` 檢查漂移。
 
+## 離線用量對帳
+
+[用量帳本](./docs/usage-ledger.md) 可將本機的 SSE、執行紀錄或 rollout 匯入 SQLite，再依任務、模型、速度和時間查詢或匯出 CSV。請求收據、對話累積計數與帳戶額度各有獨立報表。帳戶快照只能比較整個帳戶在觀測區間的變化，無法推斷單一請求扣了多少額度。
+
+用 `bash tests/run.sh usage-ledger` 即可離線重播反例。現行釘選的 runtime 尚未內建上游的收據擷取功能。
+
 ## Tests
 
 自動與人工測試在 `tests/`：

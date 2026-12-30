@@ -80,7 +80,17 @@ def main(runtime):
             assert len(rows) == 8 and all(r["seat"] == r["status"] for r in rows)
             assert {r["seat"]: r["total_tokens"] for r in rows if r["total_tokens"] is not None} == {
                 "completed": 100, "failed": 7}
-            assert sorted(r["used"] for r in ledger.report(db,"meter")) == [105,106]
+            completed, = (r for r in rows if r["seat"] == "completed")
+            assert (completed["requested_tier"], completed["wire_tier"], completed["effective_tier"]) == (
+                "fast", "priority", "priority")
+            assert (completed["response_id"], completed["request_id"]) == ("resp_1", "req_1")
+            assert (completed["net_new_input_tokens"], completed["cache_write_tokens"],
+                    completed["reasoning_output_tokens"]) == (40, 5, 6)
+            snapshots = ledger.report(db, "meter")
+            assert sorted((r["source"], r["used"]) for r in snapshots) == [("header", 105), ("stream", 106)]
+            assert all(r["request_id"] == "req_1" and r["freshness"] == "fresh" and
+                       r["arrival_at"] == r["at"] and r["effective_at"] is None for r in snapshots)
+            assert len({r["poll_id"] for r in snapshots}) == 2
         finally:
             db.close()
         journal.rename(root/"backup")

@@ -1,0 +1,5 @@
+{"at":"2000-01-01T00:00:00Z","account":"mock","kind":"read","poll_id":"before","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"resets_at":946702800,"used_percent":1}}}
+{"at":"2000-01-01T00:00:01Z","account":"mock","kind":"header","poll_id":"h1","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"resets_at":946702800,"used_percent":2}}}
+{"at":"2000-01-01T00:00:01Z","account":"mock","kind":"read","poll_id":"p1","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"resets_at":946702800,"used_percent":90}}}
+{"at":"2000-01-01T00:00:02Z","account":"mock","kind":"read","poll_id":"after","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"resets_at":946702800,"used_percent":91}}}
+{"at":"2000-01-01T00:00:03Z","account":"mock","kind":"read","poll_id":"last","rate_limits":{"limit_id":"codex","primary":{"window_minutes":300,"resets_at":946702800,"used_percent":92}}}

@@ -91,6 +91,60 @@ class Ledger(unittest.TestCase):
         self.assertEqual([v["state"] for v in r], ["unknown"]+["discontinuity"]*3+["observed"])
         self.assertEqual([v["observed_pp"] for v in r], [None]*4+[1])
 
+    def test_simultaneous_poll_conflict_is_independent_of_import_order(self):
+        events = fixture("simultaneous")
+        self.add(events[:2])
+        self.assertEqual(self.rows("meter")[-1]["observed_pp"], 1)
+        # A late poll can invalidate a previously comparable interval.
+        self.add(events[2:])
+        self.add([dict(e, account="reverse") for e in reversed(events)])
+        for account in ("mock", "reverse"):
+            rows = [r for r in self.rows("meter") if r["account"] == account]
+            self.assertEqual([r["observed_pp"] for r in rows], [None]*4 + [1])
+            self.assertEqual([r["state"] for r in rows],
+                             ["unknown", "discontinuity", "discontinuity", "unknown", "observed"])
+        self.assertEqual(len(self.rows("raw")), 10)
+        self.assertFalse(any(r["conflict"] for r in self.rows("raw")))
+
+    def test_reused_meter_cannot_poison_a_simultaneous_fresh_read(self):
+        events = fixture("simultaneous")
+        events[2].update(kind="rollout", reused=True, event_id="r")
+        self.add(events)
+        self.assertEqual([r["observed_pp"] for r in self.rows("meter")], [None, 1, None, 89, 1])
+
+    def test_identical_poll_reimport_from_another_capture(self):
+        # A real poll ID takes precedence over the file name and line number.
+        event = meter(1, 3)
+        ledger.ingest(self.db, [(event, "file-a:1"), (event, "file-b:9")])
+        self.add([meter(2, 3)])
+        self.assertEqual([r["observed_pp"] for r in self.rows("meter")], [None, 0])
+
+    def test_counter_simultaneous_conflict_invalidates_next_baseline(self):
+        first, second, third = fixture("71367")
+        self.add([first, second, dict(third, at=clock(2), event_id="other"), third])
+        self.assertEqual([r["observed_delta"] for r in self.rows("counter")], [255375, None, None, None])
+
+    def test_repeated_baseline_is_not_a_new_interval(self):
+        events = fixture("71367")
+        for e, total in zip(events, (100, 200, 200)):
+            e["baseline"] = 0
+            e["params"]["tokenUsage"]["total"]["totalTokens"] = total
+        self.add(events[::-1])
+        self.assertEqual([r["observed_delta"] for r in self.rows("counter")], [100, 100, 0])
+        self.assertEqual([r["baseline"] for r in self.rows("raw")], [0, 0, 0])
+        self.assertFalse(self.rows())
+
+    def test_counter_cannot_bridge_epoch_or_source_changes(self):
+        first, second, third = fixture("71367")
+        self.add([first, dict(second, epoch="new"), third])
+        self.assertEqual([r["observed_delta"] for r in self.rows("counter")], [255375, None, None])
+        self.add([dict(first, account="other"),
+                  dict(kind="rollout", at=clock(2), event_id="r", account="other",
+                       thread_id="mock-thread", epoch="mock", info={"total_token_usage": {"total_tokens": 50}}),
+                  dict(third, account="other")])
+        self.assertEqual([r["observed_delta"] for r in self.rows("counter")
+                          if r["account"] == "other"], [255375, None, None])
+
     def test_71513(self):
         self.add(fixture("71513")*2)
         a, b = self.rows()
@@ -123,6 +177,20 @@ class Ledger(unittest.TestCase):
         self.assertEqual([v["freshness"] for v in r], ["unknown"]*2)
         self.assertIsNone(r[0]["arrival_at"])
         self.assertIsNone(r[0]["poll_id"])
+
+    def test_rollout_trace_id_is_not_a_receipt_or_fresh_read(self):
+        event = fixture("71513")[-2]
+        event.pop("reused")
+        event["payload"].update(response_id="R2", text="PRIVATE")
+        self.add([event])
+        self.assertEqual(self.rows(), [])
+        counter, = self.rows("counter")
+        self.assertEqual(counter["response_id"], "R2")
+        for row in self.rows("meter"):
+            self.assertEqual((row["response_id"], row["freshness"]), ("R2", "unknown"))
+            self.assertIsNone(row["arrival_at"])
+            self.assertIsNone(row["observed_pp"])
+        self.assertNotIn(b"PRIVATE", self.path.read_bytes())
 
     def test_boundary_gap_reverse_overage(self):
         self.add([meter(0,98), meter(1,0,confirmed_refill=True), meter(2,3,gap=True),
@@ -174,6 +242,63 @@ class Ledger(unittest.TestCase):
         self.assertEqual(r["partial"]["input_tokens"],0)
         self.assertIsNone(r["partial"]["output_tokens"])
         self.assertIsNone(list(ledger.groups(self.rows(),["task"]))[0]["observed_tokens"])
+
+    def test_interrupted_sse_and_created_id_replay(self):
+        created = ['data: {"type":"response.created","response":{"id":"R"}}', ""]
+        self.add(ledger.sse(created + ['data: {"type":"response.output_text.delta","delta":"PRIVATE"}'],
+                            "lost", clock(1)))
+        interrupted, = self.rows()
+        self.assertEqual((interrupted["response_id"], interrupted["status"]), ("R", "missing_terminal"))
+        self.assertIsNone(interrupted["terminal_at"])
+        self.assertIsNone(interrupted["finish"])
+        self.assertIsNone(interrupted["total_tokens"])
+        self.assertNotIn(b"PRIVATE", self.path.read_bytes())
+        stream = created + ['data: {"type":"response.completed","response":{"usage":{"total_tokens":100}}}']
+        self.add(ledger.sse(stream, "a", clock(2)))
+        self.add(ledger.sse(stream, "b", clock(3)))
+        receipt, = self.rows()
+        self.assertEqual((receipt["response_id"], receipt["status"], receipt["total_tokens"]),
+                         ("R", "completed", 100))
+
+    def test_truncated_capture_does_not_overwrite_real_outcome(self):
+        partial = ['event: response.created', 'data: {"response":{"id":"R"}}', ""]
+        self.add([start("a", task="original")])
+        self.add(ledger.sse(partial, "a", clock(1)))
+        self.add(ledger.sse(partial + ['event: response.completed',
+                                      'data: {"response":{"usage":{"total_tokens":12}}}'], "a", clock(3)))
+        self.add([dict(kind="end", attempt_id="a", at=clock(4), status="completed")])
+        row, = self.rows()
+        self.assertEqual((row["task"], row["response_id"], row["status"], row["total_tokens"],
+                          row["elapsed_ms"]), ("original", "R", "completed", 12, 4000))
+
+    def test_sse_cannot_mix_response_ids(self):
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            self.add(ledger.sse(['data: {"type":"response.created","response":{"id":"R"}}', "",
+                                 'data: {"type":"response.completed","response":{"id":"S"}}'], "a", clock(1)))
+        self.assertEqual(self.rows("raw"), [])
+
+    def test_incompatible_partial_and_terminal_imports_are_atomic(self):
+        partial = ['data: {"type":"response.created","response":{"id":"R"},"request_id":"req1"}']
+        self.add(ledger.sse(partial, "a", clock(1)))
+        with self.assertRaisesRegex(ValueError, "conflicting response IDs"):
+            self.add([start("other"), terminal("a", response_id="S")])
+        row, = self.rows()
+        self.assertEqual((row["status"], row["request_id"]), ("missing_terminal", "req1"))
+        self.add([terminal("a", response_id="R")])
+        row, = self.rows()
+        self.assertEqual((row["status"], row["request_id"]), ("completed", "req1"))
+
+    def test_replay_can_supply_missing_usage_but_not_conflicting_totals(self):
+        self.add([start("original", task="parent"), terminal("original", response_id="R"),
+                  dict(terminal("copy", response_id="R", usage={"total_tokens":100}), at=clock(4))])
+        row, = self.rows()
+        self.assertEqual((row["task"], row["total_tokens"]), ("parent", 100))
+        self.add([dict(terminal("different", response_id="R", usage={"total_tokens":120}), at=clock(5))])
+        row, = self.rows()
+        self.assertTrue(row["replay_conflict"])
+        self.assertIsNone(row["total_tokens"])
+        self.assertIsNone(list(ledger.groups(self.rows(), ["task"]))[0]["observed_tokens"])
+        self.assertEqual(len(self.rows("raw")), 4)
 
     def test_overlap_and_retry(self):
         self.add([meter(0,1),meter(2,4)] + [start(i,task="parent",call_id="same") for i in range(3)] +
