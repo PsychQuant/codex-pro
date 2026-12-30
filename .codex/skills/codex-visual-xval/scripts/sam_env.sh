@@ -49,7 +49,10 @@ install() {
     echo "使用者同意後，執行：sam_env.sh install --yes"
     exit 3
   fi
-  if ! command -v uv >/dev/null 2>&1; then
+  # The full path of uv: a relative entry of PATH would name a program of the project, and nothing after the cd below.
+  local uv_bin
+  uv_bin=$(type -P uv)
+  if [ "${uv_bin#/}" = "$uv_bin" ]; then
     echo "error=uv_missing remediation=install uv (https://docs.astral.sh/uv/)"
     exit 2
   fi
@@ -65,18 +68,13 @@ install() {
     rm -rf "$ENV_DIR"   # our own broken environment: rebuild it
   fi
   # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
-  # package index. The current directory is the user's project, so uv starts in ~/.codex-pro. The settings of the
-  # user (~/.config/uv, UV_* variables) still apply.
-  local parent
-  parent=$(dirname "$ENV_DIR")
-  if ! mkdir -p "$parent" || ! cd "$parent"; then
-    echo "error=install_failed path=$ENV_DIR detail=cannot use $parent"
-    exit 1
-  fi
+  # package index or another Python. The current directory is the user's project, so uv starts in /, which has none above
+  # it. The settings of the user (~/.config/uv, UV_* variables) still apply.
+  cd / || exit 1
   echo "installing: $ESTIMATE"
-  if uv venv --python "$PYTHON_VERSION" "$ENV_DIR" \
+  if "$uv_bin" venv --python "$PYTHON_VERSION" "$ENV_DIR" \
       && touch "$MARKER" \
-      && uv pip install --python "$ENV_DIR/bin/python" "${PINS[@]}" \
+      && "$uv_bin" pip install --python "$ENV_DIR/bin/python" "${PINS[@]}" \
       && "$ENV_DIR/bin/python" -I -c "from huggingface_hub import snapshot_download; snapshot_download('$MODEL_ID', revision='$MODEL_REVISION', allow_patterns=['*.json', 'model.safetensors'])"; then
     check
     exit $?

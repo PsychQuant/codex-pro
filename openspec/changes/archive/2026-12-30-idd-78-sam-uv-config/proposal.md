@@ -1,11 +1,12 @@
 ## Why
 
-issue #78：安裝 SAM 環境的 `sam_env.sh install --yes` 在目前的資料夾執行 `uv`，而那是使用者的專案。`uv` 會讀目前資料夾與上層資料夾的 `uv.toml`、`pyproject.toml`，專案因此可以指定套件從哪裡下載。版本有鎖定，雜湊沒有，所以同版本的別的套件也會被接受。
+issue #78：安裝 SAM 環境的 `sam_env.sh install --yes` 在目前的資料夾執行 `uv`，而那是使用者的專案。`uv` 會讀目前資料夾與上層資料夾的 `uv.toml`、`pyproject.toml`，專案因此可以指定套件從哪裡下載；電腦上沒有 Python 3.13 時，也可以指定 Python 從哪裡下載。版本有鎖定，雜湊沒有，所以同版本的別的套件也會被接受。
 
 ## What Changes
 
-- `sam_env.sh install --yes` 先切換到 `~/.codex-pro`，再執行 `uv`。使用者自己的設定（`~/.config/uv`、`UV_*` 變數）照常有效。
-- 那個資料夾不能用時，在執行 `uv` 之前停下，回報 `install_failed`。
+- `sam_env.sh install --yes` 先切換到 `/`，再執行 `uv`。`/` 之上沒有別的資料夾，所以專案就是家目錄、或家目錄在專案裡時，也不會讀到它的設定。使用者自己的設定（`~/.config/uv`、`UV_*` 變數）照常有效。
+- `uv` 以完整路徑執行。只能經由 `PATH` 的相對路徑找到的 `uv` 是專案裡的程式，視為沒有安裝。
+- `CHANGELOG.md` 說明曾經在不信任的專案裡安裝過的人要移除什麼。
 - `tests/visual-xval.sh` 在有 `uv.toml` 的專案裡執行安裝，核對 `uv` 每一步的目前資料夾。
 
 ## Non-Goals
@@ -21,7 +22,7 @@ issue #78：安裝 SAM 環境的 `sam_env.sh install --yes` 在目前的資料�
 
 ### Modified Capabilities
 
-- `visual-xval`: 「Built-in SAM evidence」寫明套件來源由使用者的設定決定，`uv` 在 `~/.codex-pro` 執行。
+- `visual-xval`: 「Built-in SAM evidence」寫明套件來源由使用者的設定決定，`uv` 在 `/` 執行。
 
 ## Impact
 

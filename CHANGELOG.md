@@ -4,7 +4,8 @@
 
 Issue: [#78](https://github.com/PsychQuant/codex-pro/issues/78)
 
-- 安全性：安裝 SAM 環境時，專案的 `uv.toml` 或 `pyproject.toml` 不再能指定套件從哪裡下載。此前 `sam_env.sh install --yes` 在目前的資料夾執行 `uv`，在不信任的專案裡同意安裝時，套件會來自那個專案指定的來源。現在 `uv` 在 `~/.codex-pro` 執行；使用者自己的 `uv` 設定照常有效。如果曾經在不信任的專案裡安裝過，刪掉 `~/.codex-pro/sam-env` 再安裝一次。
+- 安全性：安裝 SAM 環境時，專案的 `uv.toml` 或 `pyproject.toml` 不再能指定套件和 Python 從哪裡下載。此前 `sam_env.sh install --yes` 在目前的資料夾執行 `uv`，在不信任的專案裡同意安裝時，下載的東西會來自那個專案指定的來源。現在 `uv` 在根目錄 `/` 執行；使用者自己的 `uv` 設定（`~/.config/uv`、`UV_*` 變數）照常有效，但變數裡的相對路徑會從 `/` 算起。只能經由 `PATH` 的相對路徑找到的 `uv` 視為沒有安裝。
+- 如果曾經在不信任的專案裡安裝過，那個專案指定的程式可能已經以你的權限執行過，重新安裝不能復原它做過的事。要移除留下的檔案：刪掉 `~/.codex-pro/sam-env`，再執行 `uv python uninstall 3.13`，因為 `uv` 當時下載的 Python 放在這個資料夾之外，重新安裝時會再被用到。之後再安裝一次。
 
 Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
 

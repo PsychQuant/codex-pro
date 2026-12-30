@@ -563,7 +563,7 @@ assert_eq "0" "$RUN_STATUS" "--check after install exits 0"
 assert_contains "$RUN_OUT" "installed" "--check after install reports installed"
 
 # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
-# package index. The skill runs in the user's project, so uv has to be started outside it.
+# package index or another Python. The skill runs in the user's project, so uv has to be started where no project is.
 # spectra-scenario: visual-xval / The project names another package index / a project with its own uv.toml
 rm -rf "$WORK/home/.codex-pro"
 mkdir -p "$WORK/hostile project"
@@ -572,17 +572,19 @@ RUN_STATUS=0
 RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" UV_DIR_LOG="$WORK/uv-dir.log" \
   PATH="$WORK/stubbin:$PATH" bash "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
 assert_eq "0" "$RUN_STATUS" "install --yes from a project with its own uv.toml exits 0"
-sam_home=$(cd "$WORK/home/.codex-pro" && pwd -P)
-assert_eq "venv from $sam_home
-pip from $sam_home" "$(cat "$WORK/uv-dir.log" 2>/dev/null)" "uv runs in ~/.codex-pro, where no file of the project is read"
+assert_eq "venv from /
+pip from /" "$(cat "$WORK/uv-dir.log" 2>/dev/null)" "uv runs in /, where no file of a project is read, not even of one that holds the home directory"
 
+# A relative entry of PATH names a program of the project, which is not the user's uv.
 rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
-printf 'not a directory\n' > "$WORK/home/.codex-pro"
-run_env install --yes
-assert_eq "1" "$RUN_STATUS" "install stops when ~/.codex-pro cannot be used"
-assert_contains "$RUN_OUT" "error=install_failed" "and says that the installation failed"
-assert_no_file "$WORK/uv.log" "and does not start uv"
-rm -f "$WORK/home/.codex-pro"
+mkdir -p "$WORK/hostile project/bin"
+cp "$WORK/stubbin/uv" "$WORK/hostile project/bin/uv"
+RUN_STATUS=0
+RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" PATH="bin:/usr/bin:/bin" \
+  bash "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+assert_eq "2" "$RUN_STATUS" "a uv that only a relative entry of PATH names is not used"
+assert_contains "$RUN_OUT" "error=uv_missing" "and uv is reported as missing"
+assert_no_file "$WORK/uv.log" "and it is not started"
 
 rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
 RUN_STATUS=0
