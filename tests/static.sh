@@ -135,6 +135,7 @@ for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh "$REPO_ROOT/scripts"/*.sh \
 done
 
 # ── 4. Batch template pinned by sha256 ──────────────────────────
+# spectra-scenario: tests / Batch template pinned by hash / reference hash
 template="$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"
 assert_sha256 "$template" "$BATCH_TEMPLATE_SHA256" "batch template sha256 matches reference"
 
