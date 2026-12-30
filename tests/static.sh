@@ -243,20 +243,27 @@ assert_eq 40 "$pipe_right" "256 KB behind the match: every here-string check giv
 printf '  - the same check as a pipe missed the match in %s of 20 runs on this system (not asserted)\n' "$pipe_old"
 
 # What tests/e2e.sh does with the result file needs no Codex: a stand-in for `claude` writes the file, or none (#31).
+# The stand-ins are functions, because a program in a temporary directory is passed over for the real one when that
+# directory allows no programs or its name holds a colon. "$BASH": another version of bash may not take the functions.
 # spectra-scenario: e2e-tests / Result file path verified at fixture-local path
 # spectra-scenario: e2e-tests / Missing required heading fails the run
-e2e_root=$(mktemp -d) || { echo "FATAL: no temporary directory for the end-to-end script" >&2; exit 1; }   # or the real claude would run
-printf '#!/bin/sh\nshift\nexec "$@"\n' >"$e2e_root/timeout"   # macOS has none
-printf '#!/bin/sh\ncase "$*" in *"/.codex-pro/"*) [ -z "$E2E_UNREADABLE" ] || exit 1 ;; esac\nexec /bin/cat "$@"\n' >"$e2e_root/cat"
-printf '#!/bin/sh\n[ -z "$E2E_BODY" ] || { mkdir -p .codex-pro && printf "$E2E_BODY" >.codex-pro/review-20260101T000000Z.md; }\n' >"$e2e_root/claude"
-chmod +x "$e2e_root/timeout" "$e2e_root/cat" "$e2e_root/claude"
-e2e_with() {   # e2e_with <body that the stand-in writes> [unreadable] : the exit code, then what was printed
-  local out rc=0
-  out=$(PATH="$e2e_root:$PATH" E2E_BODY="$1" E2E_UNREADABLE="${2:-}" bash "$REPO_ROOT/tests/e2e.sh" --skill review --scenario mixed 2>&1) || rc=$?
+e2e_with() (   # e2e_with <body that the stand-in writes> [unreadable] : the exit code, then what was printed
+  claude() {   # the file of another skill is always there and must not be taken for the result
+    mkdir -p .codex-pro && echo other >.codex-pro/rescue-20260101T000000Z.md
+    [ -z "$E2E_BODY" ] || printf "$E2E_BODY" >.codex-pro/review-20260101T000000Z.md
+  }
+  timeout() { shift; "$@"; }   # macOS has none
+  cat() { case "$*" in *"/.codex-pro/"*) [ -z "$E2E_UNREADABLE" ] || return 1 ;; esac; command cat "$@"; }
+  export -f claude timeout cat
+  export E2E_BODY="$1" E2E_UNREADABLE="${2:-}"
+  # A startup file could name another claude. In a git hook the variables of git name the repository of the caller.
+  unset BASH_ENV $(git rev-parse --local-env-vars)
+  [ "$("$BASH" -c 'type -t claude')" = function ] || { printf 'the stand-in for claude is not used'; exit; }
+  rc=0; out=$("$BASH" "$REPO_ROOT/tests/e2e.sh" --skill review --scenario mixed 2>&1) || rc=$?
   printf '%s %s' "$rc" "$out"
-}
+)
 # spectra-scenario: e2e-tests / tests/run.sh does not invoke e2e.sh
-assert_eq "" "$(grep -v '^#' "$REPO_ROOT/tests/run.sh" | grep -E 'e2e\.sh|run_layer.*e2e|LAYERS.*e2e|^[[:space:]]*e2e([[:space:]]|$)')" \
+assert_eq "" "$(sed '/^[[:space:]]*#/d; s/Manual e2e checklist//' "$REPO_ROOT/tests/run.sh" | grep -E '(^|[^[:alnum:]_-])e2e([^[:alnum:]_-]|$)')" \
   "e2e: tests/run.sh does not start it"
 assert_eq "yes" "$(sed -n '2,/^[^#]/p' "$REPO_ROOT/tests/run.sh" | tr '[:upper:]\n' '[:lower:] ' | grep -c 'layer 3.*opt-in' | sed 's/^1$/yes/')" \
   "e2e: the header of tests/run.sh says that Layer 3 is opt-in"
@@ -271,9 +278,9 @@ assert_contains "$e2e_out" "cannot be read" "e2e: and it is said that it cannot 
 e2e_out=$(e2e_with '## Summary\nfine\n')
 assert_eq "6 " "${e2e_out:0:2}" "e2e: a missing heading fails the run"
 assert_contains "$e2e_out" "review/mixed: '## Findings' heading" "e2e: and it is named with the skill and the scenario"
+assert_contains "$(e2e_with '## Findings\nnone\n')" "review/mixed: '## Summary' heading" "e2e: so is the other one"
 e2e_out=$(e2e_with '\n')
 assert_eq "6 " "${e2e_out:0:2}" "e2e: a result file without text fails the run"
-rm -rf "$e2e_root"
 
 # ── CI workflow (#60) ────────────────────────────────────────────
 # The workflow itself runs on GitHub. Here it is compared with the text that has the required properties, comments and

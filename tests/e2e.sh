@@ -99,7 +99,7 @@ esac
 echo "── e2e: skill=$SKILL scenario=$SCENARIO ──"
 
 # ── Fixture setup ────────────────────────────────────────────────
-FIXTURE=$(mktemp -d)
+FIXTURE=$(mktemp -d) || { echo "ERROR: no temporary directory for the fixture" >&2; exit 3; }
 trap 'rm -rf "$FIXTURE"' EXIT
 
 case "$SCENARIO" in

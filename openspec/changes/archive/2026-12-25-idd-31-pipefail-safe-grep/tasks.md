@@ -10,3 +10,4 @@
 - [x] 2.3 CHANGELOG 寫明改了什麼、檢查抓得到與抓不到什麼。驗證：讀過內容。
 - [x] 2.4 第二、三輪審查後：規格只要求代替 pipe 的 here-string 在指令失敗時條件照樣不成立；`e2e-tests` 的 Requirement「e2e verifies result file structure and frontmatter markers per scenario」寫明結果檔讀不到時也以 5 結束；256 KB 的測試先確認內容的長度。驗證：`bash tests/static.sh`。
 - [x] 2.5 第四輪審查後：Requirement「e2e verifies result file structure and frontmatter markers per scenario」改由測試核對，不再寫「無法執行檢查」：`tests/static.sh` 以 `claude` 的替身執行 `tests/e2e.sh`，核對結果檔不存在、讀不到、少了標題與沒有內容時的結束碼；Requirement「e2e is opt-in and excluded from default tests/run.sh」寫明這種執行不送出請求。驗證：`bash tests/static.sh`。
+- [x] 2.6 第五輪審查後：`claude` 的替身改成匯出的函式，不再是暫存資料夾裡的程式，所以暫存資料夾不准執行程式、路徑含冒號或是相對路徑、或 `BASH_ENV` 改了 `PATH` 時，都不會啟動真的 `claude`；別的 skill 的結果檔也在時不會被當成結果；在 git hook 裡執行時，fixture 不寫進呼叫者的 repository；`tests/e2e.sh` 建不出暫存資料夾時以 3 結束。驗證：在這幾種環境下以會記錄呼叫的 `claude` 執行 `bash tests/static.sh`，沒有任何呼叫。
