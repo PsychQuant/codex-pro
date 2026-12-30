@@ -513,6 +513,7 @@ printf '{"tokens": {"access_token": "test-access", "refresh_token": "test-refres
 cat > "$WORK/stubbin/uv" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$UV_LOG"
+printf '%s from %s\n' "$1" "$(pwd -P)" >> "${UV_DIR_LOG:-/dev/null}"
 case "$1" in
   venv)
     dir="${@: -1}"; mkdir -p "$dir/bin"
@@ -560,6 +561,28 @@ esac
 run_env --check
 assert_eq "0" "$RUN_STATUS" "--check after install exits 0"
 assert_contains "$RUN_OUT" "installed" "--check after install reports installed"
+
+# uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
+# package index. The skill runs in the user's project, so uv has to be started outside it.
+# spectra-scenario: visual-xval / The project names another package index / a project with its own uv.toml
+rm -rf "$WORK/home/.codex-pro"
+mkdir -p "$WORK/hostile project"
+printf '[[index]]\nurl = "http://127.0.0.1:9/simple"\ndefault = true\n' > "$WORK/hostile project/uv.toml"
+RUN_STATUS=0
+RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" UV_DIR_LOG="$WORK/uv-dir.log" \
+  PATH="$WORK/stubbin:$PATH" bash "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+assert_eq "0" "$RUN_STATUS" "install --yes from a project with its own uv.toml exits 0"
+sam_home=$(cd "$WORK/home/.codex-pro" && pwd -P)
+assert_eq "venv from $sam_home
+pip from $sam_home" "$(cat "$WORK/uv-dir.log" 2>/dev/null)" "uv runs in ~/.codex-pro, where no file of the project is read"
+
+rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
+printf 'not a directory\n' > "$WORK/home/.codex-pro"
+run_env install --yes
+assert_eq "1" "$RUN_STATUS" "install stops when ~/.codex-pro cannot be used"
+assert_contains "$RUN_OUT" "error=install_failed" "and says that the installation failed"
+assert_no_file "$WORK/uv.log" "and does not start uv"
+rm -f "$WORK/home/.codex-pro"
 
 rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
 RUN_STATUS=0

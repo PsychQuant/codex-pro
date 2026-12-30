@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Issue: [#78](https://github.com/PsychQuant/codex-pro/issues/78)
+
+- 安全性：安裝 SAM 環境時，專案的 `uv.toml` 或 `pyproject.toml` 不再能指定套件從哪裡下載。此前 `sam_env.sh install --yes` 在目前的資料夾執行 `uv`，在不信任的專案裡同意安裝時，套件會來自那個專案指定的來源。現在 `uv` 在 `~/.codex-pro` 執行；使用者自己的 `uv` 設定照常有效。如果曾經在不信任的專案裡安裝過，刪掉 `~/.codex-pro/sam-env` 再安裝一次。
+
 Issue: [#53](https://github.com/PsychQuant/codex-pro/issues/53)
 
 - `codex-setup` 的 Check 3（plugin manifest 自我檢查）改用 `plugin_root="${CLAUDE_PLUGIN_ROOT}"`。此前寫成帶預設值的 `${CLAUDE_PLUGIN_ROOT:-$(pwd)}`，Claude Code 載入 skill 時只替換一字不差的 `${CLAUDE_PLUGIN_ROOT}`，帶預設值的寫法原樣留下，執行時又沒有這個變數，所以檢查讀的是目前工作目錄：一般專案裡回報 `not_found`，在別的 plugin 的 repo 裡則回報那個 plugin。Codex 版本本來就不含這項檢查，產生的副本不變。

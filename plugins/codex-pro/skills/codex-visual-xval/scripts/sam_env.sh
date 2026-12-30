@@ -64,7 +64,15 @@ install() {
     fi
     rm -rf "$ENV_DIR"   # our own broken environment: rebuild it
   fi
-  mkdir -p "$(dirname "$ENV_DIR")"
+  # uv reads uv.toml and pyproject.toml of the current directory and of the ones above it, and they can name another
+  # package index. The current directory is the user's project, so uv starts in ~/.codex-pro. The settings of the
+  # user (~/.config/uv, UV_* variables) still apply.
+  local parent
+  parent=$(dirname "$ENV_DIR")
+  if ! mkdir -p "$parent" || ! cd "$parent"; then
+    echo "error=install_failed path=$ENV_DIR detail=cannot use $parent"
+    exit 1
+  fi
   echo "installing: $ESTIMATE"
   if uv venv --python "$PYTHON_VERSION" "$ENV_DIR" \
       && touch "$MARKER" \
