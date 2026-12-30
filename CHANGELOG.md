@@ -40,6 +40,16 @@ Issue: [#60](https://github.com/PsychQuant/codex-pro/issues/60)
 - `tests/codex-plugin.sh` 的「過深巢狀」案例在每個 Python 與每台機器上結果相同。Python 3.14 的 JSON 解析器依 stack 大小決定深度上限，GitHub 的 Linux runner 讀得完原本的十萬層；案例改成一百萬層，並把 stack 設成 8 MB；macOS 上有些 Python 固定用 16 MB，一百萬層同樣放不下。
 - `tests/codex-runtime.sh` 的「啟動失敗時不編造 run id」檢查現在會執行。它呼叫的 `refute_contains` 此前只在 `tests/visual-xval.sh` 裡有定義，現在移到 `tests/lib/assert.sh`。
 
+Issue: [#63](https://github.com/PsychQuant/codex-pro/issues/63)
+
+- 測試裡沒有執行到的檢查不再算通過：呼叫不存在的檢查函式時，那個 layer 算失敗，並印出函式的名字與行號。此前只在畫面上留下一行 `command not found`，摘要仍是 0 失敗。macOS 內建的 bash 3.2 也適用，由 `tests/run.sh` 讀那一行判定。比較文字的三個檢查函式要收到三個引數，少了就算失敗。
+- `tests/visual-xval.sh` 檢查 SKILL.md 契約的那一段，要收到完整的答案才算通過。此前它中途停止也算通過，75 項性質因此沒有一項在檢查；其中兩項的文字後來改過，現在照目前的 SKILL.md 檢查。`tests/verified.sh` 沒有記到子行程的編號時算失敗，不再說它「已經不在」。
+- `tests/static.sh` 的 `bash -n` 也讀 bundle 產生器、runtime wrapper 與每個 skill 附的腳本。CI workflow 只接受可列印的 ASCII 字元，因為有些字元在 YAML 裡會結束註解；跨行的指令不論用哪一種寫法都找得出來。
+- 補上審查指出的測試缺口：`codex-status` 的 U+2029、連續控制字元、欄位只在行首讀取、不在檔案開頭的欄位區塊；`codex-visual-xval` 讀設定檔時的 `-X utf8`；`codex-setup` 原生套件雜湊不符與不能執行的 wrapper，以及 Check 3 不寫入任何檔案（比對內容，不只看時間）。
+- `README.md` 與檢核表說明：0.8.0 以前的 commit 也裝得上，但裝到的是給 Claude Code 用的套件，所以不要選。
+- `tests/e2e-checklist.md`：用 `main` 的檢核表測舊的 tag 時，要把指令裡的版本 tag 換成要測的那一個；N4 說明 `upgradedRoots` 何時會列出一筆。檢查檢核表版本 tag 的測試也接受 `0.12.0-rc.1` 這種 pre-release 版本；「不寫 skill 數量」的檢查也找得到「11 skills」這種寫法。
+- `tests/e2e.sh` 在沒有 `timeout` 的 Mac 上先說明缺了什麼，不再把它當成測試結果。
+
 Issue: [#34](https://github.com/PsychQuant/codex-pro/issues/34)
 
 - 契約第 5 節寫明：一個角色名稱在 `references/roles.yaml` 裡只出現一次，一個欄位在一個角色裡只出現一次。契約版本升到 1.2.1；目前的角色表本來就符合這條規則，既有 consumer 不受影響。

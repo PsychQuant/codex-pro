@@ -109,11 +109,14 @@ assert_contains "$inline_out" "$skill_example:2: python3 - -I -B" "inline Python
 assert_contains "$inline_out" "$ref_example:2: python3 -c" "inline Python: missing flags in a reference are reported"
 rm -rf -- "$inline_root"
 
-# ── 3. bash -n on test scripts and batch template ───────────────
-for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh \
-          "$REPO_ROOT/plugins/$PLUGIN_NAME/skills/codex-batch/references/script-template.sh"; do
-  [ -e "$sh" ] || continue
-  if bash -n "$sh" 2>/dev/null; then
+# ── 3. bash -n on the test scripts, the generator and every shipped script ──
+# On macOS this shows that bash 3.2 can read them. It does not show it for the inside of a "$( )", which 3.2 reads only
+# when it runs the line. The generated copies below skills/ and .codex/ are byte-identical (codex-skills-parity).
+for sh in "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR/lib"/*.sh "$REPO_ROOT/scripts"/*.sh \
+          "$REPO_ROOT/plugins/$PLUGIN_NAME/runtime/codex-pro-call" \
+          "$REPO_ROOT/plugins/$PLUGIN_NAME/skills"/*/scripts/*.sh \
+          "$REPO_ROOT/plugins/$PLUGIN_NAME/skills"/*/references/*.sh; do
+  if [ -r "$sh" ] && bash -n "$sh" 2>/dev/null; then   # a pattern without a match is a failure too
     pass "bash -n ok: ${sh#$REPO_ROOT/}"
   else
     fail "bash -n failed: ${sh#$REPO_ROOT/}"
@@ -176,6 +179,8 @@ YML
 # ci_check <file> : prints the lines that differ, "-" for a lost one and "+" for an added one
 ci_check() {
   [ -r "$1" ] || { echo "the workflow file is missing"; return 1; }
+  # Some characters end a line in YAML and not here (CR, U+0085, U+2028): the rest of a comment would be read as a key.
+  ! LC_ALL=C grep -n '[^ -~]' "$1" || { echo "a character that is not printable ASCII"; return 1; }
   diff -u "$ci_root/expected.yml" <(sed -E '/^[[:space:]]*(#|$)/d' "$1") | sed -n '3,$p' | grep '^[-+]'
   return "${PIPESTATUS[0]}"
 }
@@ -183,7 +188,38 @@ ci_out=$(ci_check "$ci_workflow" 2>&1); ci_rc=$?
 assert_eq "0:" "$ci_rc:$ci_out" "CI workflow: it is the text with every required property"
 # A "#" line inside a command of several lines ("run: |", "run: >-") belongs to the command: it can switch the command
 # off, and ci_check would take it for a comment. So every command stands on one line.
-assert_eq "" "$(grep -nE '[|>][-+0-9]*$' "$ci_root/expected.yml")" "CI workflow: no command spans several lines"
+# Reported: a run: whose value does not start with a letter or a slash, a key that is written in another way, and a
+# plain value that goes on in the next line (#63).
+ci_several_lines() {
+  awk '/^ *(#|$)/ { next }
+       open && match($0, /[^ ]/) > open { print line }
+       { open = 0 }
+       /run["\047]? *:|\? *run/ {
+         if ($0 !~ /^ *(- )?run: [A-Za-z\/]/) { print; next }
+         open = index($0, "run:"); line = $0
+       }' "$1"
+}
+assert_eq "" "$(ci_several_lines "$ci_root/expected.yml")" "CI workflow: no command spans several lines"
+while IFS= read -r start; do
+  printf '      - name: x\n        %s\n          bash tests/run.sh\n        env:\n' "$start" >"$ci_root/several.yml"
+  assert_eq "        $start" "$(ci_several_lines "$ci_root/several.yml")" "CI workflow: '$start' with a second line is found"
+done <<'STARTS'
+run: |
+run: |2-
+run: >-
+run: >- # note
+run: "bash
+run: 'bash
+run:
+run: !!str |
+run: &a >-
+run: exec
+"run": >-
+run : >-
+? run
+STARTS
+printf '      - run: exec\n        name: x\n      - run: exec\n\n    env:\n' >"$ci_root/several.yml"
+assert_eq "" "$(ci_several_lines "$ci_root/several.yml")" "CI workflow: a command on one line is not reported"
 # spectra-scenario: tests / A weakened workflow fails the static layer / properties of the workflow
 # ci_broken <what the check must name> <sed program> : the check fails on the changed copy and names it
 ci_broken() {
@@ -207,6 +243,11 @@ ci_broken "--smoke" '/--smoke$/d'
 ci_broken "if: github.event_name == 'push'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: github.event_name == 'push'/"
 ci_broken "continue-on-error" 's/^    timeout-minutes: 30$/    continue-on-error: true/'
 ci_broken "paths" 's/^    branches: \[main\]$/    paths: ["plugins\/**"]/'
+for end in '\r' '\302\205' '\342\200\250' '\342\200\251'; do   # what YAML reads as the end of the comment
+  { cat "$ci_workflow"; printf "# a comment${end}env: {X: y}\n"; } >"$ci_root/tests.yml"
+  ci_out=$(ci_check "$ci_root/tests.yml" 2>&1); ci_rc=$?
+  assert_eq 1 "$ci_rc" "CI workflow: a comment that holds the line end $end is refused"
+done
 ci_out=$(ci_check "$ci_root/none.yml" 2>&1); ci_rc=$?
 assert_eq 1 "$ci_rc" "CI workflow: a missing file is refused"
 assert_contains "$ci_out" "missing" "CI workflow: and the check says that it is missing"

@@ -489,7 +489,7 @@ stale_refs = sorted({
     if ref != f"v{expected_version}"
 } | {
     f"Codex installation e2e checklist: {tag}"
-    for tag in re.findall(r"\bv[0-9]+\.[0-9]+\.[0-9]+\b", documentation["Codex installation e2e checklist"])
+    for tag in re.findall(r"(?<![0-9A-Za-z])v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]*[0-9A-Za-z])?", documentation["Codex installation e2e checklist"])
     if tag != f"v{expected_version}"
 })
 emit(not stale_refs, "every --ref v<version> in the install documentation, and every tag in the checklist, names this release",
@@ -510,7 +510,7 @@ shipped_skills = sorted(path.parent.name for path in (claude_plugin_root / "skil
 n2_steps = checklist_text.partition("### N2.")[2].partition("### N3.")[0].split("\n- [ ] ")
 # spectra-scenario: tests / The checklist belongs to the commit it is in / N2 names the skills of its own commit
 named_skills = sorted(set(re.findall(
-    r"`\$(codex-[a-z-]+)`", "".join(step for step in n2_steps if "可探索" in step))))
+    r"`\$(codex-[a-z0-9-]+)`", "".join(step for step in n2_steps if "可探索" in step))))
 emit(named_skills == shipped_skills, "the N2 step that lists the skills names every shipped skill and no other",
      f"named={named_skills!r}, shipped={shipped_skills!r}")
 
@@ -525,7 +525,7 @@ skill_counts = [
     f"{label}: {match}"
     for label, text in install_texts.items()
     for match in re.findall(
-        r"(?:[0-9]+|[二兩三四五六七八九十][一二三四五六七八九十]*) ?個\s*(?:\S+\s+)?(?:skill|名稱)", text)
+        r"(?:[0-9]+|[二兩三四五六七八九十][一二三四五六七八九十]*) ?(?:個\s*(?:\S+\s+)?(?:skill|名稱)|skills?\b)", text)
 ]
 emit(not skill_counts, "no install text states a number of skills", f"found={skill_counts!r}")
 

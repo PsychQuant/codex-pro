@@ -93,9 +93,11 @@ checks = {
     "ledger": "`$RUN/ledger.json`" in body and "例外只有兩種：尚未封存的那一輪 Claude 答案" in body,   # round 10: the profile is the second
     "compare_stops": "但照樣比對" not in body and "不比對" in body,
     "no_outside_text": "不帶 xval 以外的文字" in body and "否則寫 `invalid`" in body,
-    "profile_field_only": "不帶原值" in body,
+    "resolver_utf8": 'python3 -I -B -X utf8 "$SKILL_DIR/../../references/resolve_profile.py"' in body,   # its output is read as UTF-8
+    "profile_field_only": "不帶使用者的原值" in body,
     # round 10 (C1, C2, C3, C5, D3, D9): the ledger's reach, the fifth source, derived records, the runtime class
-    "already_done_by_ledger": "移開再放回不會讓一步重來" in body and "`hires/`" in body.split("紀錄是 xval 各步驟以固定名字寫下的檔")[1][:300],
+    "already_done_by_ledger": "移開再放回不會讓一步重來" in body
+        and bool(re.search(r"紀錄是帳本追蹤的固定名字(?:(?!都不是紀錄).)*`hires/`", body, re.DOTALL)),
     "fifth_source": "外來文字只有這六種" in body and "Claude 答案裡的文字" in body and "Codex 的回覆" in body,   # round 11
     "derived_records": "推導出來的紀錄要連來源一起核對過才呈現" in body,
     "runtime_before_login": bool(re.search(r"解析 runtime，失敗就以那個錯誤停下（在登入檢查之前", body)),
@@ -133,12 +135,13 @@ checks = {
     "zoom_subagent": "- Agent" in fm and "zoom_prompt.md" in body and "subagent" in body,
     "limitations": "兩個模型一致不代表正確" in body,
 }
-print(" ".join(f"{k}={'ok' if v else 'MISSING'}" for k, v in checks.items()))
+missing = [k for k, v in checks.items() if not v]
+print(f"{len(checks)} properties, missing: {' '.join(missing) or 'none'}")
 PY
-)
-case "$skill_check" in
-  *MISSING*) fail "SKILL.md states the visual-xval contract: $skill_check" ;;
-  *) pass "SKILL.md states the visual-xval contract ($skill_check)" ;;
+) || skill_check="the check itself stopped: $skill_check"
+case "$skill_check" in   # only the whole answer passes: a check that stopped half way prints something else (#63)
+  [0-9]*" properties, missing: none") pass "SKILL.md states the visual-xval contract ($skill_check)" ;;
+  *) fail "SKILL.md states the visual-xval contract: ${skill_check:-no answer}" ;;
 esac
 # Round 3 (T8, T9): the other documents say what the program does.
 case "$(cat "$XVAL_DIR/references/vocab-format.md")" in

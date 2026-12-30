@@ -214,10 +214,17 @@ POLL_OUT=$( cd "$CASE/cwd" && python3 "$HARNESS" poll --run "$RUN_DIR" --wait 20
 assert_contains "$POLL_OUT" "FAILED aborted " "an aborted run ends as FAILED aborted"
 assert_contains "$(cat "$CASE/cwd/${POLL_OUT##* }" 2>/dev/null)" "error: aborted" "an aborted run still has a result file"
 child=$(cat "$CASE/child.pid" 2>/dev/null)
+# Without its number there is nothing to look for, and "it is gone" would say nothing (#63).
+case "$child" in
+  ''|*[!0-9]*) fail "the stub recorded the number of the agent's child process" ; child="" ;;
+  *) pass "the stub recorded the number of the agent's child process" ;;
+esac
 # Killed is not yet gone: the parent is dead, so process 1 has to collect the child, and on a busy machine that takes
 # a moment. Wait for it, at most 15 seconds, instead of looking once (#60).
 for _ in $(seq 1 30); do { [ -n "$child" ] && kill -0 "$child" 2>/dev/null; } || break; sleep 0.5; done
-if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then
+if [ -z "$child" ]; then
+  skip "the agent's child process is gone after the group was killed" "its number is not known"
+elif kill -0 "$child" 2>/dev/null; then
   fail "the agent's child process is gone after the group was killed"
   kill -9 "$child" 2>/dev/null
 else

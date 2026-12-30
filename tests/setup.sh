@@ -465,6 +465,49 @@ broken_manifest_report() {
 out=$(with_fake_plugin_root broken_manifest_report)
 assert_contains "$out" "parse_error: line 1 col " "Check 3 reports parse_error with the line for a manifest that is not JSON"
 printf '{"name":"codex-pro","version":"9.9.9"}\n' >"$check3_manifest"
+# home_snapshot <dir> — one line per entry under <dir>, sorted by path:
+# path, type, permission bits, size, mtime in ns, and sha256 or link target. Access time is left
+# out (reading changes it); symlinks are not followed.
+home_snapshot() {
+  python3 - "$1" <<'PY'
+import hashlib, json, os, stat, sys
+
+root = sys.argv[1]
+entries = []
+for current, dirs, files in os.walk(root):
+    for name in dirs + files:
+        entries.append(os.path.join(current, name))
+for path in sorted(entries):
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
+        kind, detail = "link", os.readlink(path)
+    elif stat.S_ISDIR(info.st_mode):
+        kind, detail = "dir", ""
+    elif stat.S_ISREG(info.st_mode):
+        with open(path, "rb") as handle:
+            kind, detail = "file", hashlib.sha256(handle.read()).hexdigest()
+    else:
+        kind, detail = "other", ""
+    print(json.dumps([os.path.relpath(path, root), kind, oct(stat.S_IMODE(info.st_mode)),
+                      info.st_size, info.st_mtime_ns, detail]))
+PY
+}
+
+# Every run from here on is between the two listings of these directories.
+check3_planted="$SETUP_TEST_ROOT/check3 planted project"
+check3_pypath="$SETUP_TEST_ROOT/check3 planted pythonpath"
+mkdir -p "$check3_planted" "$check3_pypath"
+for module in json types enum re codecs; do
+  printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_planted/$module.py"
+  printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_pypath/$module.py"
+done
+check3_files() {
+  local dir
+  for dir in "$check3_planted" "$check3_pypath" "$check3_project" "$check3_empty" "$check3_plugin"; do
+    printf '%s\n' "$dir"; home_snapshot "$dir"
+  done
+}
+files_before=$(check3_files)
 assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3_project" && check3_run "$check3_plugin")" \
   "Check 3 as Claude Code loads it reads the running plugin's manifest, not the current directory's"
 check3_nopython="$SETUP_TEST_ROOT/check3 no python"
@@ -484,15 +527,6 @@ assert_eq "ok name=codex-pro version=9.9.9 path=$check3_manifest" "$(cd "$check3
 # check must leave no bytecode behind (the skill promises to write nothing).
 # PYTHONPATH pointing at such a directory is ignored too.
 # spectra-scenario: setup / The current directory holds modules named like the standard library / planted json, types, enum, re and codecs
-check3_planted="$SETUP_TEST_ROOT/check3 planted project"
-check3_pypath="$SETUP_TEST_ROOT/check3 planted pythonpath"
-mkdir -p "$check3_planted" "$check3_pypath"
-for module in json types enum re codecs; do
-  printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_planted/$module.py"
-  printf 'raise SystemExit("planted %s module was imported")\n' "$module" >"$check3_pypath/$module.py"
-done
-check3_files() { find "$check3_planted" "$check3_pypath" "$check3_project" "$check3_empty" "$check3_plugin" -exec ls -ld {} + | LC_ALL=C sort; }
-files_before=$(check3_files)
 out=$(cd "$check3_planted" && PYTHONPATH="$check3_pypath" check3_run "$check3_plugin")
 assert_contains "$out" "ok name=codex-pro version=9.9.9 path=$check3_manifest" \
   "Check 3 does not load modules from the project directory or PYTHONPATH"
@@ -608,6 +642,20 @@ out=$(PATH_STUB_MARKER="$path_stub_marker" PATH="$resolver_root/path-stub:/usr/b
   codex_runtime_check "$skill_dir")
 assert_contains "$out" "package corruption" "native marker makes missing wrapper fail closed"
 assert_no_file "$path_stub_marker" "native corruption does not invoke PATH codex-call"
+# The other two ways a wrapper can be corrupt: it reports a digest that does not match, or it may not be executed.
+printf '#!/usr/bin/env bash\nprintf "error=integrity_mismatch file=codex-call\\n" >&2\nexit 2\n' >"$bundle_root/bin/codex-pro-call"
+for state in "755 error=integrity_mismatch" "644 error=wrapper_missing_or_not_executable"; do
+  chmod "${state%% *}" "$bundle_root/bin/codex-pro-call"
+  out=$(PATH_STUB_MARKER="$path_stub_marker" PATH="$resolver_root/path-stub:/usr/bin:/bin" codex_runtime_check "$skill_dir")
+  case "$out" in
+    "package corruption "*"${state#* }"*) pass "a native wrapper with ${state#* } is package corruption" ;;
+    *) fail "a native wrapper with ${state#* } is package corruption (got '$out')" ;;
+  esac
+done
+assert_no_file "$path_stub_marker" "neither of them falls back to PATH codex-call"
+assert_contains "$(grep -F -- '| `package corruption ...` | ✗ |' "$REPO_ROOT/skills/codex-setup/SKILL.md")" "重新安裝 codex-pro plugin；不得改走 PATH" \
+  "the generated setup tells the user to reinstall a corrupt native package"
+rm -f "$bundle_root/bin/codex-pro-call"
 
 # A wrapper symlink is not an in-bundle regular executable, even when its
 # external target exits 0. Native package state must reject it before either
@@ -779,34 +827,6 @@ fi
 # The real ~/.codex/ is not listed any more. Other Codex processes (a desktop app, an IDE
 # extension, a daemon) write to it at any time; a listing that changed during the window failed
 # this check although setup had written nothing (#41).
-
-# home_snapshot <dir> — one line per entry under <dir>, sorted by path:
-# path, type, permission bits, size, mtime in ns, and sha256 or link target. Access time is left
-# out (reading changes it); symlinks are not followed.
-home_snapshot() {
-  python3 - "$1" <<'PY'
-import hashlib, json, os, stat, sys
-
-root = sys.argv[1]
-entries = []
-for current, dirs, files in os.walk(root):
-    for name in dirs + files:
-        entries.append(os.path.join(current, name))
-for path in sorted(entries):
-    info = os.lstat(path)
-    if stat.S_ISLNK(info.st_mode):
-        kind, detail = "link", os.readlink(path)
-    elif stat.S_ISDIR(info.st_mode):
-        kind, detail = "dir", ""
-    elif stat.S_ISREG(info.st_mode):
-        with open(path, "rb") as handle:
-            kind, detail = "file", hashlib.sha256(handle.read()).hexdigest()
-    else:
-        kind, detail = "other", ""
-    print(json.dumps([os.path.relpath(path, root), kind, oct(stat.S_IMODE(info.st_mode)),
-                      info.st_size, info.st_mtime_ns, detail]))
-PY
-}
 
 # home_snapshot_changes <before-file> <after-file> — one line per entry that was added, removed
 # or changed, with what changed. Prints nothing when the two snapshots are the same.

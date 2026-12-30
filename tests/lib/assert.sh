@@ -6,6 +6,15 @@
 PASS_COUNT=${PASS_COUNT:-0}
 FAIL_COUNT=${FAIL_COUNT:-0}
 
+# A call to a helper that does not exist is a check that never ran, and the layer would still end with 0 failures.
+# bash 4 and later run this function, in a child, for a command that is not found; it ends the whole layer. The bash of
+# macOS (3.2) does not know it and only prints "command not found"; run.sh reads that line and fails the layer.
+command_not_found_handle() {
+  printf 'FATAL: %s: command not found: a check did not run\n' "$1" >&2
+  kill -TERM $$
+  return 127
+}
+
 # Colours (skipped if stdout is not a tty)
 if [ -t 1 ]; then
   C_PASS='\033[0;32m'
@@ -32,8 +41,15 @@ skip() {
   printf '  - %s (skipped: %s)\n' "${1:-case}" "${2:-not applicable here}"
 }
 
+# A quote that is left open can join two arguments into one (bash 3.2 does that with a lone apostrophe in a here-document
+# inside "$( )"), and then the check compares something else.
+takes_three() {   # takes_three <helper> <its arguments...>
+  [ "$#" -eq 4 ] || { fail "$1 takes 3 arguments and got $(($# - 1)): ${*:2}"; return 1; }
+}
+
 assert_eq() {
   # assert_eq <expected> <actual> <msg>
+  takes_three assert_eq "$@" || return 0
   local expected="$1" actual="$2" msg="${3:-assert_eq}"
   if [ "$expected" = "$actual" ]; then
     pass "$msg"
@@ -44,6 +60,7 @@ assert_eq() {
 
 assert_contains() {
   # assert_contains <haystack> <needle> <msg>
+  takes_three assert_contains "$@" || return 0
   local haystack="$1" needle="$2" msg="${3:-assert_contains}"
   case "$haystack" in
     *"$needle"*) pass "$msg" ;;
@@ -53,6 +70,7 @@ assert_contains() {
 
 refute_contains() {
   # refute_contains <haystack> <needle> <msg>
+  takes_three refute_contains "$@" || return 0
   case "$1" in *"$2"*) fail "$3" ;; *) pass "$3" ;; esac
 }
 

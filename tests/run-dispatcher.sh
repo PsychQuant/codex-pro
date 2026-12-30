@@ -69,8 +69,9 @@ printf '%s\n' \
   'exit 0' \
   > "$DISPATCHER_TEST_ROOT/zero-no-summary.sh"
 
+# run_fixture_case <layer> <its exit status> <label> : the layer fails. $output keeps what the dispatcher printed.
 run_fixture_case() {
-  local layer="$1" expected_exit="$2" label="$3" status=0 output
+  local layer="$1" expected_exit="$2" label="$3" status=0
   output=$(CODEX_PRO_RUN_FIXTURE_DIR="$DISPATCHER_TEST_ROOT" \
     CODEX_PRO_RUN_FIXTURE_LAYERS="$layer" \
     bash "$DISPATCHER" 2>&1) || status=$?
@@ -89,6 +90,41 @@ run_fixture_case() {
 run_fixture_case fatal-no-summary 17 "fatal layer without summary"
 run_fixture_case passing-summary-nonzero 23 "zero-failure summary followed by non-zero exit"
 run_fixture_case zero-no-summary 0 "zero-exit layer without summary"
+
+# A call to a helper that does not exist is a check that did not run (#63). bash 4 and later end the layer; with bash 3.2
+# (the second fixture, on every bash) the layer goes on to its summary, and the dispatcher reads the message of the shell.
+# spectra-scenario: tests / A helper that does not exist fails its layer
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  printf '%s\n' '#!/usr/bin/env bash' "source $(printf %q "$SCRIPT_DIR/lib/assert.sh")" 'pass "one"' \
+    '( assert_nothing_like_this a b >/dev/null )' 'report_summary "missing-helper"' \
+    > "$DISPATCHER_TEST_ROOT/missing-helper.sh"
+  run_fixture_case missing-helper 143 "a call to a helper that does not exist"
+else
+  skip "a call to a helper that does not exist ends the layer" "bash ${BASH_VERSION} has no command_not_found_handle"
+fi
+printf '%s\n' '#!/usr/bin/env bash' 'unset -f command_not_found_handle' '( assert_nothing_like_this a b >/dev/null )' \
+  'echo "fixture summary: 1 pass / 0 fail / 1 total"' > "$DISPATCHER_TEST_ROOT/missing-helper-old-bash.sh"
+run_fixture_case missing-helper-old-bash 0 "a helper that does not exist, in a layer that goes on"
+assert_contains "$output" "missing-helper-old-bash.sh: line 3: assert_nothing_like_this: command not found" \
+  "the dispatcher names the helper and the line"
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  printf '%s\n' '#!/usr/bin/env bash' "source $(printf %q "$SCRIPT_DIR/lib/assert.sh")" "trap '' TERM" 'pass "one"' \
+    'assert_nothing_like_this a b' 'report_summary "ignores-term"' > "$DISPATCHER_TEST_ROOT/ignores-term.sh"
+  run_fixture_case ignores-term 0 "a helper that does not exist, in a layer that ignores SIGTERM"
+fi
+# The helpers for texts take three arguments: a call where two of them were joined compares something else.
+for helper in assert_eq assert_contains refute_contains; do
+  out=$(source "$SCRIPT_DIR/lib/assert.sh"; PASS_COUNT=0 FAIL_COUNT=0; "$helper" "a" "b and its message"; echo "$PASS_COUNT $FAIL_COUNT")
+  assert_contains "$out" "$helper takes 3 arguments and got 2" "$helper refuses a call with two arguments"
+  assert_eq "0 1" "$(tail -1 <<<"$out")" "$helper counts such a call as a failure"
+done
+# A program that a check runs may print the same words; only a line of the layer's own scripts counts.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "/x/block.sh: line 3: python3: command not found"' \
+  'echo "fixture summary: 1 pass / 0 fail / 1 total"' > "$DISPATCHER_TEST_ROOT/quoted-message.sh"
+status=0
+output=$(CODEX_PRO_RUN_FIXTURE_DIR="$DISPATCHER_TEST_ROOT" CODEX_PRO_RUN_FIXTURE_LAYERS=quoted-message \
+  bash "$DISPATCHER" 2>&1) || status=$?
+assert_eq 0 "$status" "the message of another script does not fail the layer"
 
 # spectra-scenario: tests / Some layers are named on the command line
 # Layer names on the command line pick from the list; a name that is not in it stops the run before any layer.
