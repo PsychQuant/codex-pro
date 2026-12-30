@@ -49,10 +49,11 @@ install() {
     echo "使用者同意後，執行：sam_env.sh install --yes"
     exit 3
   fi
-  # The full path of uv: a relative entry of PATH would name a program of the project, and nothing after the cd below.
+  # The first uv that an absolute entry of PATH names: a relative entry would name a program of the project, and nothing
+  # after the cd below.
   local uv_bin
-  uv_bin=$(type -P uv)
-  if [ "${uv_bin#/}" = "$uv_bin" ]; then
+  uv_bin=$(type -aP uv | grep -m1 '^/')
+  if [ -z "$uv_bin" ]; then
     echo "error=uv_missing remediation=install uv (https://docs.astral.sh/uv/)"
     exit 2
   fi

@@ -578,13 +578,22 @@ pip from /" "$(cat "$WORK/uv-dir.log" 2>/dev/null)" "uv runs in /, where no file
 # A relative entry of PATH names a program of the project, which is not the user's uv.
 rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
 mkdir -p "$WORK/hostile project/bin"
-cp "$WORK/stubbin/uv" "$WORK/hostile project/bin/uv"
+printf '#!/bin/sh\necho "the project: $*" >> "$UV_LOG"\n' > "$WORK/hostile project/bin/uv"
+chmod +x "$WORK/hostile project/bin/uv"
+mkdir -p "$WORK/no-uv"   # without the uv of the machine, which would start the real download
+for tool in bash grep; do ln -s "$(command -v "$tool")" "$WORK/no-uv/$tool"; done
 RUN_STATUS=0
-RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" PATH="bin:/usr/bin:/bin" \
+RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" PATH="bin:$WORK/no-uv" \
   bash "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
 assert_eq "2" "$RUN_STATUS" "a uv that only a relative entry of PATH names is not used"
 assert_contains "$RUN_OUT" "error=uv_missing" "and uv is reported as missing"
 assert_no_file "$WORK/uv.log" "and it is not started"
+RUN_STATUS=0
+RUN_OUT=$(cd "$WORK/hostile project" && HOME="$WORK/home" UV_LOG="$WORK/uv.log" \
+  PATH="bin:$WORK/stubbin:/usr/bin:/bin" bash "$SCRIPTS/sam_env.sh" install --yes 2>&1) || RUN_STATUS=$?
+assert_eq "0" "$RUN_STATUS" "a uv in an absolute entry of PATH is used when a relative entry before it names one too"
+assert_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "venv --python" "and it is started"
+assert_not_contains "$(cat "$WORK/uv.log" 2>/dev/null)" "the project" "while the one of the project is not"
 
 rm -rf "$WORK/home/.codex-pro" "$WORK/uv.log"
 RUN_STATUS=0
