@@ -130,16 +130,22 @@ code:
 ---
 ### Requirement: Runtime image capability preflight
 
-The `codex-visual-xval` skill SHALL confirm, before reading OAuth data or sending any request, that the resolved `codex-call` runtime accepts the `--image` option, by checking that the runtime's help output lists `--image`. When the runtime does not list `--image`, the skill SHALL write its result file with `error: runtime_unsupported`, SHALL NOT invoke the runtime with image arguments, and SHALL NOT retry.
+The `codex-visual-xval` skill SHALL confirm, before reading OAuth data or sending any request, that the resolved `codex-call --help` succeeds and lists `--image` on standard output. A failed probe SHALL yield `runtime_unavailable`. A successful probe missing `--image` SHALL yield `runtime_unsupported`. In either case the skill SHALL say that nothing was sent, write its result file with that error, and neither send nor retry the request.
+
+#### Scenario: The help command fails
+
+- **WHEN** the resolved `codex-call --help` exits with status 69
+- **THEN** the skill reports `runtime_unavailable`, the failed command and its exit status, even without a Codex login
+- **AND** no request is recorded and the runtime's diagnostic text stays out of the report
 
 #### Scenario: Old runtime is refused before sending
 
-- **WHEN** the resolved `codex-call` help output does not contain `--image`
+- **WHEN** the resolved `codex-call --help` succeeds without listing `--image`
 - **THEN** the skill writes a result file with `error: runtime_unsupported` and no request is sent
 
 #### Scenario: Supporting runtime proceeds
 
-- **WHEN** the resolved `codex-call` help output contains `--image`
+- **WHEN** the resolved `codex-call --help` succeeds and lists `--image`
 - **THEN** the skill continues to image validation
 
 

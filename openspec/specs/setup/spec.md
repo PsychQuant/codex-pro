@@ -134,6 +134,17 @@ The setup skill, in the Claude Code plugin and in the generated Codex bundles al
 - **WHEN** setup runs where `python3` is older than 3.10 and the three checks pass
 - **THEN** the summary still says codex-pro is ready, and the visual-xval line says it is unavailable and names the Python version requirement
 
+#### Scenario: Python is missing or cannot run
+
+- **WHEN** `python3` is missing or its startup fails, including a version manager with no installed interpreter
+- **THEN** the visual-xval line and the Claude plugin's manifest check for a readable manifest SHALL explain that Python is missing or cannot run
+- **AND** both SHALL direct the user to `python3 --version` and limit Command Line Tools advice to macOS when it reports missing tools
+
+#### Scenario: The legacy PATH probe fails
+
+- **WHEN** the legacy `codex-call --help` exits with a nonzero status
+- **THEN** the visual-xval line SHALL report the failed command and exit status without claiming the runtime lacks `--image`
+
 #### Scenario: SAM is reported without being run
 
 - **WHEN** the SAM environment's interpreter file is absent

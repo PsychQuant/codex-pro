@@ -140,11 +140,14 @@ fi
 - Check 2 是 `legacy PATH fallback path=<path>`：PATH 上的版本不一定支援，執行以下指令問程式自己：
 
   ```bash
-  image_help=$(codex-call --help 2>&1) || true
-  case "$image_help" in
-    *--image*) echo "image ok" ;;
-    *) echo "image unsupported" ;;
-  esac
+  if image_help=$(codex-call --help </dev/null 2>/dev/null); then
+    case "$image_help" in
+      *--image*) echo "image ok" ;;
+      *) echo "image unsupported" ;;
+    esac
+  else
+    echo "image help_failed exit=$?"
+  fi
   ```
 
 - Check 2 是其他結果：記為 `image unavailable`（producer runtime 本身不可用）。
@@ -154,10 +157,11 @@ fi
 | 輸出 | 缺項說明 |
 |------|----------|
 | `python old version=<v>` | `python3` 是 <v>，需要 3.10 以上（macOS 內建的 `/usr/bin/python3` 是 3.9）；安裝 3.10 以上並放在 PATH 前面 |
-| `python missing` | PATH 上沒有 `python3` |
+| `python missing` | 找不到或無法執行 `python3`。執行 `python3 --version` 查看錯誤訊息。若 macOS 提示缺少 Xcode Command Line Tools，執行 `xcode-select --install` |
 | `sips missing` | 沒有 `sips`（macOS 內建工具） |
 | `sips no_srgb_profile` | 找不到系統的 sRGB 色彩描述檔 |
 | `image unsupported` | PATH 上的 `codex-call` 不支援 `--image`；更新或重新安裝 codex-pro 原生 plugin 以使用自帶的 runtime |
+| `image help_failed exit=<n>` | PATH 上的 `codex-call --help` 執行失敗（結束碼 <n>），無法確認是否支援 `--image`。直接執行該指令查看錯誤訊息 |
 | `image unavailable` | producer runtime 不可用（見 Producer runtime 一列） |
 
 SAM 2.1 是選用的，`sam not_installed` **不算缺項**。
