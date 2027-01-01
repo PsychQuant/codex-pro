@@ -1,3 +1,7 @@
+## Purpose
+
+讓人查得到每一次 Codex 請求用了多少 token：讀 `codex-call` 在本機留下的紀錄，列出、加總、匯出，並把帳戶額度的變化列在旁邊，不分給任何一次請求。
+
 ## ADDED Requirements
 
 ### Requirement: Usage skill reads the journal and nothing else
@@ -216,7 +220,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 
 ### Requirement: An exported report is private
 
-`--output` SHALL create a file that only its owner can read, and SHALL refuse a path where something already is. The skill SHALL tell the user not to commit it.
+`--output` SHALL create a file that only its owner can read, and SHALL refuse a path where something already is. In CSV, text that a spreadsheet would run as a formula SHALL get an apostrophe in front, and a line break inside a value SHALL NOT start a new row. The skill SHALL tell the user not to commit the file.
 
 #### Scenario: A report file is private and replaces nothing
 
