@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Issue: [#72](https://github.com/PsychQuant/codex-pro/issues/72)
+
+- 新 skill `codex-usage`：查每一次 Codex 請求用了多少 token。依日期、任務、模型、速度、狀態篩選與加總，匯出 CSV 或 JSON；`--view limits` 把帳戶額度在同一段時間的變化列在旁邊，只說那段時間跑過幾次請求，不分給任何一次。資料是 `codex-call` 在本機留下的紀錄，沒有資料庫，也不送請求。沒回報的數字顯示為未知，不當成 0。
+
 Issue: [#70](https://github.com/PsychQuant/codex-pro/issues/70)
 
 - 執行設定解析器、圖片驗證及自動驗收腳本時，Python 不再從 `PYTHONPATH` 載入專案的同名模組。背景驗收程序也沿用這項隔離，使用者指定的檢查指令仍保留原有環境。

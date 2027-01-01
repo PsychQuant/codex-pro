@@ -1,0 +1,178 @@
+## ADDED Requirements
+
+### Requirement: Usage skill reads the journal and nothing else
+
+The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/skills/codex-usage/SKILL.md` that runs `scripts/usage.swift` with `/usr/bin/swift`. The script SHALL read the records that `codex-call` leaves in `~/.codex-call-usage/<YYYY-MM>/` (`--journal` names another folder). It SHALL NOT send a request, sign in, start Codex, keep a database or change a record. `--view requests` (the default) SHALL print one row for each request with the work it was labelled with, the model, the effort, the speed, the status, the times and the counts that the server reported.
+
+#### Scenario: A request is one row with what the server reported
+
+- **WHEN** the journal holds the `start`, `terminal` and `end` records of one attempt
+- **THEN** the report has one row with the labels of `start`, the counts of `terminal`, and the status and elapsed time of `end`
+- **AND** `net_new_input_tokens` is the input without its cached part
+
+##### Example: A completed request
+
+- **GIVEN** a request with 90 input tokens (50 cached), 10 output tokens (6 reasoning) and 100 in total
+- **WHEN** the report runs
+- **THEN** the row has net new input 40, total 100 and coverage `complete`
+
+#### Scenario: Requests can be selected, grouped and sorted
+
+- **WHEN** the user gives a field and a value, `--group`, or `--sort`
+- **THEN** only the matching requests are shown, added up over the named fields, or put in that order with unknown values last
+- **AND** a field, a view or a day that does not exist ends with exit status 2 and a message, without a report
+
+##### Example: Six seats of one task
+
+- **GIVEN** six overlapping requests of the task `review`, each with 100 tokens in total
+- **WHEN** the report runs with `--group day,task`
+- **THEN** it has one row with 6 requests, 600 tokens and the sum of the six elapsed times
+
+#### Scenario: Days and times are those of the reader
+
+- **WHEN** a day is filtered, grouped or printed
+- **THEN** it is the calendar day of the computer's time zone, and a printed time carries its offset
+
+##### Example: Midnight in Taipei
+
+- **GIVEN** a request that started at 16:00 UTC on 3 February
+- **WHEN** the report runs in the time zone of Taipei
+- **THEN** its day is 4 February
+
+### Requirement: Unknown is never zero
+
+A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `partial`, `unknown` or `conflict`.
+
+#### Scenario: A missing count is unknown and never zero
+
+- **WHEN** a request failed, was cut off, reported no usage, or has no end record
+- **THEN** its missing counts are empty, and a request without an end has the status `open`
+
+##### Example: Failed, cut off and still open requests
+
+- **GIVEN** one rate-limited, one timed-out, one incomplete request with only its input count, one without usage, and one without an end
+- **WHEN** the report groups them
+- **THEN** the row says 5 requests, 5 unknown, and no total
+
+#### Scenario: A field the recorder does not know keeps a row from being complete
+
+- **WHEN** the usage of a record has `unrecognized` fields
+- **THEN** the row shows them and its coverage is `partial`
+
+##### Example: A renamed field
+
+- **GIVEN** a complete usage that also has `unrecognized: {audio_tokens: 3}`
+- **WHEN** the report runs
+- **THEN** the total is shown, the field is listed, and the coverage is `partial`
+
+#### Scenario: What cannot be read is named and does not stop the report
+
+- **WHEN** a file of the journal is damaged, has another schema, or is a symbolic link
+- **THEN** standard error names the file, and the other records are reported
+
+##### Example: A damaged file among good ones
+
+- **GIVEN** one good request, one file that is cut off, one of schema 99, and one symbolic link
+- **WHEN** the report runs
+- **THEN** it has one row, and standard error names the three files
+
+#### Scenario: No journal is told apart from an empty result
+
+- **WHEN** nothing has been recorded yet, or `--journal` names a folder that does not exist
+- **THEN** the first says so and ends with exit status 0, and the second ends with exit status 2
+
+##### Example: First use and a mistyped folder
+
+- **GIVEN** a home folder without a journal
+- **WHEN** the report runs without `--journal`, and then with a folder that does not exist
+- **THEN** the first prints an empty report and the second fails
+
+### Requirement: A request is counted once
+
+Every attempt SHALL be a request of its own, also when it repeats an earlier one. The same response ID in more than one attempt SHALL be one request: it goes to the attempt whose terminal record is the earliest, a label that attempt lacks is taken from a copy, and counts that contradict each other become unknown.
+
+#### Scenario: Every attempt counts once
+
+- **WHEN** a request is tried again, or a response is recorded twice
+- **THEN** each try is one row, and the response that came twice is one row with `copies` 2
+
+##### Example: Two retries and a replayed response
+
+- **GIVEN** a failed attempt, a second attempt, a third attempt, and a fourth with the response ID of the third
+- **WHEN** the report groups them by task
+- **THEN** it says 3 requests, 1 unknown and the tokens of two
+
+#### Scenario: The speed of a request is told in one word
+
+- **WHEN** the server reports the tier `priority`
+- **THEN** the speed is `fast`, the word that the caller used, and `speed_source` says whether the server or only the caller named it
+
+##### Example: A fast request
+
+- **GIVEN** one fast request that the server answered with `priority`, and one fast request that timed out
+- **WHEN** the report runs with `--speed fast`
+- **THEN** it has both, one with the source `effective` and one with `requested`
+
+### Requirement: Account limits are shown beside the requests and never divided among them
+
+`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two consecutive readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. A change SHALL come with the number of recorded requests that ran in that interval, and SHALL NOT be attributed to one of them.
+
+#### Scenario: A limit changes only between two comparable readings
+
+- **WHEN** the reset time changes, the percentage falls, or two answers arrive at one moment
+- **THEN** the row says so and gives no change
+
+##### Example: A window that comes back
+
+- **GIVEN** the readings 41 %, 3 % (new reset time), 41 % (the first reset time), 3 % and 5 % (a third reset time)
+- **WHEN** the limits are reported
+- **THEN** only the last reading has a change, of 2 points
+
+##### Example: Two answers at one moment
+
+- **GIVEN** the readings 1 %, then 2 % and 80 % at one moment, then 81 % and 82 %
+- **WHEN** the limits are reported
+- **THEN** only the last reading has a change, of 1 point
+
+#### Scenario: A change of a limit is never given to one request
+
+- **WHEN** requests overlap the interval between two readings
+- **THEN** the row counts them, and counts apart those without a known end
+
+##### Example: Two requests in one interval
+
+- **GIVEN** two finished requests and one open request of the account between the readings 10 % and 19 %
+- **WHEN** the limits are reported
+- **THEN** the second row says a change of 9 points, 2 requests in the interval and 1 open request
+
+#### Scenario: A running total is a difference and not a request
+
+- **WHEN** `--events` gives notifications of the Codex app server or a session file of the Codex CLI
+- **THEN** `--view threads` shows the increase between two totals of one thread, and no request is added
+
+##### Example: A recount between two responses
+
+- **GIVEN** the totals 700, 700 and 1410 of one thread, whose second notification is a local recount
+- **WHEN** the threads are reported
+- **THEN** the increases are 0 and 710, and `--view requests` stays empty
+
+##### Example: A forked session
+
+- **GIVEN** a session file with its own `session_meta`, then that of its parent, and the totals 150 and 550
+- **WHEN** the threads are reported
+- **THEN** both rows belong to the forked session, with an increase of 400
+
+### Requirement: An exported report is private
+
+`--output` SHALL create a file that only its owner can read, and SHALL refuse a path where something already is. The skill SHALL tell the user not to commit it.
+
+#### Scenario: A report file is private and replaces nothing
+
+- **WHEN** the report is written to a file
+- **THEN** the file has mode 0600, and a second run to the same path fails and leaves it as it was
+
+##### Example: A CSV file
+
+- **GIVEN** a request whose task holds a comma and quotation marks
+- **WHEN** the report runs with `--format csv --output r.csv`
+- **THEN** a CSV reader gets the task back unchanged, and the same command again ends with exit status 2

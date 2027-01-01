@@ -121,7 +121,7 @@ tag 裡的檢核表沒有這一段時，表示那一版比這條規則早：改�
   Codex task**。安裝前已存在的 task 不算驗收證據。
 - [ ] 在新 task 確認可探索的 skill 裡，屬於 codex-pro 的正好是以下這些（Codex 另有內建的 skill）：`$codex-setup`、`$codex-review`、
   `$codex-adversarial-review`、`$codex-rescue`、`$codex-batch`、`$codex-status`、
-  `$codex-result`、`$codex-config`、`$codex-cancel`、`$codex-visual-xval`、`$codex-verified`。
+  `$codex-result`、`$codex-config`、`$codex-cancel`、`$codex-visual-xval`、`$codex-verified`、`$codex-usage`。
 - [ ] 跑 `$codex-setup`。預期 OAuth 可讀，runtime source 為 bundled wrapper，SHA-256 與
   provenance 相符，producer readiness 為 ready；輸出不得提議安裝 Claude Code 或
   `parallel-ai-agents`。

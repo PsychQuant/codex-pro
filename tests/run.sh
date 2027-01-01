@@ -52,13 +52,13 @@ else
     codex-plugin
     codex-skills-parity
     codex-runtime
-    usage-ledger
     setup
     batch
     review
     rescue
     adversarial-review
     status
+    usage
     result
     cancel
     config

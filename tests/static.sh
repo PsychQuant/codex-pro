@@ -158,8 +158,6 @@ jobs:
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
-    env:
-      USAGE_PRODUCER_SHA: b9e28cb57dadc63c661cefe339ed1305070a4b40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -167,25 +165,13 @@ jobs:
       - name: Show the tools of the system
         run: /bin/bash --version | head -1; /usr/bin/python3 --version; python3 --version; /usr/bin/swift --version
       - name: The layers for the bash and the Python of the system
-        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static codex-plugin setup codex-runtime batch review rescue adversarial-review status result config verified
+        run: PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/run.sh static codex-plugin setup codex-runtime batch review rescue adversarial-review status usage result config verified
       - name: visual-xval with the Python of the runner (it needs 3.10)
         if: ${{ !cancelled() }}
         run: bash tests/run.sh visual-xval
       - name: Runtime smoke test (offline)
         if: ${{ !cancelled() }}
         run: bash tests/codex-runtime.sh --smoke
-      - name: Check out the Swift usage producer from parallel-ai-agents
-        if: ${{ !cancelled() }}
-        uses: actions/checkout@v6
-        with:
-          repository: PsychQuant/parallel-ai-agents
-          ref: ${{ env.USAGE_PRODUCER_SHA }}
-          path: .usage-producer
-          persist-credentials: false
-          sparse-checkout: plugins/parallel-ai-agents/bin
-      - name: Swift usage journal to SQLite (offline)
-        if: ${{ !cancelled() }}
-        run: test "$(uname -s)" = Darwin && test "$(git -C .usage-producer rev-parse HEAD)" = "$USAGE_PRODUCER_SHA" && python3 -B tests/check_usage_runtime.py .usage-producer/plugins/parallel-ai-agents/bin/codex-call
 YML
 # ci_check <file> : prints the lines that differ, "-" for a lost one and "+" for an added one
 ci_check() {
@@ -218,9 +204,6 @@ ci_broken "verified" 's/ config verified$/ config/'
 ci_broken "tests/run.sh visual-xval" '/tests\/run\.sh visual-xval$/d'
 ci_broken "PATH=/usr/bin" 's/PATH=[^ ]+ //'
 ci_broken "--smoke" '/--smoke$/d'
-ci_broken "USAGE_PRODUCER_SHA" 's/USAGE_PRODUCER_SHA: [0-9a-f]+$/USAGE_PRODUCER_SHA: main/'
-ci_broken "ref:" 's/^          ref: .*/          ref: main/'
-ci_broken "check_usage_runtime.py" '/check_usage_runtime[.]py/d'
 ci_broken "if: github.event_name == 'push'" "s/^( +)run: bash tests\\/run\\.sh\$/\\1if: github.event_name == 'push'/"
 ci_broken "continue-on-error" 's/^    timeout-minutes: 30$/    continue-on-error: true/'
 ci_broken "paths" 's/^    branches: \[main\]$/    paths: ["plugins\/**"]/'
