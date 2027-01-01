@@ -11,6 +11,7 @@ import http.server
 import io
 import json
 import os
+import re
 import resource
 import stat
 import subprocess
@@ -616,6 +617,9 @@ class Written(Report):
         skill = (Path(__file__).resolve().parent.parent / "plugins/codex-pro/skills/codex-review/SKILL.md").read_text()
         lines = [line for line in skill.splitlines() if "CODEX_PROJECT=" in line or "CODEX_FOLDER=" in line]
         self.assertEqual(len(lines), 3)
+        source = (Path(__file__).resolve().parent.parent / "plugins/codex-pro/skills/codex-visual-xval/scripts/xval.py").read_text(encoding="utf-8")
+        function = re.search(r"^def project_label\(\).*?(?=^def )", source, re.M | re.S).group(0)
+        code = "import hashlib, os, re, subprocess\n" + function + "\nprint(project_label())"   # the function alone: xval.py as a whole needs Python 3.10, this layer runs on the 3.9 of macOS
         seen = []
         for name in ("plain", "sk-learn-demo", "rt_analysis", "AKIAry", "0123456789abcdef0123456789abcdef", "-dash", ".dot", "a b", "資料夾", "論文集", "n" * 120):
             folder = Path(self.tmp.name) / name
@@ -623,7 +627,6 @@ class Written(Report):
             for shell in ("/bin/bash", "/bin/zsh"):
                 label = subprocess.run([shell, "-c", "\n".join(lines) + '\nprintf %s "$CODEX_PROJECT"'], cwd=folder, capture_output=True, text=True, check=True).stdout
                 seen.append(label)
-            code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / 'plugins/codex-pro/skills/codex-visual-xval/scripts')!r}); import xval; print(xval.project_label())"
             xval = subprocess.run(["python3", "-B", "-c", code], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual({seen[-1], seen[-2]}, {xval})
             gone = subprocess.run(["/bin/sh", "-c", f"cd {str(folder)!r} && rmdir {str(folder)!r} && exec python3 -B -c \"$0\"", code], capture_output=True, text=True)
