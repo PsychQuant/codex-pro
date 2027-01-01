@@ -36,6 +36,8 @@ jobs:
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
+    env:
+      USAGE_PRODUCER_SHA: b9e28cb57dadc63c661cefe339ed1305070a4b40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,3 +52,17 @@ jobs:
       - name: Runtime smoke test (offline)
         if: ${{ !cancelled() }}
         run: bash tests/codex-runtime.sh --smoke
+      # Exercise #72 against the exact producer under review, without changing
+      # the version shipped to users. Keep this pin in sync until re-vendoring.
+      - name: Check out the Swift usage producer from parallel-ai-agents
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@v6
+        with:
+          repository: PsychQuant/parallel-ai-agents
+          ref: ${{ env.USAGE_PRODUCER_SHA }}
+          path: .usage-producer
+          persist-credentials: false
+          sparse-checkout: plugins/parallel-ai-agents/bin
+      - name: Swift usage journal to SQLite (offline)
+        if: ${{ !cancelled() }}
+        run: test "$(uname -s)" = Darwin && test "$(git -C .usage-producer rev-parse HEAD)" = "$USAGE_PRODUCER_SHA" && python3 -B tests/check_usage_runtime.py .usage-producer/plugins/parallel-ai-agents/bin/codex-call
