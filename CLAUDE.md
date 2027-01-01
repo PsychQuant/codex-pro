@@ -122,6 +122,7 @@ codex-pro/                                ← marketplace root（自身為 catal
 │           ├── codex-visual-xval/SKILL.md      ← 已落地 v0.1（兩個模型對同一批圖片各自判讀、程式比對、只用第三種證據裁決；Claude 答案先封存、Codex 經 codex-call --image 盲答；內建 SAM 2.1 追蹤需使用者同意才安裝；所有步驟在 scripts/xval.py）
 │           ├── codex-verified/SKILL.md         ← 已落地 v0.1（verified delegation：沙盒副本裡跑 codex exec、harness 自己重跑 check 通過才接受；Design constraint #1 的第二個有界例外；所有步驟在 scripts/verified.py）
 │           ├── codex-status/SKILL.md            ← 已落地 v0.1（read-only consumer — 掃 .codex-pro/*.md + markdown table summary、--skill filter）
+│           ├── codex-usage/SKILL.md             ← 已落地 v0.1（read-only consumer — 讀 codex-call 的用量紀錄 `~/.codex-call-usage/`，Swift 腳本，#72）
 │           ├── codex-result/SKILL.md            ← 已落地 v0.1（read-only consumer — 顯示特定 result file、三 selection mode）
 │           ├── codex-cancel/SKILL.md            ← 已落地 v0.1（informational only — stateless explainer + 3 remediation、永遠 exit 0）
 │           └── codex-config/SKILL.md            ← 已落地 v0.1（read-only consumer — display resolved profile、global + project two-layer、4 field schema：model / effort / max_time / focus_default）
@@ -185,6 +186,7 @@ codex-pro 不收斂成官方 CLI 的薄殼，全部 skill 保留自帶的 `codex
 | （無對應）| `/codex-pro:codex-visual-xval` — 已落地 v0.1 | 走 codex-call HTTPS direct（`--image`）、Design constraint #1 default rule；兩個模型對同一批圖片各自判讀，Claude 答案先封存，分歧只用放大輪、SAM 2.1 量測、物理約束裁決，不用多數決；結果寫 `.codex-pro/visual-xval-<ts>.md`；fail-fast 6 類含 `runtime_unsupported`、`parse_failed` |
 | （無對應）| `/codex-pro:codex-verified` — 已落地 v0.1 | **Design constraint #1 的第二個有界例外**（#21）：`codex exec -s workspace-write` 在工作目錄的副本裡執行，stdin 關閉、獨立 process group、hard timeout 殺整個 group；Codex 結束後 harness 用原始檔加上允許修改的部分重建驗證目錄、自己再跑一次 check，exit 0 且印出 pass token 才接受；結果寫 `.codex-pro/verified-<ts>.md`，run 目錄保留 `pristine/`、`work/`、`verify/`、`accepted/`；start + poll 等待；不 retry；harness 以替身測過，尚未對真的 Codex CLI 跑過 |
 | `/codex:status` | `/codex-pro:codex-status` — 已落地 v0.1 | Read-only consumer — 掃 `.codex-pro/*.md` + markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review\|visual-xval\|verified>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄） |
+| （無對應）| `/codex-pro:codex-usage` — 已落地 v0.1 | Read-only consumer — 讀 `codex-call` 的用量紀錄，依日期、任務、模型等加總並匯出 CSV；`--view limits` 對照帳戶額度，不把額度的變化分給任何一次請求（#72）|
 | `/codex:result` | `/codex-pro:codex-result` — 已落地 v0.1 | Read-only consumer — 顯示特定 result file（frontmatter + body verbatim）、三 selection mode 互斥：位置 `<filename>` / `--latest <skill>` / `--latest`（無 arg）；用 filename ISO8601 portion 決定 most recent（不查 mtime / frontmatter timestamp）；fail-fast with `/codex-pro:codex-status` 或 producer skill 之 remediation、不 silent fallback |
 | `/codex:cancel` | `/codex-pro:codex-cancel` — 已落地 v0.1 | **informational only** — producer 是 stateless single-shot（每次啟動一個自己守 `--max-time` 的 codex-call worker，#26），本 skill 不保存 run id、不殺任何 PID、無 upstream cancel API；輸出 deterministic explainer + 3 remediation（由啟動 run 的 session 執行 `codex-call --abort <run id>` / `--max-time 600` timeout / future 版本代為 abort）；零 file ops、零 process signal、永遠 exit 0；displayed limitation 而非 silent stub |
 | （無對應）| `/codex-pro:codex-config` — 已落地 v0.1 | Read-only consumer — display resolved profile（global `~/.codex-pro/profile.yaml` + project `.codex-pro/profile.yaml` two-layer、field-level merge、project override global）；4-row markdown table（field / resolved value / source）+ 2 行 file 存在性；schema v0.1（4 fields：`model` / `effort` / `max_time` / `focus_default`）；missing field → hardcoded default（gpt-5.6-sol / xhigh / 600 / 空）；零 file mutation、零 Codex 互動；codex-plugin-cc 無對應（codex-pro 自有 capability、補 Design constraint #5）；**Profile 2.0**：6 個欄位（加 `auth`、`api_key_helper`）、project 層往上找到 repo 根、嚴格解析、只印出要加進 global profile 的行（不寫檔）|
@@ -206,20 +208,20 @@ codex-pro 與 codex-plugin-cc 的命令名不衝突，可同時安裝做 A/B 比
 
 兩個 skill 的 output 結構也反映 mental model 差異 — review 的 `## Findings` 是 enumerative（findings count 可變），adversarial-review 的 4 H2 sections（Assumptions Challenged / Failure Modes / Alternative Approaches / Trade-off Counterarguments）是 perspectival（固定四個視角、每段 non-empty）。
 
-## Read-only consumer skills（status / result / cancel / config）— v0.2 起 mental model 轉軸
+## Read-only consumer skills（status / result / cancel / config / usage）— v0.2 起 mental model 轉軸
 
 v0.2 起 codex-pro 把 skill 分四 category：
 
 | Category | Skills | 屬性 |
 |---|---|---|
 | **Read-only environment** | setup | 環境檢查、無 disk mutation、無 Codex 互動 |
-| **Read-only consumer**（v0.2 新增、v0.5 加 config）| status / result / cancel / config | 讀 `.codex-pro/` producer output 或 `~/.codex-pro/` + `.codex-pro/` profile（cancel 不讀）、無 disk mutation、無 Codex 互動 |
+| **Read-only consumer**（v0.2 新增、v0.5 加 config、#72 加 usage）| status / result / cancel / config / usage | 讀 `.codex-pro/` producer output、`~/.codex-pro/` + `.codex-pro/` profile，或 `~/.codex-call-usage/`（usage；需要 macOS 的 Swift）（cancel 不讀）、無 disk mutation、無 Codex 互動 |
 | **Mutating producer** | review / rescue / adversarial-review / visual-xval | 寫 `.codex-pro/<skill>-<ts>.md`、走 Codex HTTP wrapper、Design constraint #1 default rule；v0.5 起 profile-aware（讀 profile 決定 model/effort/max_time/focus_default、但仍不寫 profile）|
 | **Mutating exception** | batch / verified | 都用 `codex exec` subprocess，是 Design constraint #1 的兩個有界例外：batch 是平行批次；verified 是在沙盒副本裡跑 Codex、harness 自己重跑 check 通過才接受（protocol skill，#36 的意義下） |
 
 User 一眼看出「我跑這 skill 會不會動 disk / 燒 Codex quota」— 是 mental model 必備 affordance：
 
-- Read-only category（5 skill：setup + status + result + cancel + config）跑都安全、不耗 quota、不破壞既有 disk 狀態
+- Read-only category（6 skill：setup + status + result + cancel + config + usage）跑都安全、不耗 quota、不破壞既有 disk 狀態
 - Producer category（4 skill）會建 `.codex-pro/` + 寫 result file + 燒 quota（一次 codex-call）；v0.5 起額外讀 profile（read-only）決定 codex-call flags
 - Exception（batch）會 fan-out shell jobs + 寫 output dir + 燒大量 quota；Exception（verified）會啟動一個 `codex exec`、寫 run 目錄與 result file，而且 harness 的 check 會以使用者的權限執行 Codex 改過的內容
 

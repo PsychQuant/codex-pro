@@ -102,7 +102,8 @@ fi
 >
 > producer（review、adversarial-review、rescue、visual-xval）需要 macOS 與 Xcode Command Line
 > Tools Swift；consumer（`$codex-status`、`$codex-result`、`$codex-config`、
-> `$codex-cancel`）只讀本機檔案，在 producer unavailable 時仍可使用。
+> `$codex-cancel`）只讀本機檔案，在 producer unavailable 時仍可使用。`$codex-usage` 也只讀本機檔案，但需要
+> 同一個 Swift。
 
 ### Check 3: visual-xval 前置需求
 

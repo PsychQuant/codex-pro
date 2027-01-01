@@ -459,6 +459,7 @@ RUNTIME_MARKERS = (os.path.join(".claude-plugin", "plugin.json"), os.path.join("
                    ".codex-bundle-files")
 CORRUPT = ("error=runtime_missing", "error=runtime_not_executable", "error=hash_mismatch")
 _RUNTIME: list[str] = []
+_LABELLED: list[bool] = []   # whether --help lists the labels of the usage record (codex-call 2.27.0, #72)
 
 
 def bundle_root() -> str:
@@ -506,6 +507,22 @@ def resolve_runtime() -> str:
     return legacy
 
 
+def project_label() -> str:
+    """The folder of the repository, as the other producers name it; `repo:` keeps a folder called sk-learn from
+    looking like a credential, which codex-call would refuse (#72)."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=20).stdout.rstrip(b"\n")
+    except (OSError, subprocess.TimeoutExpired):
+        top = b""
+    try:
+        folder = os.path.basename(top or os.fsencode(os.getcwd()))
+    except OSError:   # the folder was deleted under us; a label is no reason to stop
+        folder = b"unknown"
+    label = re.sub(rb"[^A-Za-z0-9_.-]", b"_", folder)[:100]
+    return "repo:" + label.decode() + ("" if label == folder else "." + hashlib.sha256(folder).hexdigest()[:8])
+
+
 def runtime(run: str) -> str:
     path = resolve_runtime()
     try:
@@ -519,6 +536,7 @@ def runtime(run: str) -> str:
     if "--image" not in probe.stdout:
         raise Stop("runtime_unsupported", "this codex-call does not accept --image; it needs codex-call 2.24.0 or "
                    "later (reinstall codex-pro, or update the codex-call on PATH); nothing was sent")
+    _LABELLED[:] = ["--usage-task" in probe.stdout]
     return path
 
 
@@ -638,6 +656,8 @@ def call_codex(run: str, prompt: str, images: list[str], tag: str, argv: list[st
     cmd = [path, "--output", output, "--model", settings["model"],
            "--effort", settings["effort"], "--max-time", str(settings["max_time"]),
            "--instructions", INSTRUCTIONS, "--prompt-file", prompt_file]
+    if _LABELLED == [True]:   # an older one would take them for the prompt
+        cmd += ["--usage-task", "visual-xval", "--usage-round", rnd, "--usage-project", project_label()]
     for image in images:
         cmd += ["--image", image]
     # Interrupts are held from the request record to codex-call's start, so the record, its withdrawal when the start

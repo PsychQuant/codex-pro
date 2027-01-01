@@ -6,7 +6,7 @@ This Claude plugin package includes a source snapshot at
 `runtime/codex-call` from
 [`PsychQuant/parallel-ai-agents`](https://github.com/PsychQuant/parallel-ai-agents):
 
-- Upstream commit: `d6c6ceac3e8c56a98590a0683ec329868d711a64`
+- Upstream commit: `458081142d9f7e55129f9cd8b8d51090c922313e`
 - Upstream path: `plugins/parallel-ai-agents/bin/codex-call`
 - Copyright (c) 2026 Che Cheng
 - License: MIT

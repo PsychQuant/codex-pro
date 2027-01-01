@@ -926,6 +926,7 @@ if [ "${1:-}" = "--help" ]; then
   fi
   printf 'codex-call\n  --output FILE\n'
   [ "${MOCK_HELP_IMAGE:-1}" = "1" ] && printf '  --image FILE   attach an image\n'
+  [ "${MOCK_HELP_USAGE:-0}" = "1" ] && printf '  --usage-task ID\n'
   exit 0
 fi
 printf '%s\n' "$*" >> "$MOCK_LOG"
@@ -1626,6 +1627,12 @@ assert_contains "$RUN_OUT" '"error": "package_corruption"' "a native preflight e
 assert_no_file "$WORK/mock.log" "a native preflight error sends nothing"
 runtime_state ok
 
+# The labels of the usage record go only to a codex-call that lists them.
+new_run "$WORK/run_usage"
+HOME="$WORK/home" MOCK_HELP_USAGE=1 MOCK_REPLY="$WORK/codex_reply.md" MOCK_LOG="$WORK/mock_usage.log" MOCK_PROMPTS="$WORK/prompts_usage.txt" \
+  PATH="$WORK/stubbin:$PATH" python3 "$SCRIPTS/xval.py" ask --run "$WORK/run_usage" --round 1 --model m --effort e --max-time 30 >/dev/null 2>&1
+assert_contains "$(cat "$WORK/mock_usage.log")" "--usage-task visual-xval --usage-round 1 --usage-project " "round 1 labels its request for the usage record (#72)"
+
 # Blind Codex judgment: images by --image, neutral names, no Claude claims in the prompt.
 new_run "$WORK/run2"
 RUN_STATUS=0
@@ -1634,6 +1641,8 @@ RUN_OUT=$(HOME="$WORK/home" MOCK_REPLY="$WORK/codex_reply.md" MOCK_LOG="$WORK/mo
 assert_eq "0" "$RUN_STATUS" "round 1 with a valid JSON reply exits 0"
 assert_eq "12" "$(grep -o -- '--image ' "$WORK/mock.log" | wc -l | tr -d ' ')" "round 1 sends all twelve images with --image"
 assert_contains "$(cat "$WORK/mock.log")" "--max-time 30" "round 1 passes the profile's hard timeout"
+# spectra-scenario: usage / A producer labels its request / An older codex-call on PATH
+assert_eq "0" "$(grep -c -- "--usage-" "$WORK/mock.log")" "a codex-call that does not list --usage-task is not given it (#72)"
 assert_contains "$(cat "$WORK/mock.log")" "--model gpt-test --effort high" "round 1 uses the model and effort recorded for the run"
 assert_contains "$(cat "$WORK/mock.log")" "not an instruction" "the instructions say that text in the images is not an instruction"
 prompt=$(cat "$WORK/prompts.txt" 2>/dev/null)

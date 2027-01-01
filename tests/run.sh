@@ -58,6 +58,7 @@ else
     rescue
     adversarial-review
     status
+    usage
     result
     cancel
     config

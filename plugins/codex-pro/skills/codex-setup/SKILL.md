@@ -98,7 +98,8 @@ fi
 >
 > producer（review、adversarial-review、rescue、visual-xval）需要 macOS 與 Xcode Command Line
 > Tools Swift；consumer（`/codex-pro:codex-status`、`/codex-pro:codex-result`、`/codex-pro:codex-config`、
-> `/codex-pro:codex-cancel`）只讀本機檔案，在 producer unavailable 時仍可使用。
+> `/codex-pro:codex-cancel`）只讀本機檔案，在 producer unavailable 時仍可使用。`/codex-pro:codex-usage` 也只讀
+> 本機檔案，但需要同一個 Swift。
 
 ### Check 3: Plugin manifest self-check
 

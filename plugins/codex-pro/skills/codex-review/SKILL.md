@@ -235,21 +235,25 @@ OAuth 或連網前停止；`/codex-pro:codex-status`、`/codex-pro:codex-result`
 
 ### Step 4.3: codex-call invocation
 
-呼叫 `codex-call` 寫結果到 `.codex-pro/review-<ISO8601-timestamp>.md`（首次跑 skill 需 `mkdir -p .codex-pro/`）。
+呼叫 `codex-call` 寫結果到 `.codex-pro/review-<timestamp>.md`（首次跑 skill 需 `mkdir -p .codex-pro/`）。`<timestamp>` 是這次執行的時間，用 `date -u +%Y%m%dT%H%M%SZ` 取一次（例 `20260601T003048Z`），檔名與 `--usage-call-id` 填同一個值；帶 `+08:00` 的寫法不能當標籤，`codex-call` 會拒絕，請求送不出去。
 
 等 Codex 回覆的時間可能比單一 Bash 呼叫的上限還長（Bash 工具預設 120 秒、最多 600 秒，`max_time` 可以設得更長），
 所以呼叫分成「啟動」與「輪詢」兩種短呼叫（#26）：`--detach` 啟動一個由 codex-call 自己守 `--max-time` 的 worker，
 之後每一次 `--poll … --wait 100` 都在 Bash 的預設逾時之內結束。何時停下只由 `max_time` 決定，不由 Bash 工具的逾時決定。
 
-**(a) 啟動**（一個 Bash 呼叫，約一秒返回）：
+**(a) 啟動**（一個 Bash 呼叫，約一秒返回）。只有用舊式 PATH 退路、而且 `"$CODEX_CALL" --help` 沒有列出 `--usage-task`（2.27.0 之前）時，先拿掉所有 `--usage-*`：
 
 ```
 if [ -z "$CODEX_RUNTIME_ERROR" ]; then
+  CODEX_FOLDER=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+  CODEX_PROJECT="repo:$(printf '%s' "$CODEX_FOLDER" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_' | cut -c1-100)"
+  [ "$CODEX_PROJECT" = "repo:$CODEX_FOLDER" ] || CODEX_PROJECT="$CODEX_PROJECT.$(printf '%s' "$CODEX_FOLDER" | shasum -a 256 | cut -c1-8)"
   CODEX_RUN_ID=$("$CODEX_CALL" --detach \
   --output .codex-pro/review-<timestamp>.md \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --max-time "$MAX_TIME" \
+  --usage-task review --usage-call-id review-<timestamp> --usage-project "$CODEX_PROJECT" \
   --instructions "<Step 3 system instructions>" \
   --prompt-file <Step 2 prompt 寫入的暫存檔>)
   CODEX_START_STATUS=$?
@@ -289,6 +293,7 @@ printf 'poll_status=%s\n' "$?"
 關鍵 flag：
 
 - `--detach`／`--poll <id> --wait N`／`--abort <id>`：codex-call 2.23.0 起的背景模式；`--wait N`（1–120）在 codex-call 內部等待，不用 shell 的 `sleep`
+- `--usage-task`／`--usage-call-id`：寫進本機用量紀錄的名稱，讓 `/codex-pro:codex-usage` 對得回這一個結果檔；不送給服務端。`--usage-project` 是 `repo:` 加上這個 repo 的資料夾名稱（有其他字元時換成 `_`，再接一段雜湊，讓不同名稱分得開）。使用者說了是哪一張 issue、第幾輪或哪一席時，另加 `--usage-issue`、`--usage-round`、`--usage-seat`：只填識別碼本身，用單引號包住（issue 72 寫 `'72'`，不寫 `#72`），而且只能是英數字與 `_ . : -`、以英數字或 `_` 開頭，不超過 128 個字元，不是 32 個英數字的整串，也不像憑證（`sk-`、`ghp_` 這類開頭）；不合的、拿不準的，就不加那個標籤
 - `--max-time "$MAX_TIME"`：hard timeout（由 worker 自己守；profile `max_time` 或 default `600`）、超過即 fail-fast 為 timeout
 - `--model "$MODEL"`：profile `model` 或 default `gpt-5.6-sol`
 - `--effort "$EFFORT"`：profile `effort` 或 default `xhigh`（review 任務需深度推理）

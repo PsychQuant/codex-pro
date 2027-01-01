@@ -1,7 +1,7 @@
 {
   "name": "codex-pro",
   "version": "0.11.0",
-  "description": "Codex workflows for environment readiness, code review, adversarial review, rescue, batch processing, visual cross-validation of images, and local result inspection.",
+  "description": "Codex workflows for environment readiness, code review, adversarial review, rescue, batch processing, visual cross-validation of images, local result inspection, and token usage reports.",
   "author": {
     "name": "Che Cheng"
   },
@@ -19,7 +19,7 @@
   "interface": {
     "displayName": "codex-pro",
     "shortDescription": "Review, rescue, and inspect with Codex",
-    "longDescription": "Use Codex workflows for readiness checks, code review, adversarial review, task rescue, batch work, and structured local result inspection.",
+    "longDescription": "Use Codex workflows for readiness checks, code review, adversarial review, task rescue, batch work, structured local result inspection, and reports of the tokens each request used.",
     "developerName": "Che Cheng",
     "category": "Developer Tools",
     "capabilities": [

@@ -1,6 +1,6 @@
 # codex-pro
 
-對 [`openai/codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) 的進階重寫，同時提供 **Codex 原生 plugin** 與 **Claude Code plugin**。兩種安裝方式共用十一個 skill、profile 契約與結構化 `.codex-pro/` 結果檔。
+對 [`openai/codex-plugin-cc`](https://github.com/openai/codex-plugin-cc) 的進階重寫，同時提供 **Codex 原生 plugin** 與 **Claude Code plugin**。兩種安裝方式共用十二個 skill、profile 契約與結構化 `.codex-pro/` 結果檔。
 
 `codex-pro` 以具 hard timeout、circuit breaker 與可觀測結果檔的 Swift HTTPS runtime 取代不穩定的 IPC 路徑。0.8.0 起，Codex 原生套件內含已釘選來源與雜湊的 runtime，不需另外安裝 Claude Code 或 `parallel-ai-agents`。
 
@@ -58,6 +58,7 @@ Marketplace metadata 讓同一份 Git snapshot 可被 Codex CLI／App 或 Claude
 | `visual-xval` (`/codex-pro:codex-visual-xval`) | v0.1.0 | 視覺交叉驗證：Claude 與 Codex 對同一批圖片各自判讀，Claude 的答案先封存（SHA-256＋時間），Codex 經 `codex-call --image` 盲答。分歧分數量、位置、關係三類，只用放大輪、SAM 2.1 量測、物理約束裁決，不用多數決。需要 parallel-ai-agents 2.24.0 以上的 `codex-call`；SAM 環境首次使用前徵得同意才安裝（約 1 GB）。結果寫 `.codex-pro/visual-xval-<ts>.md`。失敗一律寫結果檔、不 retry；`codex-call` 的失敗一律當成已送出，是否登入、圖片與題目是否就緒改在呼叫前自己檢查。 |
 | `verified` (`/codex-pro:codex-verified`) | v0.1.0 | Verified delegation：把有客觀檢查的工作（證明、測試、build）交給 Codex 在沙盒目錄的副本裡做，Codex 自己反覆跑 check；結束後 harness 在自己重建的目錄裡再跑一次 check，只有那一次通過才接受。使用者的目錄不會被改，Codex 改掉 check、pass token 或可編輯區段以外的內容都進不了驗證。走 `codex exec -s workspace-write`（Design constraint #1 的第二個有界例外：stdin 關閉、獨立 process group、hard timeout 殺整個 group、每種結局都寫 `.codex-pro/verified-<ts>.md`）；以 start + poll 等待；不 retry。harness 以替身測過，**尚未對真的 Codex CLI 跑過**。 |
 | `status` (`/codex-pro:codex-status`) | v0.1.0 | Read-only consumer — 掃 `.codex-pro/*.md` 並輸出 markdown table summary（columns：filename / skill type / target / outcome summary / timestamp / error）、`--skill <review\|rescue\|adversarial-review\|visual-xval\|verified>` filter、missing/empty `.codex-pro/` 為 informational case（exit 0、不建目錄）。 |
+| `usage` (`/codex-pro:codex-usage`) | v0.1.0 | Read-only consumer — 讀 `codex-call` 在 `~/.codex-call-usage/` 留下的用量紀錄：每次請求一列，`--group day,task,model` 加總，`--format csv --output` 匯出（只有本人能讀、不覆寫），`--view limits` 對照帳戶額度。沒回報的數字是未知，不是 0；額度的變化不分給任何一次請求。不送請求；需要 `/usr/bin/swift`。`batch` 與 `verified` 走 `codex exec`，不在這份紀錄裡。 |
 | `result` (`/codex-pro:codex-result`) | v0.1.0 | Read-only consumer — 顯示特定 result file（frontmatter + body verbatim）、三 selection mode 互斥：位置 `<filename>` / `--latest <skill>` / `--latest`（無 arg）；用 filename ISO8601 portion 決定 most recent（不查 mtime / frontmatter timestamp）；fail-fast with `/codex-pro:codex-status` 或 producer skill 之 remediation、不 silent fallback。 |
 | `cancel` (`/codex-pro:codex-cancel`) | v0.1.0 | **Informational only** — codex-pro v0.2 為 stateless single-shot、不殺任何 PID、不送 HTTPS；輸出 stateless explainer + 3 條 remediation（由啟動 run 的 session 執行 `codex-call --abort <run id>` / `--max-time 600` timeout / future 版本代為 abort）、永遠 exit 0、deterministic byte-identical output；displayed limitation 而非 silent stub。 |
 | `config` (`/codex-pro:codex-config`) | v0.1.0 | Read-only consumer — display resolved profile（global `~/.codex-pro/profile.yaml` + project `.codex-pro/profile.yaml` two-layer、field-level merge、project override global）；4-row markdown table（field / resolved value / source）+ 2 行 file 存在性；schema v0.1（4 fields：`model` / `effort` / `max_time` / `focus_default`）；missing field → hardcoded default（gpt-5.6-sol / xhigh / 600 / 空）；零 file mutation、零 Codex 互動。補 Design constraint #5 profile-based config 部分落地。 **Profile 2.0（#18、#19、#35）**：project profile 從目前目錄往上找到 repo 根（最近的優先）；嚴格解析，引號、值後面的註解、不認得的 key 都會停下並指出檔案與行號；新增 global-only 的 `auth`（`chatgpt` 預設／`api-key`，後者的傳輸尚未落地）與 `api_key_helper`；五個讀 profile 的 skill 共用 `references/resolve_profile.py`。 |
@@ -86,7 +87,7 @@ Decision table 給 user 一眼對應自己情境：
 
 v0.2 起 codex-pro 把 skill 分四 category 讓使用者一眼看出「跑這個會不會動 disk / 燒 Codex quota」：
 
-- **Read-only category（不耗 quota、不破壞 disk）**：`setup`（環境檢查）+ `status`（list result files）+ `result`（顯示單一 result file）+ `cancel`（informational only）+ `config`（display resolved profile、v0.5 新增）
+- **Read-only category（不耗 quota、不破壞 disk）**：`setup`（環境檢查）+ `status`（list result files）+ `result`（顯示單一 result file）+ `cancel`（informational only）+ `config`（display resolved profile、v0.5 新增）+ `usage`（讀本機用量紀錄；需要 macOS 的 Swift）
 - **Mutating producer category（會建 `.codex-pro/` + 寫 result file + 一次 Codex HTTP wrapper call）**：`review`（assessment）+ `rescue`（task delegation）+ `adversarial-review`（hostile review）。v0.5 起 profile-aware（讀 `~/.codex-pro/profile.yaml` + project profile 決定 model / effort / max_time / focus_default、read-only 讀取、不寫 profile）
 - **Mutating exception category（用 `codex exec` subprocess、Design constraint #1 的兩個有界例外）**：`batch`（fan-out shell jobs + 寫 output dir + 大量 quota）+ `verified`（沙盒裡跑 Codex、harness 自己重跑 check 通過才接受、寫 result file 與 run 目錄）
 
@@ -107,6 +108,7 @@ v0.2 起 codex-pro 把 skill 分四 category 讓使用者一眼看出「跑這�
 - `$codex-visual-xval` 另需 Python 3.10 以上的 `python3`（macOS 內建的 `/usr/bin/python3` 是 3.9，太舊時會以 `runtime_unavailable` 寫出結果檔）與 macOS 的 `sips`；SAM 2.1 追蹤是選用的，首次使用前徵得同意才安裝（約 1 GB）。
 - producer 使用 Codex CLI 的 ChatGPT OAuth：先跑 `codex login`，確認 `~/.codex/auth.json` 可讀。
 - `$codex-status`、`$codex-result`、`$codex-config`、`$codex-cancel` 是純本機 consumer；即使不是 macOS、沒有 Swift 或 producer runtime 不可用，仍可使用。
+- `$codex-usage` 也只讀本機檔案，但它是 Swift 腳本，只能在 macOS 上用。
 - `$codex-batch` 是獨立的 fan-out 例外，使用 `codex exec --full-auto` subprocess，不使用套件內的 Swift runtime；本版不承諾其跨平台可攜性。
 
 安裝 self-hosted Git marketplace。穩定版用版本 tag（每次發版都會推 `v<version>`），固定在那一版、不會跟著 `main` 變動：
@@ -228,7 +230,7 @@ Codex 原生套件分發的 `codex-call` 是從 `PsychQuant/parallel-ai-agents` 
 - [`parallel-ai-agents#93`](https://github.com/PsychQuant/parallel-ai-agents/issues/93)：`--json-schema` 下，拒答與未完成的終端事件的處理。
 - [`parallel-ai-agents#94`](https://github.com/PsychQuant/parallel-ai-agents/issues/94)：`--json-schema` 的拒答偵測、schema 大小上限與錯誤順序。
 
-上一版列出的 [`parallel-ai-agents#28`](https://github.com/PsychQuant/parallel-ai-agents/issues/28)（SSE 的 UTF-8／CJK chunk 邊界與截斷）已由這份 snapshot（2.25.1）修掉。
+上一版列出的 [`parallel-ai-agents#28`](https://github.com/PsychQuant/parallel-ai-agents/issues/28)（SSE 的 UTF-8／CJK chunk 邊界與截斷）在 2.25.1 修掉。這份 snapshot（2.27.0）新增本機用量紀錄：每次請求在 `~/.codex-call-usage/` 留下幾個小檔，用 `/codex-pro:codex-usage` 讀；不記提示詞、回覆與憑證，帳戶只記雜湊。
 
 本版不修正上述上游問題，也不新增 Linux／Windows producer、改寫 batch、品牌資產、MCP server 或 hook。
 
@@ -240,13 +242,13 @@ Codex 原生套件分發的 `codex-call` 是從 `PsychQuant/parallel-ai-agents` 
 scripts/generate-codex-skills.sh
 ```
 
-會同步產生 repo 根層與 `.codex/` 兩個完整 bundle，包含十一個 skills、nested resources、shared references、runtime wrapper、runtime snapshot 與 `.codex-bundle-files` inventory。不要直接編輯這些受管產物；修改來源後重生，並以 `bash tests/codex-skills-parity.sh` 檢查漂移。
+會同步產生 repo 根層與 `.codex/` 兩個完整 bundle，包含十二個 skills、nested resources、shared references、runtime wrapper、runtime snapshot 與 `.codex-bundle-files` inventory。不要直接編輯這些受管產物；修改來源後重生，並以 `bash tests/codex-skills-parity.sh` 檢查漂移。
 
 ## Tests
 
 自動與人工測試在 `tests/`：
 
-- **Codex package contract** — `tests/codex-plugin.sh` 驗原生 manifest、repo marketplace、十一個 skills、版本，以及釘在上游 `openai/skills` commit `e940b8a861` 的 manifest schema 檢查（`tests/lib/codex_plugin_schema.py`）
+- **Codex package contract** — `tests/codex-plugin.sh` 驗原生 manifest、repo marketplace、十二個 skills、版本，以及釘在上游 `openai/skills` commit `e940b8a861` 的 manifest schema 檢查（`tests/lib/codex_plugin_schema.py`）
 - **Codex bundle parity** — `tests/codex-skills-parity.sh` 驗兩個完整 bundle、暫存重生、相對連結、ownership 與冪等性
 - **Codex runtime** — `tests/codex-runtime.sh` 驗 provenance、wrapper、resolver matrix；`--smoke` 在 macOS 執行真 Swift 離線檢查
 - **Layer 1 (static)** — Claude manifest JSON schema、SKILL.md frontmatter、`bash -n`、batch template 釘選的 sha256、namespace consistency

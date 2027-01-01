@@ -6,7 +6,7 @@ codex-pro 分發一份來自
 [`PsychQuant/parallel-ai-agents`](https://github.com/PsychQuant/parallel-ai-agents)
 的 `codex-call` 原始碼 snapshot：
 
-- 上游 commit：`d6c6ceac3e8c56a98590a0683ec329868d711a64`
+- 上游 commit：`458081142d9f7e55129f9cd8b8d51090c922313e`
 - 上游路徑：`plugins/parallel-ai-agents/bin/codex-call`
 - Copyright (c) 2026 Che Cheng
 - 授權：MIT
