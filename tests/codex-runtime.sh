@@ -225,8 +225,8 @@ for runtime_path in "${runtime_paths[@]}"; do
   else
     fail "vendored runtime help text lists --image: ${runtime_path#"$REPO_ROOT"/}"
   fi
-  # --json-schema (#29), and the background flags the producer skills wait with (#26).
-  for runtime_flag in '--json-schema FILE' '--detach' '--poll' '--abort'; do
+  # --json-schema (#29), the background flags the producer skills wait with (#26), and the usage labels they pass (#72).
+  for runtime_flag in '--json-schema FILE' '--detach' '--poll' '--abort' '--usage-task' '--usage-call-id'; do
     if grep -q -- "$runtime_flag" "$runtime_path"; then
       pass "vendored runtime help text lists $runtime_flag: ${runtime_path#"$REPO_ROOT"/}"
     else

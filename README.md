@@ -229,7 +229,7 @@ Codex 原生套件分發的 `codex-call` 是從 `PsychQuant/parallel-ai-agents` 
 - [`parallel-ai-agents#93`](https://github.com/PsychQuant/parallel-ai-agents/issues/93)：`--json-schema` 下，拒答與未完成的終端事件的處理。
 - [`parallel-ai-agents#94`](https://github.com/PsychQuant/parallel-ai-agents/issues/94)：`--json-schema` 的拒答偵測、schema 大小上限與錯誤順序。
 
-上一版列出的 [`parallel-ai-agents#28`](https://github.com/PsychQuant/parallel-ai-agents/issues/28)（SSE 的 UTF-8／CJK chunk 邊界與截斷）已由這份 snapshot（2.25.1）修掉。
+上一版列出的 [`parallel-ai-agents#28`](https://github.com/PsychQuant/parallel-ai-agents/issues/28)（SSE 的 UTF-8／CJK chunk 邊界與截斷）在 2.25.1 修掉。這份 snapshot（2.27.0）新增本機用量紀錄：每次請求在 `~/.codex-call-usage/` 留下幾個小檔，用 `/codex-pro:codex-usage` 讀；不記提示詞、回覆與憑證，帳戶只記雜湊。
 
 本版不修正上述上游問題，也不新增 Linux／Windows producer、改寫 batch、品牌資產、MCP server 或 hook。
 

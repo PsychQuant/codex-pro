@@ -5,6 +5,9 @@
 Issue: [#72](https://github.com/PsychQuant/codex-pro/issues/72)
 
 - 新 skill `codex-usage`：查每一次 Codex 請求用了多少 token。依日期、任務、模型、速度、狀態篩選與加總，匯出 CSV 或 JSON；`--view limits` 把帳戶額度在同一段時間的變化列在旁邊，只說那段時間跑過幾次請求，不分給任何一次。資料是 `codex-call` 在本機留下的紀錄，沒有資料庫，也不送請求。沒回報的數字顯示為未知，不當成 0。
+- 自帶的 `codex-call` 換成上游 `PsychQuant/parallel-ai-agents` commit `458081142d9f7e55129f9cd8b8d51090c922313e`（2.27.0）的逐位元快照，新增本機用量紀錄與 `--usage-*` 標籤。這是與前一份快照（2.25.1）唯一的差異。
+- `codex-review`、`codex-adversarial-review`、`codex-rescue` 送請求時寫明自己是哪個 skill、對應哪個結果檔；`codex-visual-xval` 寫明第幾輪。退回 PATH 上的舊版 `codex-call` 時不帶這些標籤。
+- `tests/usage.py` 用釘選的 `codex-call` 對本機假伺服器送請求，再由報表讀回來；兩邊的格式不一致就會失敗。
 
 Issue: [#70](https://github.com/PsychQuant/codex-pro/issues/70)
 

@@ -16,6 +16,17 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 - **WHEN** the report runs
 - **THEN** the row has net new input 40, total 100 and coverage `complete`
 
+#### Scenario: Every record of the vendored codex-call is read
+
+- **WHEN** the bundled snapshot of `codex-call` records its requests
+- **THEN** the report reads every file without a complaint and shows the labels, the counts and the limits as they were sent
+
+##### Example: Four requests
+
+- **GIVEN** a server on this computer that answers one labelled request, one with a renamed usage field, one with HTTP 429, and one more
+- **WHEN** the vendored `codex-call` sends them and the report runs
+- **THEN** it has four rows with the coverages `complete`, `partial`, `unknown` and `complete`, and the limits change by 2, 0 and 2 points
+
 #### Scenario: Requests can be selected, grouped and sorted
 
 - **WHEN** the user gives a field and a value, `--group`, or `--sort`

@@ -2,9 +2,12 @@
 """Tests of the usage report (#72): plugins/codex-pro/skills/codex-usage/scripts/usage.swift.
 
 Every number, time and identifier here is invented. Run through tests/usage.sh, which compiles the script once and
-passes the program in USAGE_BIN. Nothing here calls Codex or reads the real journal.
+passes the program in USAGE_BIN. Nothing here calls Codex or reads the real journal: the one class that runs codex-call
+runs a copy of the vendored snapshot that talks to a server on 127.0.0.1 and has its home in a temporary folder.
 """
+import base64
 import csv
+import http.server
 import io
 import json
 import os
@@ -12,6 +15,7 @@ import resource
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -456,6 +460,84 @@ class Events(Report):
         self.run_bin("--events", str(path) + ".no", ok=False)
         self.run_bin(*self.events({"method": "other/thing"}))
         self.assertNotIn("not read", self.err)
+
+
+def event(**fields):
+    return b"data: " + json.dumps(fields).encode() + b"\n\n"
+
+
+class Backend(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        mode = json.loads(self.rfile.read(int(self.headers["content-length"])))["input"][0]["content"][0]["text"]
+        self.send_response(429 if mode == "429" else 200)
+        reset = str(int(time.time()) + 9000)
+        for key, value in (("Content-Type", "text/event-stream"), ("x-codex-primary-used-percent", mode if mode.isdigit() and mode != "429" else "12"),
+                           ("x-codex-primary-window-minutes", "300"), ("x-codex-primary-reset-at", getattr(self.server, "reset", reset))):
+            self.send_header(key, value)
+        self.end_headers()
+        usage = {"renamed": {"input_tokens": 5, "new_count": 7}}.get(mode, USAGE)
+        self.wfile.write(b'{"error":"x"}' if mode == "429" else event(type="response.created", response={"id": "resp_" + mode})
+                         + event(type="response.output_text.delta", delta="hello")
+                         + event(type="response.completed", response={"id": "resp_" + mode, "model": "m-1-real", "service_tier": "priority", "usage": usage}))
+
+
+class Written(Report):
+    """What the vendored codex-call writes is what the report reads."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.work.cleanup)
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Backend)
+        cls.server.reset = str(int(time.time()) + 9000)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.server.shutdown)
+        text = (Path(__file__).resolve().parent.parent / "plugins/codex-pro/runtime/codex-call").read_text().split("\n", 1)[1]
+        here = f"http://127.0.0.1:{cls.server.server_address[1]}/"
+        for old, new in (("FileManager.default.homeDirectoryForCurrentUser", 'URL(fileURLWithPath: String(cString: getenv("TEST_HOME")))'),
+                         ('ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()', 'String(cString: getenv("TEST_HOME"))'),
+                         ("https://chatgpt.com/backend-api/codex/responses", here), ("https://auth.openai.com/oauth/token", here)):
+            if text.count(old) != 1:
+                raise AssertionError(f"{old} is not in the snapshot once")
+            text = text.replace(old, new)
+        if "https://" in text:
+            raise AssertionError("the copy could still reach a server outside this computer")
+        (Path(cls.work.name) / "main.swift").write_text(text)
+        cls.writer = cls.work.name + "/codex-call"
+        subprocess.run(["/usr/bin/swiftc", "-swift-version", "5", "-o", cls.writer, cls.work.name + "/main.swift"], check=True, capture_output=True)
+
+    def setUp(self):
+        super().setUp()
+        claims = base64.urlsafe_b64encode(json.dumps({"exp": int(time.time()) + 10 ** 7}).encode()).decode().rstrip("=")
+        (Path(self.tmp.name) / ".codex").mkdir()
+        auth = Path(self.tmp.name) / ".codex" / "auth.json"
+        auth.write_text(json.dumps({"tokens": {"access_token": f"x.{claims}.x", "refresh_token": "r", "account_id": "PRIVATE"}}))
+        auth.chmod(0o600)
+        self.journal = Path(self.tmp.name) / ".codex-call-usage"
+
+    def call(self, mode, *args):
+        return subprocess.run([self.writer, "--model", "m-1", "--effort", "low", "--service-tier", "fast", *args, "--output", self.tmp.name + "/o.md", mode],
+                              capture_output=True, text=True, env={**os.environ, "TEST_HOME": self.tmp.name}).returncode
+
+    # spectra-scenario: usage / Every record of the vendored codex-call is read / Four requests
+    def test_what_codex_call_writes_is_read(self):
+        labels = ["--usage-task", "review", "--usage-call-id", "review-1", "--usage-issue", "7", "--usage-round", "2", "--usage-seat", "s1"]
+        self.assertEqual([self.call("10", *labels), self.call("renamed"), self.call("429"), self.call("14")], [0, 0, 1, 0])
+        rows = self.rows()
+        self.assertEqual(self.err, "")
+        self.assertEqual([(r["status"], r["coverage"], r["total_tokens"]) for r in rows],
+                         [("completed", "complete", 100), ("completed", "partial", None), ("rate_limited", "unknown", None), ("completed", "complete", 100)])
+        first = rows[0]
+        self.assertEqual([first[k] for k in ("task", "call_id", "issue", "round", "seat", "model", "requested_model", "effort", "speed", "speed_source", "response_id")],
+                         ["review", "review-1", "7", "2", "s1", "m-1-real", "m-1", "low", "fast", "effective", "resp_10"])
+        self.assertEqual(rows[1]["unrecognized"], {"new_count": 7})
+        self.assertNotIn("PRIVATE", self.run_bin("--format", "json"))
+        limits = self.rows("--view", "limits")
+        self.assertEqual([(r["used_percent"], r["state"]) for r in limits], [(10, "first"), (12, "observed"), (12, "observed"), (14, "observed")])
+        self.assertEqual([r["change"] for r in limits], [None, 2, 0, 2])
 
 
 if __name__ == "__main__":
