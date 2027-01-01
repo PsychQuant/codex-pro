@@ -8,7 +8,7 @@
 
 ### Requirement: Usage skill reads the journal and nothing else
 
-The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/skills/codex-usage/SKILL.md` that runs `scripts/usage.swift` with `/usr/bin/swift`. The script SHALL read the records that `codex-call` leaves in `~/.codex-call-usage/<YYYY-MM>/` (`--journal` names another folder). It SHALL NOT send a request, sign in, start Codex, keep a database or change a record. `--view requests` (the default) SHALL print one row for each request with the work it was labelled with, the model, the effort, the speed, the status, the times and the counts that the server reported.
+The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/skills/codex-usage/SKILL.md` that runs `scripts/usage.swift` with `/usr/bin/swift`. The script SHALL read the records that `codex-call` leaves in `~/.codex-call-usage/<YYYY-MM>/` (`--journal` names another folder). It SHALL NOT send a request, sign in, start Codex, keep a database or change a record. `--view requests` (the default) SHALL print one row for each request with the work it was labelled with, the model, the effort, the speed, the status, the times and the counts that the server reported. `--format csv` and `json` SHALL also hold the identifiers of the request, the response and the attempt, and the kind of the backend and of the credential.
 
 #### Scenario: A request is one row with what the server reported
 
@@ -37,7 +37,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 
 - **WHEN** the user gives a field and a value, `--group`, or `--sort`
 - **THEN** only the matching requests are shown, added up over the named fields, or put in that order with unknown values last
-- **AND** a field, a view or a day that does not exist, or an argument given twice, ends with exit status 2 and a message, without a report
+- **AND** a field, a view or a day that does not exist, an argument given twice, or a `--group` or `--sort` without a field ends with exit status 2 and a message, without a report
 
 ##### Example: Six seats of one task
 
@@ -59,7 +59,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 ---
 ### Requirement: Producers label their requests
 
-`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer, `--usage-project` with the name of the folder of the repository (or of the current folder outside one), and `--usage-call-id` with the name of the result file without its extension. The time in both names SHALL be UTC in the form `YYYYMMDDTHHMMSSZ`, because `codex-call` refuses a label with a `+` and then sends nothing. In the name of the folder, every character that `codex-call` does not accept SHALL be replaced. `--usage-issue`, `--usage-round` and `--usage-seat` SHALL be passed only when the user named them, quoted, and only when the value has characters that `codex-call` accepts. `codex-visual-xval` SHALL pass `--usage-task visual-xval`, its round as `--usage-round`, and the name of the current folder as `--usage-project`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given any argument that starts with `--usage-`.
+`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer, `--usage-project` with `repo:` and the name of the folder of the repository (or of the current folder outside one), and `--usage-call-id` with the name of the result file without its extension. The time in both names SHALL be UTC in the form `YYYYMMDDTHHMMSSZ`, because `codex-call` refuses a label with a `+` and then sends nothing. In the name of the folder, every byte that `codex-call` does not accept SHALL be replaced by `_`, and a name that was changed SHALL be followed by a dot and eight digits of its hash, so that two folders keep two names. `codex-call` SHALL accept the label of any folder. `--usage-issue`, `--usage-round` and `--usage-seat` SHALL be passed only when the user named them, quoted, and only when the value has characters that `codex-call` accepts. `codex-visual-xval` SHALL pass `--usage-task visual-xval`, its round as `--usage-round`, and the same `--usage-project`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given any argument that starts with `--usage-`.
 
 #### Scenario: A producer labels its request
 
@@ -72,6 +72,12 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 - **WHEN** it starts `codex-call`
 - **THEN** the arguments hold `--usage-task review --usage-call-id review-20010203T040506Z`
 
+##### Example: A folder whose name looks like a credential
+
+- **GIVEN** the folders `sk-learn-demo`, one of 32 digits and letters, and two with names in Chinese of the same length
+- **WHEN** each producer makes the label, and the vendored `codex-call` gets it
+- **THEN** all four requests are sent, and the report shows four projects
+
 ##### Example: An older codex-call on PATH
 
 - **GIVEN** a `codex-call` whose `--help` does not list `--usage-task`
@@ -81,7 +87,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 ---
 ### Requirement: Unknown is never zero
 
-A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out: `unknown` for the total, and `left_out` for every other sum that leaves out a different number. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `unknown` when the record has neither a count nor an unknown field, `conflict` when copies of one response contradict each other, and `partial` in every other case.
+A count that the server did not report SHALL be shown as unknown. A count above 2^53, a percentage above a million and a time after the year 9999 SHALL be unknown, and so SHALL an elapsed time that a clock set back would make negative. A sum SHALL say how many requests it leaves out: `unknown` for the total, and `left_out` for every other sum that leaves out a different number. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `unknown` when the record has neither a count nor an unknown field, `conflict` when copies of one response contradict each other, and `partial` in every other case.
 
 #### Scenario: A missing count is unknown and never zero
 
@@ -167,6 +173,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 - **WHEN** the server reports the tier `priority`
 - **THEN** the speed is `fast`, the word that the caller used, and `speed_source` says whether the server or only the caller named it
 - **AND** `requested_speed` keeps what the caller asked for; a table shows it when a request got another speed, and shows `speed_source` when a speed was never confirmed
+- **AND** `--group speed` adds these up apart, and a speed that neither side named is unknown
 
 ##### Example: A fast request
 
@@ -183,7 +190,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 ---
 ### Requirement: Account limits are shown beside the requests and never divided among them
 
-`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. The first of the two SHALL be the latest reading before it, except after a reading that was lower: then it is the highest reading of that window, so that a way down and back up is not taken for use. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. The limits in a session file of the Codex CLI are the last ones that session knew: they SHALL be listed as `repeated` and never compared. A table with more than one account SHALL name the account of each row. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known, and SHALL NOT be attributed to one of them.
+`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. The first of the two SHALL be the latest reading before it, except after a reading that was lower: then it is the highest reading of that window, also when another window or a gap lies between, so that a way down and back up is not taken for use. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. The limits in a session file of the Codex CLI are the last ones that session knew: they SHALL be listed as `repeated` and never compared. A table with more than one account SHALL name the account of each row. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known, and SHALL NOT be attributed to one of them.
 
 #### Scenario: A limit changes only between two comparable readings
 
@@ -240,7 +247,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 ---
 ### Requirement: An exported report is private
 
-`--output` SHALL create a file that only its owner can read, and SHALL refuse a path where something already is. In CSV, text that a spreadsheet would run as a formula SHALL get an apostrophe in front, and a line break inside a value SHALL NOT start a new row. The skill SHALL tell the user not to commit the file.
+`--output` SHALL create a file that only its owner can read, and SHALL refuse a path where something already is. Control characters other than a tab and a line break, and characters that reorder text, SHALL NOT reach a report or standard error. In CSV, text that a spreadsheet would run as a formula SHALL get an apostrophe in front, and a line break inside a value SHALL NOT start a new row. The skill SHALL tell the user not to commit the file.
 
 #### Scenario: A report file is private and replaces nothing
 
