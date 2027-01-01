@@ -49,7 +49,7 @@ let calendarDay = formatter("yyyy-MM-dd", TimeZone(identifier: "UTC")!)   // whe
 // MARK: - Arguments
 
 let filters = ["project", "task", "issue", "round", "seat", "call-id", "model", "requested-model", "effort", "speed", "requested-speed", "status", "account", "limit", "thread"]
-let groupings = ["day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "requested_speed", "status", "account", "coverage"]
+let groupings = ["day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "speed_source", "requested_speed", "status", "account", "coverage"]
 let help = """
 usage.swift [--view requests|limits|threads] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
             [--project|--task|--issue|--round|--seat|--call-id|--model|--requested-model|--effort|--speed|--requested-speed|--status|--account|--limit|--thread VALUE]
@@ -84,9 +84,9 @@ func day(_ name: String) -> String? {
 }
 let since = day("since"), until = day("until")
 // Speeds are added up apart when they were only asked for, or when something else was asked for.
-let groupBy = (options["group"] ?? "").split(separator: ",").flatMap { $0 == "speed" ? ["speed", "speed_source", "requested_speed"] : [String($0)] }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+let groupBy = (options["group"].map { $0 + (options["speed"] == nil ? "" : ",speed") } ?? "").split(separator: ",").flatMap { $0 == "speed" ? ["speed", "speed_source", "requested_speed"] : [String($0)] }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
 for list in ["group", "sort"] where options[list]?.allSatisfy({ $0 == "," }) == true { stop("--\(list) needs a field") }
-if let bad = groupBy.first(where: { !(groupings + ["speed_source"]).contains($0) }) { stop("cannot group by \(bad); see --help") }
+if let bad = groupBy.first(where: { !groupings.contains($0) }) { stop("cannot group by \(bad); see --help") }
 if !groupBy.isEmpty && view != "requests" { stop("--group belongs to --view requests") }
 
 // MARK: - Reading
@@ -219,7 +219,7 @@ func requests() -> [(row: Object, request: Request)] {
         let r = copies[0]
         func from(_ phase: String, _ key: String) -> String? { copies.lazy.compactMap { text($0.value(phase, key)) }.first }
         var c = counts(object(r.value("terminal", "usage"))), unknown = Object()
-        for copy in copies { unknown.merge(object(object(copy.value("terminal", "usage"))["unrecognized"])) { mine, _ in mine } }
+        for copy in copies { for (name, value) in object(object(copy.value("terminal", "usage"))["unrecognized"]) where unknown[flat(name)] == nil { unknown[flat(name)] = value } }
         let all = copies.map { counts(object($0.value("terminal", "usage"))) }
         let conflict = countFields.contains { f in Set(all.compactMap { $0[f] }).count > 1 }
         if conflict { c = [:] } else { for other in all { c.merge(other) { mine, _ in mine } } }
@@ -229,7 +229,7 @@ func requests() -> [(row: Object, request: Request)] {
         let fresh = input.flatMap { i in cached.flatMap { $0 <= i ? i - $0 : nil } }
         let whole = status == "completed" && unknown.isEmpty && fresh != nil && c["reasoning_output_tokens"] != nil
             && c["output_tokens"].map { c["total_tokens"] == input! + $0 && c["reasoning_output_tokens"]! <= $0 } == true
-        let effective = text(r.value("terminal", "effective_tier")), asked = from("start", "requested_tier")
+        let effective = text(r.value("terminal", "effective_tier"))
         let model = text(r.value("terminal", "model")) ?? from("start", "requested_model")
         var row: Object = ["at": r.start ?? r.first, "day": localDay.string(from: r.start ?? r.first), "attempt_id": r.id, "copies": copies.count, "status": status,
                            "coverage": conflict ? "conflict" : whole ? "complete" : c.isEmpty && unknown.isEmpty ? "unknown" : "partial"]
@@ -294,7 +294,7 @@ func limitRows() -> [Object] {
     for (row, request) in requests() {
         guard let start = request.start, let account = text(row["account"]) else { continue }
         if let end = request.end { starts[account, default: []].append(start); ends[account, default: []].append(max(start, end)) }   // a clock can be set back
-        else { open[account, default: []].append(start); if let by = request.overBy { over[account, default: []].append(max(start, by)) } }
+        else { open[account, default: []].append(start); over[account, default: []].append(min(max(start, request.overBy ?? .distantFuture), start + 86400)) }   // no request runs for a day
     }
     for key in starts.keys { starts[key]!.sort(); ends[key]!.sort() }
     for key in open.keys { open[key]!.sort(); over[key]?.sort() }
@@ -440,7 +440,7 @@ default:
         "account": { groupBy.contains("account") || Set(rows.map { text($0["account"]) }).count > 1 },
         "copies": { rows.contains { ($0["copies"] as? Int ?? 1) > 1 } },   // fewer rows than attempts
         "attempts": { rows.contains { $0["attempts"] as? Int != $0["requests"] as? Int } },
-        "speed_source": { rows.contains { text($0["speed_source"]) == "requested" } },   // asked for, never confirmed
+        "speed_source": { groupBy.contains("speed_source") && !groupBy.contains("speed") || rows.contains { text($0["speed_source"]) == "requested" } },   // asked for, never confirmed
         "requested_speed": { groupBy.contains("requested_speed") || rows.contains { r in text(r["requested_speed"]).map { $0 != "none" && $0 != text(r["speed"]) } == true } },
     ]
     let shown = columns.filter { c in !long.contains(c) && needed[c]?() != false && rows.contains { $0[c] != nil } }

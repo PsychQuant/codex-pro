@@ -515,7 +515,10 @@ def project_label() -> str:
                              stderr=subprocess.DEVNULL, timeout=20).stdout.rstrip(b"\n")
     except (OSError, subprocess.TimeoutExpired):
         top = b""
-    folder = os.path.basename(top or os.fsencode(os.getcwd()))
+    try:
+        folder = os.path.basename(top or os.fsencode(os.getcwd()))
+    except OSError:   # the folder was deleted under us; a label is no reason to stop
+        folder = b"unknown"
     label = re.sub(rb"[^A-Za-z0-9_.-]", b"_", folder)[:100]
     return "repo:" + label.decode() + ("" if label == folder else "." + hashlib.sha256(folder).hexdigest()[:8])
 

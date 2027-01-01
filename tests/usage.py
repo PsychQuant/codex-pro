@@ -127,6 +127,8 @@ class Requests(Report):
         for when, used in ((10, 1), (20, 2), (3 * 86400, 3), (3 * 86400 + 5, 4)):
             self.limit(when, used, reset=9999999)
         self.assertEqual([(r["requests_in_interval"], r["open_requests"]) for r in self.rows("--view", "limits")][1:], [(0, 1), (0, 1), (0, 0)])
+        self.write("killed", "start", 0, account="acc")          # never ended: it may have run on the first day, and not on the third
+        self.assertEqual([r["open_requests"] for r in self.rows("--view", "limits")][1:], [2, 2, 0])
 
     def test_complete_needs_a_sound_total(self):
         bad = {"sum": {**USAGE, "total_tokens": 101}, "reasoning": {**USAGE, "output_tokens_details": {"reasoning_tokens": 11}},
@@ -215,6 +217,9 @@ class Requests(Report):
         groups = [(g["speed"], g["speed_source"], g["requested_speed"], g["requests"]) for g in self.rows("--group", "speed")]
         self.assertEqual(groups, [("fast", "effective", "fast", 1), ("default", "effective", "ultrafast", 1), ("fast", "requested", "fast", 1)])
         self.assertIn("ultrafast", self.run_bin("--group", "speed"))
+        groups = [(g["model"], g["speed_source"], g["requests"]) for g in self.rows("--speed", "fast", "--group", "requested_model,model")]
+        self.assertEqual(groups, [("m-1", "effective", 1), ("m-1", "requested", 1)])
+        self.assertIn("| requested |", self.run_bin("--group", "speed_source"))
 
     # spectra-scenario: usage / Requests can be selected, grouped and sorted / Six seats of one task
     def test_filters_groups_sort(self):
@@ -344,6 +349,8 @@ class Requests(Report):
         raw = self.run_bin("--format", "csv")
         self.assertIn("\"'＝1\"", raw)
         self.assertNotIn("\x1b", raw)
+        self.request("e", start=39, usage={**USAGE, "unrecognized": {"a\u202eb": 1}})
+        self.assertNotIn("\u202e", self.run_bin("--format", "csv"))
         self.assertNotIn("\\u001b", self.run_bin("--format", "json"))
         self.run_bin("--\x1b[2J", ok=False)
         self.assertNotIn("\x1b", self.err)
@@ -619,6 +626,8 @@ class Written(Report):
             code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / 'plugins/codex-pro/skills/codex-visual-xval/scripts')!r}); import xval; print(xval.project_label())"
             xval = subprocess.run(["python3", "-B", "-c", code], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual({seen[-1], seen[-2]}, {xval})
+            gone = subprocess.run(["/bin/sh", "-c", f"cd {str(folder)!r} && rmdir {str(folder)!r} && exec python3 -B -c \"$0\"", code], capture_output=True, text=True)
+            self.assertIn("repo:", gone.stdout, gone.stderr)
             self.assertEqual(self.call(f"m{len(seen)}", "--usage-project", xval), 0, name)
         self.assertEqual(len(set(seen)), 11)
         self.assertEqual({r["project"] for r in self.rows()}, set(seen))

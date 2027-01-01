@@ -16,6 +16,9 @@ cp "$SCRIPT" "$work/main.swift"
 if ! /usr/bin/swiftc -swift-version 5 -o "$work/usage" "$work/main.swift" 2>"$work/err"; then
   cat "$work/err"; echo "summary: 0 pass / 1 fail / 1 total"; exit 1
 fi
+if [ -s "$work/err" ]; then   # /usr/bin/swift prints a warning with every report, where SKILL.md looks for files that were not read
+  cat "$work/err"; echo "the script compiles with a warning"; echo "summary: 0 pass / 1 fail / 1 total"; exit 1
+fi
 USAGE_BIN="$work/usage" python3 -B "$HERE/usage.py" >"$work/out" 2>&1; rc=$?
 cat "$work/out"
 total="$(sed -n 's/^Ran \([0-9]*\) test.*/\1/p' "$work/out")"; total="${total:-0}"

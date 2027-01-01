@@ -51,9 +51,10 @@ allowed-tools:
 - `cached_input_tokens` 已經包含在 `input_tokens` 裡，`reasoning_output_tokens` 已經包含在 `output_tokens` 裡，不要再加一次。`net_new_input_tokens` 是沒有命中快取的部分。
 - 表格出現 `copies` 欄時，有些回覆在兩次以上的請求裡出現（同一個 response ID），只算一次，所以列數比送出的次數少；加總時看 `attempts`。
 - `status` 是 `open`：送出之後沒有看到結束，可能還在跑，也可能行程被中斷。`worker_lost`、`aborted` 這類由另一個行程補記的結束，不知道實際何時停的，`end` 與 `elapsed_ms` 是空的。
-- `speed` 是服務端實際用的速度；表格出現 `speed_source` 欄而值是 `requested` 時，只知道要了什麼，不知道服務端給了什麼；出現 `requested_speed` 欄時，有些請求要的和實際得到的不同。`--group speed` 會把這幾種分開加總。兩邊都沒說時 `speed` 是空的。
+- `speed` 是服務端實際用的速度；表格出現 `speed_source` 欄而值是 `requested` 時，只知道要了什麼，不知道服務端給了什麼；出現 `requested_speed` 欄時，有些請求要的和實際得到的不同。`--group speed`、或用 `--speed` 篩選後再加總，會把這幾種分開。兩邊都沒說時 `speed` 是空的。
+- `project` 是 `repo:` 加資料夾名稱，不含路徑：不同地方的同名資料夾會加在一起，名稱不同的 worktree 則分開。
 - `model` 是服務端回報的；沒有回覆的請求只有當初要的。要把兩者放在一起，用 `requested_model` 分組。
-- **`--view limits` 是整個帳戶的額度，不是某一次請求的扣款。** `change` 是相鄰兩次可比讀數之間上升的百分點；`requests_in_interval` 是同一段時間 `codex-call` 跑過的請求數，`open_requests` 是可能也在跑、但不知道何時結束的。別的裝置、別的工具也用同一個額度，所以不能說「這次請求扣了 N%」。`state` 不是 `observed` 時沒有差可算（換了窗口、數字倒退、同一時刻兩個答案等）。`fell` 是比同一窗口先前的最高讀數低；之後仍跟最高讀數比，所以退回去再回來不算用掉，但額度若真的補過，那段時間的 `change` 會偏低。
+- **`--view limits` 是整個帳戶的額度，不是某一次請求的扣款。** `change` 是相鄰兩次可比讀數之間上升的百分點；`requests_in_interval` 是同一段時間 `codex-call` 跑過的請求數，`open_requests` 是可能也在跑、但不知道何時結束的（超過一天的不算）。別的裝置、別的工具也用同一個額度，所以不能說「這次請求扣了 N%」。`state` 不是 `observed` 時沒有差可算（換了窗口、數字倒退、同一時刻兩個答案等）。`fell` 是比同一窗口先前的最高讀數低；之後仍跟最高讀數比，所以退回去再回來不算用掉，但額度若真的補過，那段時間的 `change` 會偏低。
 - **兩次讀數之間發生的事看不到**：中途重置或補額度又用掉，只會看到頭尾的差。本 skill 也不會在請求前後另外去讀額度，只有請求回覆裡帶的，和 `--events` 給的。
 
 標準錯誤有 `not read, and left out` 時，把列出的檔名轉告 user：那些紀錄讀不到或讀不懂，沒有算進去，總數因此偏低。`nothing recorded yet` 表示還沒有任何紀錄，不是用量為 0。
