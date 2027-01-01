@@ -59,7 +59,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 ---
 ### Requirement: Producers label their requests
 
-`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer, `--usage-project` with `repo:` and the name of the folder of the repository (or of the current folder outside one), and `--usage-call-id` with the name of the result file without its extension. The time in both names SHALL be UTC in the form `YYYYMMDDTHHMMSSZ`, because `codex-call` refuses a label with a `+` and then sends nothing. In the name of the folder, every byte that `codex-call` does not accept SHALL be replaced by `_`, and a name that was changed SHALL be followed by a dot and eight digits of its hash, so that two folders keep two names. `codex-call` SHALL accept the label of any folder. `--usage-issue`, `--usage-round` and `--usage-seat` SHALL be passed only when the user named them, quoted, and only when the value has characters that `codex-call` accepts. `codex-visual-xval` SHALL pass `--usage-task visual-xval`, its round as `--usage-round`, and the same `--usage-project`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given any argument that starts with `--usage-`.
+`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer, `--usage-project` with `repo:` and the name of the folder of the repository (or of the current folder outside one), and `--usage-call-id` with the name of the result file without its extension. The time in both names SHALL be UTC in the form `YYYYMMDDTHHMMSSZ`, because `codex-call` refuses a label with a `+` and then sends nothing. In the name of the folder, every byte that `codex-call` does not accept SHALL be replaced by `_`, and a name that was changed SHALL be followed by a dot and eight digits of its hash, so that two names stay two names; folders of the same name in different places share a label, and the skill SHALL say so. `codex-call` SHALL accept the label of any folder. `--usage-issue`, `--usage-round` and `--usage-seat` SHALL be passed only when the user named them, quoted, and only when the value has characters that `codex-call` accepts. `codex-visual-xval` SHALL pass `--usage-task visual-xval`, its round as `--usage-round`, and the same `--usage-project`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given any argument that starts with `--usage-`.
 
 #### Scenario: A producer labels its request
 
@@ -125,7 +125,7 @@ A count that the server did not report SHALL be shown as unknown. A count above 
 
 #### Scenario: What cannot be read is named and does not stop the report
 
-- **WHEN** a file of the journal is damaged, has another schema, or is a symbolic link, or a month of it cannot be listed
+- **WHEN** a file of the journal is damaged, has another schema, is a symbolic link or larger than 1 MB, a month of it cannot be listed, or `--events` holds an answer of the app server without its `method`
 - **THEN** standard error names the file or the month, and the other records are reported
 - **AND** a journal that cannot be listed at all ends with exit status 2
 
@@ -173,7 +173,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 - **WHEN** the server reports the tier `priority`
 - **THEN** the speed is `fast`, the word that the caller used, and `speed_source` says whether the server or only the caller named it
 - **AND** `requested_speed` keeps what the caller asked for; a table shows it when a request got another speed, and shows `speed_source` when a speed was never confirmed
-- **AND** `--group speed` adds these up apart, and a speed that neither side named is unknown
+- **AND** `--group speed`, and any grouping of requests selected with `--speed`, adds these up apart, and a speed that neither side named is unknown
 
 ##### Example: A fast request
 
@@ -190,7 +190,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 ---
 ### Requirement: Account limits are shown beside the requests and never divided among them
 
-`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. The first of the two SHALL be the latest reading before it, except after a reading that was lower: then it is the highest reading of that window, also when another window or a gap lies between, so that a way down and back up is not taken for use. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. The limits in a session file of the Codex CLI are the last ones that session knew: they SHALL be listed as `repeated` and never compared. A table with more than one account SHALL name the account of each row. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known, and SHALL NOT be attributed to one of them.
+`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. The first of the two SHALL be the latest reading before it, except after a reading that was lower: then it is the highest reading of that window, also when another window or a gap lies between, so that a way down and back up is not taken for use. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. The limits in a session file of the Codex CLI are the last ones that session knew: they SHALL be listed as `repeated` and never compared. A table with more than one account SHALL name the account of each row. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known and they started less than a day before, and SHALL NOT be attributed to one of them.
 
 #### Scenario: A limit changes only between two comparable readings
 
