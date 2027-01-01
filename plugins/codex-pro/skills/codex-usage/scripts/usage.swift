@@ -83,9 +83,10 @@ func day(_ name: String) -> String? {
     return value
 }
 let since = day("since"), until = day("until")
-let groupBy = (options["group"] ?? "").split(separator: ",").map(String.init).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+// Speeds are added up apart when they were only asked for, or when something else was asked for.
+let groupBy = (options["group"] ?? "").split(separator: ",").flatMap { $0 == "speed" ? ["speed", "speed_source", "requested_speed"] : [String($0)] }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
 for list in ["group", "sort"] where options[list]?.allSatisfy({ $0 == "," }) == true { stop("--\(list) needs a field") }
-if let bad = groupBy.first(where: { !groupings.contains($0) }) { stop("cannot group by \(bad); see --help") }
+if let bad = groupBy.first(where: { !(groupings + ["speed_source"]).contains($0) }) { stop("cannot group by \(bad); see --help") }
 if !groupBy.isEmpty && view != "requests" { stop("--group belongs to --view requests") }
 
 // MARK: - Reading
@@ -137,6 +138,7 @@ func readJournal(_ folder: String, given: Bool) {
         for name in names.sorted() where name.hasSuffix(".json") && !name.hasPrefix(".") {
             let path = folder + "/" + month + "/" + name
             guard (try? files.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeRegular,   // the link itself, not its target
+                  ((try? files.attributesOfItem(atPath: path))?[.size] as? Int ?? 0) < 1_000_000,   // a record is a few hundred bytes
                   let data = files.contents(atPath: path), let row = (try? JSONSerialization.jsonObject(with: data)) as? Object, takeRecord(row)
             else { unread.append(month + "/" + name); continue }
         }
@@ -221,7 +223,7 @@ func requests() -> [(row: Object, request: Request)] {
         let all = copies.map { counts(object($0.value("terminal", "usage"))) }
         let conflict = countFields.contains { f in Set(all.compactMap { $0[f] }).count > 1 }
         if conflict { c = [:] } else { for other in all { c.merge(other) { mine, _ in mine } } }
-        let wanted = speed(from("start", "requested_tier"))
+        let wanted = speed(from("start", "requested_tier")), named = wanted == "none" ? nil : wanted   // "none": the caller left it to the server
         let status = text(r.value("end", "status")) ?? text(r.value("terminal", "status")) ?? "open"
         let input = c["input_tokens"], cached = c["cached_input_tokens"]
         let fresh = input.flatMap { i in cached.flatMap { $0 <= i ? i - $0 : nil } }
@@ -233,8 +235,8 @@ func requests() -> [(row: Object, request: Request)] {
                            "coverage": conflict ? "conflict" : whole ? "complete" : c.isEmpty && unknown.isEmpty ? "unknown" : "partial"]
         for key in ["project", "task", "issue", "round", "seat", "call_id", "requested_model", "effort", "account", "runtime"] { row[key] = from("start", key) }
         row["model"] = model
-        row["speed"] = speed(effective) ?? wanted; row["requested_speed"] = wanted
-        row["speed_source"] = effective != nil ? "effective" : asked != nil ? "requested" : nil
+        row["speed"] = speed(effective) ?? named; row["requested_speed"] = wanted
+        row["speed_source"] = effective != nil ? "effective" : named != nil ? "requested" : nil
         row["start"] = r.start; row["end"] = r.end
         row["elapsed_ms"] = count(r.value("end", "elapsed_ms")) ?? r.start.flatMap { s in r.end.flatMap { $0 < s ? nil : Int(($0.timeIntervalSince(s) * 1000).rounded()) } }   // a clock can be set back
         for f in countFields { row[f] = c[f] }
@@ -307,7 +309,9 @@ func limitRows() -> [Object] {
     // Two different answers for one limit at one moment: neither can be compared with what follows.
     var answers = [Key: [Date: Set<String>]]()
     for x in ordered where x.source != "session file" { answers[Key(account: x.account, limit: x.limit, minutes: x.minutes), default: [:]][x.at, default: []].insert("\(x.used ?? -1) \(x.reset ?? -1)") }
-    var last = [Key: Limit]()
+    // The latest reading of each series, and the highest of each of its windows.
+    struct Window: Hashable { var series: Key; var reset: Int }
+    var last = [Key: Limit](), top = [Window: Limit]()
     return ordered.map { x in
         let key = Key(account: x.account, limit: x.limit, minutes: x.minutes), old = last[key]
         var row: Object = ["at": x.at, "day": localDay.string(from: x.at), "source": x.source]
@@ -321,20 +325,21 @@ func limitRows() -> [Object] {
         else if x.at.timeIntervalSince1970 >= TimeInterval(x.reset!) { state = "past its reset"; last[key] = nil }
         else {
             last[key] = x
+            let window = Window(series: key, reset: x.reset!), high = top[window]
+            if high == nil || x.used! >= high!.used! { top[window] = x }
             if old == nil { state = "first" }
             else if old!.reset != x.reset { state = "new window" }
-            else if x.used! < old!.used! {
-                // Lower in the same window: a late answer, or a refill. The highest reading stays the base, so that the
-                // way back up is not taken for use.
-                state = "fell"; last[key] = old
-            }
+            // Lower than before in the same window: a late answer, or a refill. The highest reading stays the base, so
+            // that the way back up is not taken for use.
+            else if x.used! < high!.used! { state = "fell" }
             else {
+                let base = high!
                 state = "observed"
-                row["change"] = ((x.used! - old!.used!) * 1e6).rounded() / 1e6
-                row["since"] = old!.at
+                row["change"] = ((x.used! - base.used!) * 1e6).rounded() / 1e6
+                row["since"] = base.at
                 // requests that ran between the two readings, and those that may have: their end is not known
-                row["requests_in_interval"] = max(0, before(starts[x.account!], x.at) - before(ends[x.account!], old!.at, orAt: true))
-                row["open_requests"] = max(0, before(open[x.account!], x.at) - before(over[x.account!], old!.at, orAt: true))
+                row["requests_in_interval"] = max(0, before(starts[x.account!], x.at) - before(ends[x.account!], base.at, orAt: true))
+                row["open_requests"] = max(0, before(open[x.account!], x.at) - before(over[x.account!], base.at, orAt: true))
             }
         }
         row["state"] = state
@@ -406,7 +411,7 @@ if let sort = options["sort"] {
     }.map { $0.element }
 }
 
-func printed(_ x: Any?) -> Any? { (x as? Date).map { localTime.string(from: $0) } ?? x }
+func printed(_ x: Any?) -> Any? { (x as? Date).map { localTime.string(from: $0) } ?? (x as? String).map { flat($0, keep: "\t\r\n") } ?? x }
 func plain(_ x: Any?) -> String {
     guard let x = printed(x) else { return "" }
     if let s = x as? String { return s }
@@ -423,7 +428,7 @@ case "csv":
     func guarded(_ x: Any?) -> String {
         let s = plain(x)
         guard x is String || x is Object else { return s }
-        return "\"" + (has("=+-@＝＋－＠\t\r\n", s.unicodeScalars.first) ? "'" : "") + each(flat(s, keep: "\t\r\n")) { $0 == "\"" ? "\"\"" : String($0) } + "\""
+        return "\"" + (has("=+-@＝＋－＠\t\r\n", s.unicodeScalars.first { $0 != " " }) ? "'" : "") + each(s) { $0 == "\"" ? "\"\"" : String($0) } + "\""
     }
     out = ([columns] + rows.map { row in columns.map { guarded(row[$0]) } }).map { $0.joined(separator: ",") + "\r\n" }.joined()
 default:

@@ -63,7 +63,7 @@ bash tests/codex-skills-parity.sh
 |---|---|
 | `$codex-setup` | 驗證 OAuth、codex-call runtime 是否就緒。**先跑這個** |
 | `$codex-status` | 掃 `.codex-pro/*.md` 輸出結果摘要表（read-only、最輕量）|
-| `$codex-usage` | 每次請求用了多少 token，依日期、任務、模型加總（read-only；需要 macOS 的 Swift）|
+| `$codex-usage` | 經 `codex-call` 的每次請求用了多少 token（不含 batch、verified），依日期、任務、模型加總（read-only；需要 macOS 的 Swift）|
 | `$codex-result` | 顯示特定 result 檔（frontmatter + body verbatim）|
 | `$codex-review` | 對 uncommitted diff / file / branch 跑 read-only review |
 | `$codex-adversarial-review` | 對設計或 code 跑 hostile challenge（找盲點，非找 bug）|
@@ -80,7 +80,7 @@ bash tests/codex-skills-parity.sh
 |---|---|---|
 | Producer | `$codex-review`、`$codex-adversarial-review`、`$codex-rescue`、`$codex-visual-xval` | macOS、可執行的 Swift、`codex login` OAuth；優先使用 bundle 內 `bin/codex-pro-call`，損壞時 fail-closed |
 | Consumer | `$codex-status`、`$codex-result`、`$codex-config`、`$codex-cancel` | 純本機讀取；不需要 macOS、Swift 或 runtime |
-| 用量 | `$codex-usage` | 純本機讀取，不送請求；用 macOS 內建的 `/usr/bin/swift` |
+| 用量 | `$codex-usage` | 純本機讀取，不送請求；需要 macOS 與 Command Line Tools 的 `/usr/bin/swift` |
 | 診斷 | `$codex-setup` | 任何平台都可執行；唯讀檢查 OAuth 與 producer readiness，不連網 |
 | Batch 例外 | `$codex-batch` | 使用 `codex exec --full-auto` subprocess 並寫 output dir，不使用 bundle 內 Swift runtime |
 | Verified 例外 | `$codex-verified` | 使用 `codex exec -s workspace-write` subprocess（stdin 關閉、獨立 process group、hard timeout），harness 自己重跑 check 通過才接受；需要 Codex CLI 與 `python3`，不使用 bundle 內 Swift runtime |

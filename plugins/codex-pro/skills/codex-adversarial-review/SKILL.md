@@ -302,7 +302,9 @@ OAuth 或連網前停止；`/codex-pro:codex-status`、`/codex-pro:codex-result`
 
 ```
 if [ -z "$CODEX_RUNTIME_ERROR" ]; then
-  CODEX_PROJECT=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" | LC_ALL=C sed 's/[^A-Za-z0-9_.-]/_/g; s/^[.-]/_/' | cut -c1-100)
+  CODEX_FOLDER=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+  CODEX_PROJECT="repo:$(printf '%s' "$CODEX_FOLDER" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '_' | cut -c1-100)"
+  [ "$CODEX_PROJECT" = "repo:$CODEX_FOLDER" ] || CODEX_PROJECT="$CODEX_PROJECT.$(printf '%s' "$CODEX_FOLDER" | shasum -a 256 | cut -c1-8)"
   CODEX_RUN_ID=$("$CODEX_CALL" --detach \
   --output .codex-pro/adversarial-review-<timestamp>.md \
   --model "$MODEL" \
@@ -348,7 +350,7 @@ printf 'poll_status=%s\n' "$?"
 關鍵 flag：
 
 - `--detach`／`--poll <id> --wait N`／`--abort <id>`：codex-call 2.23.0 起的背景模式；`--wait N`（1–120）在 codex-call 內部等待，不用 shell 的 `sleep`
-- `--usage-task`／`--usage-call-id`：寫進本機用量紀錄的名稱，讓 `/codex-pro:codex-usage` 對得回這一個結果檔；不送給服務端。`--usage-project` 是這個 repo 的資料夾名稱。使用者說了是哪一張 issue、第幾輪或哪一席時，另加 `--usage-issue`、`--usage-round`、`--usage-seat`：只填識別碼本身，用單引號包住（issue 72 寫 `'72'`，不寫 `#72`），而且只能是英數字與 `_ . : -`、以英數字或 `_` 開頭；不合的就不加那個標籤
+- `--usage-task`／`--usage-call-id`：寫進本機用量紀錄的名稱，讓 `/codex-pro:codex-usage` 對得回這一個結果檔；不送給服務端。`--usage-project` 是 `repo:` 加上這個 repo 的資料夾名稱（有其他字元時換成 `_`，再接一段雜湊，讓不同名稱分得開）。使用者說了是哪一張 issue、第幾輪或哪一席時，另加 `--usage-issue`、`--usage-round`、`--usage-seat`：只填識別碼本身，用單引號包住（issue 72 寫 `'72'`，不寫 `#72`），而且只能是英數字與 `_ . : -`、以英數字或 `_` 開頭，不超過 128 個字元，不是 32 個英數字的整串，也不像憑證（`sk-`、`ghp_` 這類開頭）；不合的、拿不準的，就不加那個標籤
 - `--max-time "$MAX_TIME"`：hard timeout（由 worker 自己守；profile `max_time` 或 default `600`、與 review / rescue 同）、超過即 fail-fast 為 `timeout`
 - `--model "$MODEL"`：profile `model` 或 default `gpt-5.6-sol`
 - `--effort "$EFFORT"`：profile `effort` 或 default `xhigh`（adversarial 需深度推理）

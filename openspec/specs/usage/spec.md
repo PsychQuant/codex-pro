@@ -2,7 +2,7 @@
 
 ## Purpose
 
-讓人查得到每一次 Codex 請求用了多少 token：讀 `codex-call` 在本機留下的紀錄，列出、加總、匯出，並把帳戶額度的變化列在旁邊，不分給任何一次請求。
+讓人查得到經 `codex-call` 送出的每一次 Codex 請求用了多少 token（`codex exec` 的不算）：讀 `codex-call` 在本機留下的紀錄，列出、加總、匯出，並把帳戶額度的變化列在旁邊，不分給任何一次請求。
 
 ## Requirements
 

@@ -23,5 +23,6 @@ bad="$(sed -n 's/^FAILED (\(.*\))/\1/p' "$work/out" | grep -oE '[0-9]+' | paste 
 [ "$rc" -eq 0 ] || [ "$bad" -gt 0 ] || bad=1
 [ "$bad" -le "$total" ] || bad="$total"   # a test with several failing parts counts once
 [ "$total" -gt 0 ] || { bad=1; total=1; }
+grep -q "skipped=" "$work/out" && { bad=1; echo "a skipped test is not a pass"; }
 echo "summary: $((total - bad)) pass / $bad fail / $total total"
 [ "$bad" -eq 0 ]

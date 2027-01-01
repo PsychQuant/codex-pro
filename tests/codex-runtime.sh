@@ -464,7 +464,7 @@ STUB
   odd="$fx/-a b 資料.x"; mkdir -p "$odd"; rm -f "$fx/requests"
   ( cd "$odd" && CODEX_RUNTIME_ERROR="" CODEX_CALL="$fx/codex-call" MODEL=m EFFORT=e MAX_TIME=900 OUT="$fx/out.md" PROMPT_FILE="$fx/prompt.txt" bash "$fx/start.sh" >/dev/null 2>&1 )
   label=$(sed -n 's/.*--usage-project \([^ ]*\) .*/\1/p' "$fx/requests")
-  if printf '%s' "$label" | LC_ALL=C grep -Eq '^_a_b_+\.x$'; then pass "$producer_skill names the project in characters that codex-call accepts"; else fail "$producer_skill names the project in characters that codex-call accepts (got '$label')"; fi
+  if printf '%s' "$label" | LC_ALL=C grep -Eq '^repo:-a_b_+\.x\.[0-9a-f]{8}$'; then pass "$producer_skill names the project in characters that codex-call accepts"; else fail "$producer_skill names the project in characters that codex-call accepts (got '$label')"; fi
   rm -f "$fx/requests"; run_start >/dev/null
   assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill first poll: still running"
   assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill second poll: still running"

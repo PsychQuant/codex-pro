@@ -192,7 +192,7 @@ class Requests(Report):
         self.request("b", requested_tier="fast", wire_tier="priority", status="timeout", terminal=False)
         self.request("c")
         rows = {r["attempt_id"]: (r["speed"], r["speed_source"]) for r in self.rows()}
-        self.assertEqual(rows, {"a": ("fast", "effective"), "b": ("fast", "requested"), "c": ("none", "requested")})
+        self.assertEqual(rows, {"a": ("fast", "effective"), "b": ("fast", "requested"), "c": (None, None)})
         self.assertEqual(len(self.rows("--speed", "fast")), 2)
         self.request("d", requested_tier="Fast", status="timeout", terminal=False)
         self.assertEqual(len(self.rows("--speed", "fast")), 3)
@@ -212,6 +212,9 @@ class Requests(Report):
         self.assertIn("requested\\_speed", self.run_bin())
         self.request("c", start=9, requested_tier="fast", status="timeout", terminal=False)
         self.assertIn("speed\\_source", self.run_bin())
+        groups = [(g["speed"], g["speed_source"], g["requested_speed"], g["requests"]) for g in self.rows("--group", "speed")]
+        self.assertEqual(groups, [("fast", "effective", "fast", 1), ("default", "effective", "ultrafast", 1), ("fast", "requested", "fast", 1)])
+        self.assertIn("ultrafast", self.run_bin("--group", "speed"))
 
     # spectra-scenario: usage / Requests can be selected, grouped and sorted / Six seats of one task
     def test_filters_groups_sort(self):
@@ -258,8 +261,9 @@ class Requests(Report):
         (self.journal / MONTH / "y.start.json").write_text(json.dumps({"schema": 99, "kind": "start", "attempt_id": "y", "at": at(0)}))
         (self.journal / MONTH / ".left.tmp").write_text("{")
         os.symlink("/etc/hosts", self.journal / MONTH / "z.start.json")
+        (self.journal / MONTH / "big.start.json").write_text(json.dumps({"schema": 1, "pad": "x" * 1_000_000}))
         self.assertEqual(len(self.rows()), 1)
-        for name in ("x.start.json", "y.start.json", "z.start.json"):
+        for name in ("big.start.json", "x.start.json", "y.start.json", "z.start.json"):
             self.assertIn(name, self.err)
         self.assertNotIn(".left.tmp", self.err)
 
@@ -340,6 +344,7 @@ class Requests(Report):
         raw = self.run_bin("--format", "csv")
         self.assertIn("\"'＝1\"", raw)
         self.assertNotIn("\x1b", raw)
+        self.assertNotIn("\\u001b", self.run_bin("--format", "json"))
         self.run_bin("--\x1b[2J", ok=False)
         self.assertNotIn("\x1b", self.err)
         self.assertNotIn("https://", out)
@@ -366,6 +371,16 @@ class Limits(Report):
         for when, used in ((0, 48), (10, 30), (20, 48), (30, 50)):
             self.limit(when, used)
         self.assertEqual(self.states(), [("first", None), ("fell", None), ("observed", 0), ("observed", 2)])
+
+    def test_the_highest_reading_survives_a_gap_and_another_window(self):
+        self.limit(0, 48)
+        self.limit(5, 3, reset=9900)
+        self.limit(10, 30)
+        self.limit(20, 48)
+        self.limit(25, None)
+        self.limit(30, 20)
+        self.limit(40, 49)
+        self.assertEqual(self.states(), [("first", None), ("new window", None), ("new window", None), ("observed", 0), ("incomplete", None), ("first", None), ("observed", 1)])
 
     def test_impossible_numbers(self):
         self.limit(0, 1)
@@ -588,6 +603,26 @@ class Written(Report):
         auth.write_text(json.dumps({"tokens": {"access_token": f"x.{claims}.x", "refresh_token": "r", "account_id": "PRIVATE"}}))
         auth.chmod(0o600)
         self.journal = Path(self.tmp.name) / ".codex-call-usage"
+
+    # spectra-scenario: usage / A producer labels its request / A folder whose name looks like a credential
+    def test_the_label_of_every_folder_is_accepted(self):
+        skill = (Path(__file__).resolve().parent.parent / "plugins/codex-pro/skills/codex-review/SKILL.md").read_text()
+        lines = [line for line in skill.splitlines() if "CODEX_PROJECT=" in line or "CODEX_FOLDER=" in line]
+        self.assertEqual(len(lines), 3)
+        seen = []
+        for name in ("plain", "sk-learn-demo", "rt_analysis", "AKIAry", "0123456789abcdef0123456789abcdef", "-dash", ".dot", "a b", "資料夾", "論文集", "n" * 120):
+            folder = Path(self.tmp.name) / name
+            folder.mkdir()
+            for shell in ("/bin/bash", "/bin/zsh"):
+                label = subprocess.run([shell, "-c", "\n".join(lines) + '\nprintf %s "$CODEX_PROJECT"'], cwd=folder, capture_output=True, text=True, check=True).stdout
+                seen.append(label)
+            code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / 'plugins/codex-pro/skills/codex-visual-xval/scripts')!r}); import xval; print(xval.project_label())"
+            xval = subprocess.run(["python3", "-B", "-c", code], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual({seen[-1], seen[-2]}, {xval})
+            self.assertEqual(self.call(f"m{len(seen)}", "--usage-project", xval), 0, name)
+        self.assertEqual(len(set(seen)), 11)
+        self.assertEqual({r["project"] for r in self.rows()}, set(seen))
+        self.assertIn("repo:plain", seen)
 
     def call(self, mode, *args):
         return subprocess.run([self.writer, "--model", "m-1", "--effort", "low", "--service-tier", "fast", *args, "--output", self.tmp.name + "/o.md", mode],

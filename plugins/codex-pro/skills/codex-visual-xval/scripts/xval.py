@@ -507,6 +507,19 @@ def resolve_runtime() -> str:
     return legacy
 
 
+def project_label() -> str:
+    """The folder of the repository, as the other producers name it; `repo:` keeps a folder called sk-learn from
+    looking like a credential, which codex-call would refuse (#72)."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=20).stdout.rstrip(b"\n")
+    except (OSError, subprocess.TimeoutExpired):
+        top = b""
+    folder = os.path.basename(top or os.fsencode(os.getcwd()))
+    label = re.sub(rb"[^A-Za-z0-9_.-]", b"_", folder)[:100]
+    return "repo:" + label.decode() + ("" if label == folder else "." + hashlib.sha256(folder).hexdigest()[:8])
+
+
 def runtime(run: str) -> str:
     path = resolve_runtime()
     try:
@@ -641,8 +654,7 @@ def call_codex(run: str, prompt: str, images: list[str], tag: str, argv: list[st
            "--effort", settings["effort"], "--max-time", str(settings["max_time"]),
            "--instructions", INSTRUCTIONS, "--prompt-file", prompt_file]
     if _LABELLED == [True]:   # an older one would take them for the prompt
-        project = re.sub(r"^[.-]", "_", re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(os.getcwd())))[:100]
-        cmd += ["--usage-task", "visual-xval", "--usage-round", rnd] + (["--usage-project", project] if project else [])
+        cmd += ["--usage-task", "visual-xval", "--usage-round", rnd, "--usage-project", project_label()]
     for image in images:
         cmd += ["--image", image]
     # Interrupts are held from the request record to codex-call's start, so the record, its withdrawal when the start
