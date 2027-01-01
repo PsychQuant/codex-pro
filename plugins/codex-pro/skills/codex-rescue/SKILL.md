@@ -216,6 +216,7 @@ if [ -z "$CODEX_RUNTIME_ERROR" ]; then
   --model "$MODEL" \
   --effort "$EFFORT" \
   --max-time "$MAX_TIME" \
+  --usage-task rescue --usage-call-id rescue-<timestamp> \
   --instructions "<Step 3 system instructions>" \
   --prompt-file <Step 2 prompt 暫存檔>)
   CODEX_START_STATUS=$?
@@ -251,10 +252,12 @@ printf 'poll_status=%s\n' "$?"
 `--detach`。沒有（2.23.0 之前的 codex-call 會把不認得的旗標當成 prompt 吞掉）就不用背景模式：拿掉 `--detach`，
 以同一組旗標同步呼叫一次，並把那一個 Bash 呼叫的 timeout 明確設為 `(MAX_TIME + 30) × 1000` 毫秒（上限 600000）；
 `max_time` 超過 570 時先告訴使用者這個 codex-call 太舊、等待可能被 Bash 工具截斷。自帶的 runtime 一律走 (a)(b)。
+`--help` 沒有列出 `--usage-task`（2.27.0 之前）就拿掉 `--usage-task` 與 `--usage-call-id`。
 
 關鍵 flag：
 
 - `--detach`／`--poll <id> --wait N`／`--abort <id>`：codex-call 2.23.0 起的背景模式；`--wait N`（1–120）在 codex-call 內部等待，不用 shell 的 `sleep`
+- `--usage-task`／`--usage-call-id`：寫進本機用量紀錄的名稱，讓 `/codex-pro:codex-usage` 對得回這一個結果檔；不送給服務端。使用者說了是哪一張 issue、第幾輪或哪一席時，另加 `--usage-issue`、`--usage-round`、`--usage-seat`
 - `--max-time "$MAX_TIME"`：hard timeout（由 worker 自己守；profile `max_time` 或 default `600`、與 review 同）、超過即 fail-fast 為 `timeout`
 - `--model "$MODEL"`：profile `model` 或 default `gpt-5.6-sol`
 - `--effort "$EFFORT"`：profile `effort` 或 default `xhigh`（rescue 任務需深度推理）

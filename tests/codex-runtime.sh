@@ -383,7 +383,7 @@ for producer_skill in codex-review codex-adversarial-review codex-rescue; do
   producer_path="$REPO_ROOT/plugins/codex-pro/skills/$producer_skill/SKILL.md"
   [ -r "$producer_path" ] && [ -n "$wait_fixture" ] || { fail "wait contract fixture for $producer_skill"; continue; }
   fx="$wait_fixture/$producer_skill"; mkdir -p "$fx"
-  wait_check=$(python3 -I - "$producer_path" "$fx/start.sh" "$fx/poll.sh" <<'PY_WAIT'
+  wait_check=$(python3 -I - "$producer_path" "$fx/start.sh" "$fx/poll.sh" "${producer_skill#codex-}" <<'PY_WAIT'
 import re
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
@@ -397,6 +397,8 @@ checks = {
     "one_poll_block": len(poll) == 1 and '--poll "<run_id>" --wait 100' in poll[0],
     "start_is_guarded": bool(start) and start[0].startswith('if [ -z "$CODEX_RUNTIME_ERROR" ]; then\n'),
     "max_time_passed": bool(start) and '--max-time "$MAX_TIME"' in start[0],
+    "labels_passed": bool(start) and f"--usage-task {sys.argv[4]} --usage-call-id {sys.argv[4]}-<timestamp> " in start[0],
+    "legacy_labels": "沒有列出 \x60--usage-task\x60" in step,
     "no_sync_call": not re.search(r'^\s*"\$CODEX_CALL" \\$', step, flags=re.M),
     "states": all("| \x60" + t in step for t in ("RUNNING", "DONE <path>", "FAILED <reason>", "TIMEOUT")),
     "abort_documented": '--abort "<run_id>"' in step,
@@ -409,6 +411,7 @@ if start:
     body = re.sub(r"--output \.codex-pro/[a-z-]+-<timestamp>\.md", '--output "$OUT"', start[0])
     body = re.sub(r'--instructions "<[^"]*>"', '--instructions "fixture instructions"', body)
     body = re.sub(r"--prompt-file <[^>]*>", '--prompt-file "$PROMPT_FILE"', body)
+    body = body.replace("-<timestamp> ", "-20010203T040506Z ")
     checks["placeholders_filled"] = "<" not in body
     open(sys.argv[2], "w", encoding="utf-8").write(body)
 if poll:
@@ -453,6 +456,8 @@ STUB
   assert_contains "$start_out" "codex_call=$fx/codex-call" "$producer_skill start prints the runtime path the polls need"
   assert_contains "$start_out" "start_status=0" "$producer_skill start reports its status"
   assert_contains "$(cat "$fx/requests")" "--max-time 900" "$producer_skill hands the profile's max_time to the worker, above the 600 s Bash ceiling"
+  # spectra-scenario: usage / A producer labels its request / A review
+  assert_contains "$(cat "$fx/requests")" "--usage-task ${producer_skill#codex-} --usage-call-id ${producer_skill#codex-}-20010203T040506Z " "$producer_skill names its work and its result file in the usage record"
   assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill first poll: still running"
   assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill second poll: still running"
   assert_eq "DONE $fx/out.md poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill third poll: done, with the output path"

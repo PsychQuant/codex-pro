@@ -295,7 +295,15 @@ class Requests(Report):
         self.request("a", task="=1+1", seat="a\u202eb\u009bc", issue="https://x.example")
         (r,) = csv.DictReader(io.StringIO(self.run_bin("--format", "csv")))
         self.assertEqual((r["task"], r["total_tokens"]), ("'=1+1", "100"))
+        self.request("b", start=9, task="x\r\n=2+2", seat='q"\u0301,=3', issue="\r\n=4")
+        out = Path(self.tmp.name) / "h.csv"
+        self.run_bin("--format", "csv", "--output", str(out))
+        with open(out, newline="", encoding="utf-8") as f:   # a pipe read as text would turn \\r\\n into \\n
+            rows = list(csv.DictReader(f))
+        self.assertEqual((len(rows), rows[1]["task"], rows[1]["seat"], rows[1]["issue"]), (2, "x\r\n=2+2", 'q"\u0301,=3', "'\r\n=4"))
+        self.request("c", start=19, task="p|\u0301q")
         out = self.run_bin()
+        self.assertIn("p\\|\u0301q", out)
         self.assertIn("a b c", out)
         self.assertNotIn("https://", out)
 

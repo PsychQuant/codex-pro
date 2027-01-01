@@ -393,16 +393,22 @@ func plain(_ x: Any?) -> String {
     if let o = x as? Object { return String(decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data(), as: UTF8.self) }
     return "\(x)".hasSuffix(".0") ? String("\(x)".dropLast(2)) : "\(x)"
 }
+// By Unicode scalar: to Swift "\r\n", or a bar with an accent, is one Character, and equal to neither of its parts.
+func has(_ set: String, _ c: Unicode.Scalar?) -> Bool { c.map(set.unicodeScalars.contains) == true }
+func each(_ s: String, _ change: (Unicode.Scalar) -> String) -> String { s.unicodeScalars.map(change).joined() }
 var out = ""
 switch format {
 case "json":
     let whole: [Object] = rows.map { row in Dictionary(uniqueKeysWithValues: columns.map { ($0, printed(row[$0]) ?? NSNull()) }) }
     out = String(decoding: try! JSONSerialization.data(withJSONObject: whole, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self) + "\n"
 case "csv":
-    // Text that a spreadsheet would run as a formula gets an apostrophe in front.
-    func guarded(_ x: Any?) -> String { let s = plain(x); return x is String && s.first.map { "=+-@\t\r".contains($0) } == true ? "'" + s : s }
-    func cell(_ s: String) -> String { s.contains(where: { ",\"\n\r".contains($0) }) ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s }
-    out = ([columns] + rows.map { row in columns.map { guarded(row[$0]) } }).map { $0.map(cell).joined(separator: ",") + "\r\n" }.joined()
+    // Text that a spreadsheet would run as a formula gets an apostrophe in front, and every text is quoted.
+    func guarded(_ x: Any?) -> String {
+        let s = plain(x)
+        guard x is String || x is Object else { return s }
+        return "\"" + (has("=+-@\t\r\n", s.unicodeScalars.first) ? "'" : "") + each(s) { $0 == "\"" ? "\"\"" : String($0) } + "\""
+    }
+    out = ([columns] + rows.map { row in columns.map { guarded(row[$0]) } }).map { $0.joined(separator: ",") + "\r\n" }.joined()
 default:
     // Columns without any value stay out; the identifiers are for the other two formats.
     let long: Set = ["attempt_id", "response_id", "account", "runtime", "http_status", "speed_source"]
@@ -410,8 +416,8 @@ default:
     let shown = columns.filter { c in !long.contains(c) && (c != "copies" || repeated) && (c != "attempts" || rows.contains { $0["attempts"] as? Int != $0["requests"] as? Int }) && !(c == "day" && groupBy.isEmpty) && rows.contains { $0[c] != nil } }
     func cell(_ s: String) -> String {
         let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
-        let flat = s.unicodeScalars.map { hidden.contains($0.properties.generalCategory) ? " " : String($0) }.joined()
-        return flat.map { "\\|_*`<>[]&@".contains($0) ? "\\\($0)" : String($0) }.joined().replacingOccurrences(of: "://", with: "\\://")
+        return each(s) { c in hidden.contains(c.properties.generalCategory) ? " " : has("\\|_*`<>[]&@", c) ? "\\\(c)" : String(c) }
+            .replacingOccurrences(of: "://", with: "\\://", options: .literal)
     }
     if rows.isEmpty { out = "No records match.\n" } else {
         out = "| " + shown.map(cell).joined(separator: " | ") + " |\n|" + String(repeating: " --- |", count: shown.count) + "\n"

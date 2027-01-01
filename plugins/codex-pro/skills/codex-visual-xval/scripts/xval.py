@@ -459,6 +459,7 @@ RUNTIME_MARKERS = (os.path.join(".claude-plugin", "plugin.json"), os.path.join("
                    ".codex-bundle-files")
 CORRUPT = ("error=runtime_missing", "error=runtime_not_executable", "error=hash_mismatch")
 _RUNTIME: list[str] = []
+_LABELLED: list[bool] = []   # whether --help lists the labels of the usage record (codex-call 2.27.0, #72)
 
 
 def bundle_root() -> str:
@@ -519,6 +520,7 @@ def runtime(run: str) -> str:
     if "--image" not in probe.stdout:
         raise Stop("runtime_unsupported", "this codex-call does not accept --image; it needs codex-call 2.24.0 or "
                    "later (reinstall codex-pro, or update the codex-call on PATH); nothing was sent")
+    _LABELLED[:] = ["--usage-task" in probe.stdout]
     return path
 
 
@@ -638,6 +640,8 @@ def call_codex(run: str, prompt: str, images: list[str], tag: str, argv: list[st
     cmd = [path, "--output", output, "--model", settings["model"],
            "--effort", settings["effort"], "--max-time", str(settings["max_time"]),
            "--instructions", INSTRUCTIONS, "--prompt-file", prompt_file]
+    if _LABELLED == [True]:   # an older one would take them for the prompt
+        cmd += ["--usage-task", "visual-xval", "--usage-round", rnd]
     for image in images:
         cmd += ["--image", image]
     # Interrupts are held from the request record to codex-call's start, so the record, its withdrawal when the start

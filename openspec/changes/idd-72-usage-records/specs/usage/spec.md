@@ -39,6 +39,27 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 - **WHEN** the report runs in the time zone of Taipei
 - **THEN** its day is 4 February
 
+### Requirement: Producers label their requests
+
+`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer and `--usage-call-id` with the name of the result file without its extension. `codex-visual-xval` SHALL pass `--usage-task visual-xval` and its round as `--usage-round`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given these arguments.
+
+#### Scenario: A producer labels its request
+
+- **WHEN** a producer starts a request with the bundled `codex-call`
+- **THEN** the request record can be matched with the result file of that run
+
+##### Example: A review
+
+- **GIVEN** a review whose result goes to `.codex-pro/review-20010203T040506Z.md`
+- **WHEN** it starts `codex-call`
+- **THEN** the arguments hold `--usage-task review --usage-call-id review-20010203T040506Z`
+
+##### Example: An older codex-call on PATH
+
+- **GIVEN** a `codex-call` whose `--help` does not list `--usage-task`
+- **WHEN** `codex-visual-xval` asks for its first round
+- **THEN** no argument starts with `--usage-`
+
 ### Requirement: Unknown is never zero
 
 A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out: `unknown` for the total, and `left_out` for every other sum that leaves out a different number. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `partial`, `unknown` or `conflict`.
