@@ -208,20 +208,20 @@ codex-pro 與 codex-plugin-cc 的命令名不衝突，可同時安裝做 A/B 比
 
 兩個 skill 的 output 結構也反映 mental model 差異 — review 的 `## Findings` 是 enumerative（findings count 可變），adversarial-review 的 4 H2 sections（Assumptions Challenged / Failure Modes / Alternative Approaches / Trade-off Counterarguments）是 perspectival（固定四個視角、每段 non-empty）。
 
-## Read-only consumer skills（status / result / cancel / config）— v0.2 起 mental model 轉軸
+## Read-only consumer skills（status / result / cancel / config / usage）— v0.2 起 mental model 轉軸
 
 v0.2 起 codex-pro 把 skill 分四 category：
 
 | Category | Skills | 屬性 |
 |---|---|---|
 | **Read-only environment** | setup | 環境檢查、無 disk mutation、無 Codex 互動 |
-| **Read-only consumer**（v0.2 新增、v0.5 加 config）| status / result / cancel / config | 讀 `.codex-pro/` producer output 或 `~/.codex-pro/` + `.codex-pro/` profile（cancel 不讀）、無 disk mutation、無 Codex 互動 |
+| **Read-only consumer**（v0.2 新增、v0.5 加 config、#72 加 usage）| status / result / cancel / config / usage | 讀 `.codex-pro/` producer output、`~/.codex-pro/` + `.codex-pro/` profile，或 `~/.codex-call-usage/`（usage；需要 macOS 的 Swift）（cancel 不讀）、無 disk mutation、無 Codex 互動 |
 | **Mutating producer** | review / rescue / adversarial-review / visual-xval | 寫 `.codex-pro/<skill>-<ts>.md`、走 Codex HTTP wrapper、Design constraint #1 default rule；v0.5 起 profile-aware（讀 profile 決定 model/effort/max_time/focus_default、但仍不寫 profile）|
 | **Mutating exception** | batch / verified | 都用 `codex exec` subprocess，是 Design constraint #1 的兩個有界例外：batch 是平行批次；verified 是在沙盒副本裡跑 Codex、harness 自己重跑 check 通過才接受（protocol skill，#36 的意義下） |
 
 User 一眼看出「我跑這 skill 會不會動 disk / 燒 Codex quota」— 是 mental model 必備 affordance：
 
-- Read-only category（5 skill：setup + status + result + cancel + config）跑都安全、不耗 quota、不破壞既有 disk 狀態
+- Read-only category（6 skill：setup + status + result + cancel + config + usage）跑都安全、不耗 quota、不破壞既有 disk 狀態
 - Producer category（4 skill）會建 `.codex-pro/` + 寫 result file + 燒 quota（一次 codex-call）；v0.5 起額外讀 profile（read-only）決定 codex-call flags
 - Exception（batch）會 fan-out shell jobs + 寫 output dir + 燒大量 quota；Exception（verified）會啟動一個 `codex exec`、寫 run 目錄與 result file，而且 harness 的 check 會以使用者的權限執行 Codex 改過的內容
 

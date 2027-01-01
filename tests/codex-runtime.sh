@@ -398,7 +398,8 @@ checks = {
     "start_is_guarded": bool(start) and start[0].startswith('if [ -z "$CODEX_RUNTIME_ERROR" ]; then\n'),
     "max_time_passed": bool(start) and '--max-time "$MAX_TIME"' in start[0],
     "labels_passed": bool(start) and f"--usage-task {sys.argv[4]} --usage-call-id {sys.argv[4]}-<timestamp> " in start[0],
-    "legacy_labels": "沒有列出 \x60--usage-task\x60" in step,
+    "legacy_labels_first": 0 < step.find("沒有列出 \x60--usage-task\x60") < step.find("--detach \\"),
+    "timestamp_defined": "\x60date -u +%Y%m%dT%H%M%SZ\x60" in step[:step.find("--detach \\")] and "ISO8601-timestamp" not in text,
     "no_sync_call": not re.search(r'^\s*"\$CODEX_CALL" \\$', step, flags=re.M),
     "states": all("| \x60" + t in step for t in ("RUNNING", "DONE <path>", "FAILED <reason>", "TIMEOUT")),
     "abort_documented": '--abort "<run_id>"' in step,
@@ -412,6 +413,7 @@ if start:
     body = re.sub(r'--instructions "<[^"]*>"', '--instructions "fixture instructions"', body)
     body = re.sub(r"--prompt-file <[^>]*>", '--prompt-file "$PROMPT_FILE"', body)
     body = body.replace("-<timestamp> ", "-20010203T040506Z ")
+    checks["project_passed"] = '--usage-project "$CODEX_PROJECT"' in body
     checks["placeholders_filled"] = "<" not in body
     open(sys.argv[2], "w", encoding="utf-8").write(body)
 if poll:
@@ -458,6 +460,12 @@ STUB
   assert_contains "$(cat "$fx/requests")" "--max-time 900" "$producer_skill hands the profile's max_time to the worker, above the 600 s Bash ceiling"
   # spectra-scenario: usage / A producer labels its request / A review
   assert_contains "$(cat "$fx/requests")" "--usage-task ${producer_skill#codex-} --usage-call-id ${producer_skill#codex-}-20010203T040506Z " "$producer_skill names its work and its result file in the usage record"
+  # the folder name as codex-call accepts it: no space, no character outside ASCII, no leading dot or dash
+  odd="$fx/-a b 資料.x"; mkdir -p "$odd"; rm -f "$fx/requests"
+  ( cd "$odd" && CODEX_RUNTIME_ERROR="" CODEX_CALL="$fx/codex-call" MODEL=m EFFORT=e MAX_TIME=900 OUT="$fx/out.md" PROMPT_FILE="$fx/prompt.txt" bash "$fx/start.sh" >/dev/null 2>&1 )
+  label=$(sed -n 's/.*--usage-project \([^ ]*\) .*/\1/p' "$fx/requests")
+  if printf '%s' "$label" | LC_ALL=C grep -Eq '^_a_b_+\.x$'; then pass "$producer_skill names the project in characters that codex-call accepts"; else fail "$producer_skill names the project in characters that codex-call accepts (got '$label')"; fi
+  rm -f "$fx/requests"; run_start >/dev/null
   assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill first poll: still running"
   assert_eq "RUNNING poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill second poll: still running"
   assert_eq "DONE $fx/out.md poll_status=0" "$(run_poll | tr '\n' ' ' | sed 's/ $//')" "$producer_skill third poll: done, with the output path"

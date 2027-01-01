@@ -11,10 +11,18 @@ import Foundation
 typealias Object = [String: Any]
 
 func stop(_ why: String) -> Never {
-    FileHandle.standardError.write(Data("usage: \(why)\n".utf8))
+    say(why)
     exit(2)
 }
-func say(_ text: String) { FileHandle.standardError.write(Data("usage: \(text)\n".utf8)) }
+func say(_ text: String) { FileHandle.standardError.write(Data("usage: \(flat(text))\n".utf8)) }
+/// Names and labels from files reach a terminal: without what could move its cursor or reorder the text.
+func flat(_ s: String, keep: String = "") -> String {
+    let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+    return each(s) { hidden.contains($0.properties.generalCategory) && !has(keep, $0) ? " " : String($0) }
+}
+// By Unicode scalar: to Swift "\r\n", or a bar with an accent, is one Character, and equal to neither of its parts.
+func has(_ set: String, _ c: Unicode.Scalar?) -> Bool { c.map(set.unicodeScalars.contains) == true }
+func each(_ s: String, _ change: (Unicode.Scalar) -> String) -> String { s.unicodeScalars.map(change).joined() }
 
 func object(_ x: Any?) -> Object { x as? Object ?? [:] }
 func text(_ x: Any?) -> String? { (x as? String).flatMap { $0.isEmpty ? nil : $0 } }
@@ -40,11 +48,11 @@ let calendarDay = formatter("yyyy-MM-dd", TimeZone(identifier: "UTC")!)   // whe
 
 // MARK: - Arguments
 
-let filters = ["project", "task", "issue", "round", "seat", "call-id", "model", "requested-model", "effort", "speed", "status", "account", "limit", "thread"]
-let groupings = ["day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "status", "account", "coverage"]
+let filters = ["project", "task", "issue", "round", "seat", "call-id", "model", "requested-model", "effort", "speed", "requested-speed", "status", "account", "limit", "thread"]
+let groupings = ["day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "requested_speed", "status", "account", "coverage"]
 let help = """
 usage.swift [--view requests|limits|threads] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
-            [--project|--task|--issue|--round|--seat|--call-id|--model|--requested-model|--effort|--speed|--status|--account|--limit|--thread VALUE]
+            [--project|--task|--issue|--round|--seat|--call-id|--model|--requested-model|--effort|--speed|--requested-speed|--status|--account|--limit|--thread VALUE]
             [--group FIELD,…] [--sort FIELD,-FIELD,…] [--format table|csv|json] [--output FILE]
             [--journal FOLDER] [--events FILE]…
 Groups: \(groupings.joined(separator: ", ")). Days and times are those of this computer.
@@ -76,6 +84,7 @@ func day(_ name: String) -> String? {
 }
 let since = day("since"), until = day("until")
 let groupBy = (options["group"] ?? "").split(separator: ",").map(String.init).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+for list in ["group", "sort"] where options[list]?.allSatisfy({ $0 == "," }) == true { stop("--\(list) needs a field") }
 if let bad = groupBy.first(where: { !groupings.contains($0) }) { stop("cannot group by \(bad); see --help") }
 if !groupBy.isEmpty && view != "requests" { stop("--group belongs to --view requests") }
 
@@ -87,15 +96,16 @@ struct Counter { let at: Date; let source, thread: String; let total, last: Int?
 
 var attempts = [String: [String: Phase]](), limits = [Limit](), counters = [Counter](), unread = [String]()
 
+func limitName(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "-", with: "_") }
 func addLimits(_ bucket: Object, source: String, at: Date, account: String?, name: String? = nil) {
-    let limit = (text(bucket["limit_id"]) ?? text(bucket["limitId"]) ?? name)?.lowercased().replacingOccurrences(of: "-", with: "_")
+    let limit = (text(bucket["limit_id"]) ?? text(bucket["limitId"]) ?? name).map(limitName)
     for slot in ["primary", "secondary"] {
         let w = object(bucket[slot])
         guard !w.isEmpty else { continue }
         limits.append(Limit(at: at, source: source, account: account, limit: limit, slot: slot,
                             minutes: count(w["window_minutes"] ?? w["windowDurationMins"]),
-                            used: number(w["used_percent"] ?? w["usedPercent"]),
-                            reset: count(w["resets_at"] ?? w["resetsAt"])))
+                            used: number(w["used_percent"] ?? w["usedPercent"]).flatMap { $0 <= 1e6 ? $0 : nil },   // over 100 happens; this is no percentage
+                            reset: count(w["resets_at"] ?? w["resetsAt"]).flatMap { $0 < 253_402_300_800 ? $0 : nil }))   // before the year 10000
     }
 }
 
@@ -122,7 +132,8 @@ func readJournal(_ folder: String, given: Bool) {
     let months = all.sorted().filter { $0.range(of: "^[0-9]{4}-[0-9]{2}$", options: .regularExpression) != nil }
     if months.isEmpty && given { say("no month folder (YYYY-MM) in \(folder)") }
     for month in months {
-        guard let names = try? files.contentsOfDirectory(atPath: folder + "/" + month) else { unread.append("all of \(month)"); continue }
+        guard (try? files.attributesOfItem(atPath: folder + "/" + month))?[.type] as? FileAttributeType == .typeDirectory,   // codex-call refuses a link here too
+              let names = try? files.contentsOfDirectory(atPath: folder + "/" + month) else { unread.append("all of \(month)"); continue }
         for name in names.sorted() where name.hasSuffix(".json") && !name.hasPrefix(".") {
             let path = folder + "/" + month + "/" + name
             guard (try? files.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeRegular,   // the link itself, not its target
@@ -139,10 +150,11 @@ func readEvents(_ path: String) {
     let known: Set = ["thread/tokenUsage/updated", "account/rateLimits/read", "account/rateLimits/updated"]
     var nameless = false
     var session: String? = nil   // a forked session repeats the session_meta of its parent after its own
-    for (n, line) in data.split(separator: 10, omittingEmptySubsequences: false).enumerated() where !line.isEmpty {
+    for (n, line) in data.split(separator: 10, omittingEmptySubsequences: false).enumerated() where line.contains(where: { $0 > 32 }) {
         guard let row = (try? JSONSerialization.jsonObject(with: Data(line))) as? Object else { unread.append("\(file):\(n + 1)"); continue }
         let payload = object(row["payload"]), type = text(payload["type"]), method = text(row["method"])
         if text(row["type"]) == "session_meta" { session = session ?? text(payload["id"]); continue }
+        if method == nil && object(row["result"])["rateLimits"] != nil { unread.append("\(file):\(n + 1)"); continue }   // an answer without its question: no time, no account
         guard method.map(known.contains) ?? (type == "token_count") else { continue }
         guard let at = moment(row["at"] ?? row["timestamp"]) else { unread.append("\(file):\(n + 1)"); continue }
         let account = text(row["account"])
@@ -209,6 +221,7 @@ func requests() -> [(row: Object, request: Request)] {
         let all = copies.map { counts(object($0.value("terminal", "usage"))) }
         let conflict = countFields.contains { f in Set(all.compactMap { $0[f] }).count > 1 }
         if conflict { c = [:] } else { for other in all { c.merge(other) { mine, _ in mine } } }
+        let wanted = speed(from("start", "requested_tier"))
         let status = text(r.value("end", "status")) ?? text(r.value("terminal", "status")) ?? "open"
         let input = c["input_tokens"], cached = c["cached_input_tokens"]
         let fresh = input.flatMap { i in cached.flatMap { $0 <= i ? i - $0 : nil } }
@@ -217,25 +230,27 @@ func requests() -> [(row: Object, request: Request)] {
         let effective = text(r.value("terminal", "effective_tier")), asked = from("start", "requested_tier")
         let model = text(r.value("terminal", "model")) ?? from("start", "requested_model")
         var row: Object = ["at": r.start ?? r.first, "day": localDay.string(from: r.start ?? r.first), "attempt_id": r.id, "copies": copies.count, "status": status,
-                           "coverage": conflict ? "conflict" : whole ? "complete" : c.isEmpty ? "unknown" : "partial"]
+                           "coverage": conflict ? "conflict" : whole ? "complete" : c.isEmpty && unknown.isEmpty ? "unknown" : "partial"]
         for key in ["project", "task", "issue", "round", "seat", "call_id", "requested_model", "effort", "account", "runtime"] { row[key] = from("start", key) }
         row["model"] = model
-        row["speed"] = speed(effective ?? asked)
+        row["speed"] = speed(effective) ?? wanted; row["requested_speed"] = wanted
         row["speed_source"] = effective != nil ? "effective" : asked != nil ? "requested" : nil
         row["start"] = r.start; row["end"] = r.end
-        row["elapsed_ms"] = count(r.value("end", "elapsed_ms")) ?? r.start.flatMap { s in r.end.map { Int(($0.timeIntervalSince(s) * 1000).rounded()) } }
+        row["elapsed_ms"] = count(r.value("end", "elapsed_ms")) ?? r.start.flatMap { s in r.end.flatMap { $0 < s ? nil : Int(($0.timeIntervalSince(s) * 1000).rounded()) } }   // a clock can be set back
         for f in countFields { row[f] = c[f] }
         row["net_new_input_tokens"] = fresh
         row["http_status"] = count(r.value("end", "http_status"))
+        for key in ["backend", "credential"] { row[key] = text(r.value("start", key)) }
+        row["request_id"] = text(r.value("terminal", "request_id")) ?? text(r.value("end", "request_id"))
         row["response_id"] = text(r.value("terminal", "response_id")) ?? text(r.value("end", "response_id"))
         if !unknown.isEmpty { row["unrecognized"] = unknown }
         if let refused = r.value("start", "rejected") as? [Any], !refused.isEmpty { row["rejected"] = refused.map { "\($0)" }.joined(separator: ",") }
         return (row, r)
     }.sorted { a, b in (a.row["at"] as! Date, a.request.id) < (b.row["at"] as! Date, b.request.id) }
 }
-let requestColumns = ["start", "end", "day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "speed_source",
+let requestColumns = ["start", "end", "day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "speed_source", "requested_speed",
                       "status", "coverage", "elapsed_ms", "input_tokens", "cached_input_tokens", "net_new_input_tokens", "cache_write_tokens", "output_tokens",
-                      "reasoning_output_tokens", "total_tokens", "unrecognized", "rejected", "copies", "http_status", "account", "runtime", "attempt_id", "response_id"]
+                      "reasoning_output_tokens", "total_tokens", "unrecognized", "rejected", "copies", "http_status", "account", "backend", "credential", "runtime", "attempt_id", "request_id", "response_id"]
 
 func grouped(_ rows: [Object]) -> [Object] {
     var order = [String](), members = [String: [Object]]()
@@ -308,14 +323,18 @@ func limitRows() -> [Object] {
             last[key] = x
             if old == nil { state = "first" }
             else if old!.reset != x.reset { state = "new window" }
-            else if x.used! < old!.used! { state = "fell" }
+            else if x.used! < old!.used! {
+                // Lower in the same window: a late answer, or a refill. The highest reading stays the base, so that the
+                // way back up is not taken for use.
+                state = "fell"; last[key] = old
+            }
             else {
                 state = "observed"
                 row["change"] = ((x.used! - old!.used!) * 1e6).rounded() / 1e6
                 row["since"] = old!.at
                 // requests that ran between the two readings, and those that may have: their end is not known
-                row["requests_in_interval"] = before(starts[x.account!], x.at) - before(ends[x.account!], old!.at, orAt: true)
-                row["open_requests"] = before(open[x.account!], x.at) - before(over[x.account!], old!.at, orAt: true)
+                row["requests_in_interval"] = max(0, before(starts[x.account!], x.at) - before(ends[x.account!], old!.at, orAt: true))
+                row["open_requests"] = max(0, before(open[x.account!], x.at) - before(over[x.account!], old!.at, orAt: true))
             }
         }
         row["state"] = state
@@ -350,7 +369,8 @@ if !unread.isEmpty { say("not read, and left out: \(unread.prefix(20).joined(sep
 var rows = view == "requests" ? requests().map { $0.row } : view == "limits" ? limitRows() : threadRows()
 var columns = view == "requests" ? requestColumns : view == "limits" ? limitColumns : threadColumns
 for name in filters {
-    guard let wanted = options[name] else { continue }
+    guard var wanted = options[name] else { continue }
+    if name == "limit" { wanted = limitName(wanted) } else if name.hasSuffix("speed") { wanted = speed(wanted)! }   // as they are shown
     let field = name.replacingOccurrences(of: "-", with: "_")
     guard columns.contains(field) else { stop("--\(name) does not belong to --view \(view)") }
     rows = rows.filter { text($0[field]) == wanted }
@@ -393,9 +413,6 @@ func plain(_ x: Any?) -> String {
     if let o = x as? Object { return String(decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data(), as: UTF8.self) }
     return "\(x)".hasSuffix(".0") ? String("\(x)".dropLast(2)) : "\(x)"
 }
-// By Unicode scalar: to Swift "\r\n", or a bar with an accent, is one Character, and equal to neither of its parts.
-func has(_ set: String, _ c: Unicode.Scalar?) -> Bool { c.map(set.unicodeScalars.contains) == true }
-func each(_ s: String, _ change: (Unicode.Scalar) -> String) -> String { s.unicodeScalars.map(change).joined() }
 var out = ""
 switch format {
 case "json":
@@ -406,17 +423,24 @@ case "csv":
     func guarded(_ x: Any?) -> String {
         let s = plain(x)
         guard x is String || x is Object else { return s }
-        return "\"" + (has("=+-@\t\r\n", s.unicodeScalars.first) ? "'" : "") + each(s) { $0 == "\"" ? "\"\"" : String($0) } + "\""
+        return "\"" + (has("=+-@＝＋－＠\t\r\n", s.unicodeScalars.first) ? "'" : "") + each(flat(s, keep: "\t\r\n")) { $0 == "\"" ? "\"\"" : String($0) } + "\""
     }
     out = ([columns] + rows.map { row in columns.map { guarded(row[$0]) } }).map { $0.joined(separator: ",") + "\r\n" }.joined()
 default:
-    // Columns without any value stay out; the identifiers are for the other two formats.
-    let long: Set = ["attempt_id", "response_id", "account", "runtime", "http_status", "speed_source"]
-    let repeated = rows.contains { ($0["copies"] as? Int ?? 1) > 1 }   // then the table says so: fewer rows than attempts
-    let shown = columns.filter { c in !long.contains(c) && (c != "copies" || repeated) && (c != "attempts" || rows.contains { $0["attempts"] as? Int != $0["requests"] as? Int }) && !(c == "day" && groupBy.isEmpty) && rows.contains { $0[c] != nil } }
+    // Columns without any value stay out; the identifiers are for the other two formats. A few columns are shown only
+    // when the table would be misread without them.
+    let long: Set = ["attempt_id", "request_id", "response_id", "backend", "credential", "runtime", "http_status"]
+    let needed: [String: () -> Bool] = [
+        "day": { !groupBy.isEmpty },
+        "account": { groupBy.contains("account") || Set(rows.map { text($0["account"]) }).count > 1 },
+        "copies": { rows.contains { ($0["copies"] as? Int ?? 1) > 1 } },   // fewer rows than attempts
+        "attempts": { rows.contains { $0["attempts"] as? Int != $0["requests"] as? Int } },
+        "speed_source": { rows.contains { text($0["speed_source"]) == "requested" } },   // asked for, never confirmed
+        "requested_speed": { groupBy.contains("requested_speed") || rows.contains { r in text(r["requested_speed"]).map { $0 != "none" && $0 != text(r["speed"]) } == true } },
+    ]
+    let shown = columns.filter { c in !long.contains(c) && needed[c]?() != false && rows.contains { $0[c] != nil } }
     func cell(_ s: String) -> String {
-        let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
-        return each(s) { c in hidden.contains(c.properties.generalCategory) ? " " : has("\\|_*`<>[]&@", c) ? "\\\(c)" : String(c) }
+        each(flat(s)) { has("\\|_*`<>[]&@", $0) ? "\\\($0)" : String($0) }
             .replacingOccurrences(of: "://", with: "\\://", options: .literal)
     }
     if rows.isEmpty { out = "No records match.\n" } else {

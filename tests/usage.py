@@ -65,7 +65,7 @@ class Report(unittest.TestCase):
 
     def limit(self, when, used, kind="header", limit="codex", minutes=300, reset=9000, account="acc", name=None):
         row = {"rate_limits": {"limit_id": limit, "primary": {"used_percent": used, "window_minutes": minutes,
-                                                              "resets_at": epoch(reset)}}}
+                                                              "resets_at": reset if reset > 10 ** 12 else epoch(reset)}}}
         if limit is None:
             del row["rate_limits"]["limit_id"]
         self.write(name or f"q{when}", kind, when, name=f"{kind}-{when}", poll_id=f"p{when}-{name}", account=account, **row)
@@ -139,6 +139,11 @@ class Requests(Report):
         self.assertEqual({r["coverage"] for r in rows.values()}, {"partial"})
         self.assertIsNone(rows["huge"]["total_tokens"])
 
+    def test_clock_set_back(self):
+        self.write("a", "start", 10, account="acc")
+        self.write("a", "terminal", 5, status="completed", usage=USAGE)
+        self.assertIsNone(self.rows()[0]["elapsed_ms"])
+
     def test_rejected_label_is_shown(self):
         self.request("a", rejected=["requested_model"])
         self.assertEqual(self.rows()[0]["rejected"], "requested_model")
@@ -148,6 +153,8 @@ class Requests(Report):
         self.request("a", usage={**USAGE, "unrecognized": {"audio_tokens": 3}})
         (r,) = self.rows()
         self.assertEqual((r["coverage"], r["total_tokens"], r["unrecognized"]), ("partial", 100, {"audio_tokens": 3}))
+        self.request("b", start=9, usage={"unrecognized": {"new_total": 3}})          # every field was renamed
+        self.assertEqual(self.rows()[1]["coverage"], "partial")
 
     # spectra-scenario: usage / Every attempt counts once / Two retries and a replayed response
     def test_retry_and_replay(self):
@@ -189,6 +196,22 @@ class Requests(Report):
         self.assertEqual(len(self.rows("--speed", "fast")), 2)
         self.request("d", requested_tier="Fast", status="timeout", terminal=False)
         self.assertEqual(len(self.rows("--speed", "fast")), 3)
+        self.assertEqual(len(self.rows("--speed", "priority")), 3)
+
+    # spectra-scenario: usage / The speed of a request is told in one word / A speed that was not given
+    def test_requested_speed_is_kept(self):
+        self.request("a", requested_tier="fast")
+        self.write("a", "terminal", 2, status="completed", response_id="r", usage=USAGE, effective_tier="priority")
+        table = self.run_bin()
+        self.assertNotIn("speed\\_source", table)
+        self.assertNotIn("requested\\_speed", table)
+        self.request("b", start=5, requested_tier="ultrafast")
+        self.write("b", "terminal", 7, status="completed", response_id="r2", usage=USAGE, effective_tier="default")
+        (r,) = self.rows("--requested-speed", "ultrafast")
+        self.assertEqual((r["speed"], r["speed_source"], r["requested_speed"]), ("default", "effective", "ultrafast"))
+        self.assertIn("requested\\_speed", self.run_bin())
+        self.request("c", start=9, requested_tier="fast", status="timeout", terminal=False)
+        self.assertIn("speed\\_source", self.run_bin())
 
     # spectra-scenario: usage / Requests can be selected, grouped and sorted / Six seats of one task
     def test_filters_groups_sort(self):
@@ -201,7 +224,7 @@ class Requests(Report):
         self.assertEqual(self.rows("--task", "nothing"), [])
         for bad in (["--group", "secret"], ["--sort", "secret"], ["--status"], ["--since", "yesterday"], ["--nope"], ["--view", "x"],
                     ["--since", "2001/02/03"], ["--since", "2001-2-3  "], ["--since", "2001-02-30"], ["--task", "a", "--task", "b"],
-                    ["--limit", "codex"], ["--view", "limits", "--task", "a"], ["--view", "limits", "--group", "day"]):
+                    ["--limit", "codex"], ["--view", "limits", "--task", "a"], ["--view", "limits", "--group", "day"], ["--group", ""], ["--group", ","], ["--sort", ","]):
             self.run_bin(*bad, ok=False)
             self.assertTrue(self.err.startswith("usage: "), self.err)
 
@@ -251,6 +274,10 @@ class Requests(Report):
         self.assertIn("2001-03", self.err)
         self.assertNotIn("old", self.err)
         march.rmdir()
+        march.symlink_to(self.journal / MONTH)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("2001-03", self.err)
+        march.unlink()
         self.journal.chmod(0o000)
         self.run_bin(ok=False)
         self.journal.chmod(0o700)
@@ -309,6 +336,12 @@ class Requests(Report):
         out = self.run_bin()
         self.assertIn("p\\|\u0301q", out)
         self.assertIn("a b c", out)
+        self.request("d", start=29, task="＝1", seat="\x1b[2Jz")
+        raw = self.run_bin("--format", "csv")
+        self.assertIn("\"'＝1\"", raw)
+        self.assertNotIn("\x1b", raw)
+        self.run_bin("--\x1b[2J", ok=False)
+        self.assertNotIn("\x1b", self.err)
         self.assertNotIn("https://", out)
 
 
@@ -327,6 +360,19 @@ class Limits(Report):
         for when, used in ((0, 40), (10, 30), (20, 31)):
             self.limit(when, used, reset=15 if when == 20 else 9000)
         self.assertEqual(self.states(), [("first", None), ("fell", None), ("past its reset", None)])
+
+    # spectra-scenario: usage / A limit changes only between two comparable readings / A reading that falls and comes back
+    def test_way_back_up_is_not_use(self):
+        for when, used in ((0, 48), (10, 30), (20, 48), (30, 50)):
+            self.limit(when, used)
+        self.assertEqual(self.states(), [("first", None), ("fell", None), ("observed", 0), ("observed", 2)])
+
+    def test_impossible_numbers(self):
+        self.limit(0, 1)
+        self.limit(1, 1e303)
+        self.limit(2, 5, reset=9 * 10 ** 15)
+        rows = self.rows("--view", "limits")
+        self.assertEqual([(r["used_percent"], r["resets_at"] is None) for r in rows], [(1, False), (None, False), (5, True)])
 
     # spectra-scenario: usage / A limit changes only between two comparable readings / Two answers at one moment
     def test_conflict(self):
@@ -369,6 +415,10 @@ class Limits(Report):
         self.limit(20, 2)
         row = self.rows("--view", "limits")[1]
         self.assertEqual((row["requests_in_interval"], row["open_requests"]), (2, 0))
+        self.write("point", "start", 20, account="acc")
+        self.write("point", "end", 20, status="completed", elapsed_ms=0)
+        self.limit(20, 2, name="same")
+        self.assertGreaterEqual(min(r["requests_in_interval"] or 0 for r in self.rows("--view", "limits")), 0)
 
     def test_series_are_separate(self):
         self.limit(0, 10)
@@ -379,6 +429,15 @@ class Limits(Report):
         self.limit(5, 12)
         self.assertEqual(self.states(), [("first", None)] * 4 + [("unnamed", None), ("observed", 2)])
         self.assertEqual(len(self.rows("--view", "limits", "--limit", "other")), 1)
+        self.limit(6, 1, limit="codex-x")
+        self.assertEqual(len(self.rows("--view", "limits", "--limit", "codex-x")), 1)
+        self.assertIn("| account |", self.run_bin("--view", "limits"))
+        self.assertNotIn("account", self.run_bin("--view", "limits", "--account", "b"))
+
+    def test_grouped_accounts_are_named(self):
+        self.request("a", account="acct-1")
+        self.assertIn("| acct-1 |", self.run_bin("--group", "account"))
+        self.assertNotIn("acct-1", self.run_bin())
 
     # spectra-scenario: usage / A change of a limit is never given to one request / Two requests in one interval
     def test_overlap(self):
@@ -454,12 +513,15 @@ class Events(Report):
 
     def test_bad_line(self):
         path = Path(self.tmp.name) / "events.jsonl"
-        path.write_text(json.dumps(self.note(1, 1, 1)) + "\n{cut\n")
+        path.write_text(json.dumps(self.note(1, 1, 1)) + "\r\n{cut\n\r\n")
         self.assertEqual(len(self.rows("--view", "threads", "--events", str(path))), 1)
         self.assertIn("events.jsonl:2", self.err)
+        self.assertNotIn("events.jsonl:3", self.err)
         self.run_bin("--events", str(path) + ".no", ok=False)
         self.run_bin(*self.events({"method": "other/thing"}))
         self.assertNotIn("not read", self.err)
+        self.run_bin(*self.events({"id": 1, "result": {"rateLimits": {"limitId": "codex"}}}))   # the answer as the server prints it
+        self.assertIn("not read", self.err)
 
 
 def event(**fields):
@@ -478,7 +540,16 @@ class Backend(http.server.BaseHTTPRequestHandler):
                            ("x-codex-primary-window-minutes", "300"), ("x-codex-primary-reset-at", getattr(self.server, "reset", reset))):
             self.send_header(key, value)
         self.end_headers()
-        usage = {"renamed": {"input_tokens": 5, "new_count": 7}}.get(mode, USAGE)
+        usage = {"renamed": {"input_tokens": 5, "new_count": 7}, "cut": {"input_tokens": 5}}.get(mode, USAGE)
+        if mode == "broken":      # the connection ends in the middle
+            self.wfile.write(event(type="response.created", response={"id": "resp_broken"}) + event(type="response.output_text.delta", delta="he"))
+            return
+        if mode == "cut":
+            self.wfile.write(event(type="response.output_text.delta", delta="he")
+                             + event(type="response.incomplete", response={"id": "resp_cut", "status": "incomplete", "usage": usage}))
+            return
+        if mode.startswith("wait"):
+            time.sleep(0.5)
         self.wfile.write(b'{"error":"x"}' if mode == "429" else event(type="response.created", response={"id": "resp_" + mode})
                          + event(type="response.output_text.delta", delta="hello")
                          + event(type="response.completed", response={"id": "resp_" + mode, "model": "m-1-real", "service_tier": "priority", "usage": usage}))
@@ -538,6 +609,36 @@ class Written(Report):
         limits = self.rows("--view", "limits")
         self.assertEqual([(r["used_percent"], r["state"]) for r in limits], [(10, "first"), (12, "observed"), (12, "observed"), (14, "observed")])
         self.assertEqual([r["change"] for r in limits], [None, 2, 0, 2])
+
+    # spectra-scenario: usage / Recording never costs the caller the reply / Six seats in two projects
+    def test_six_requests_at_once_from_two_projects(self):
+        env = {**os.environ, "TEST_HOME": self.tmp.name}
+        running = [subprocess.Popen([self.writer, "--model", "m-1", "--effort", "low", "--usage-task", "review", "--usage-seat", f"s{n}", "--usage-project",
+                                     f"p{n % 2}", "--output", f"{self.tmp.name}/o{n}.md", f"wait{n}"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                   for n in range(6)]
+        self.assertEqual([(p.communicate(), p.returncode)[1] for p in running], [0] * 6)
+        rows = self.rows()
+        self.assertEqual(sorted((r["seat"], r["coverage"], r["total_tokens"]) for r in rows), [(f"s{n}", "complete", 100) for n in range(6)])
+        self.assertEqual([(g["project"], g["requests"], g["total_tokens"]) for g in self.rows("--group", "project", "--sort", "project")], [("p0", 3, 300), ("p1", 3, 300)])
+        for path in self.journal.rglob("*"):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700 if path.is_dir() else 0o600)
+            if path.is_file():
+                text = path.read_text()
+                for private in ("wait", "hello", "PRIVATE", "x."):      # the prompt, the reply, the account, the token
+                    self.assertNotIn(private, text.replace("resp_wait", ""))
+        self.assertEqual(Path(self.tmp.name, "o0.md").read_text().strip(), "hello")
+
+    # spectra-scenario: usage / Recording never costs the caller the reply / A journal that cannot be written
+    def test_journal_that_cannot_be_written(self):
+        self.journal.write_text("a file is in the way")
+        self.assertEqual(self.call("10"), 0)
+        self.assertEqual(Path(self.tmp.name, "o.md").read_text().strip(), "hello")
+
+    def test_replies_that_do_not_finish(self):
+        self.call("broken"); self.call("cut")
+        broken, cut = self.rows()
+        self.assertEqual((broken["status"], broken["coverage"], broken["response_id"]), ("missing_terminal", "unknown", "resp_broken"))
+        self.assertEqual((cut["status"], cut["coverage"], cut["input_tokens"], cut["total_tokens"]), ("incomplete", "partial", 5, None))
 
 
 if __name__ == "__main__":

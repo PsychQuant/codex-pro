@@ -641,7 +641,8 @@ def call_codex(run: str, prompt: str, images: list[str], tag: str, argv: list[st
            "--effort", settings["effort"], "--max-time", str(settings["max_time"]),
            "--instructions", INSTRUCTIONS, "--prompt-file", prompt_file]
     if _LABELLED == [True]:   # an older one would take them for the prompt
-        cmd += ["--usage-task", "visual-xval", "--usage-round", rnd]
+        project = re.sub(r"^[.-]", "_", re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(os.getcwd())))[:100]
+        cmd += ["--usage-task", "visual-xval", "--usage-round", rnd] + (["--usage-project", project] if project else [])
     for image in images:
         cmd += ["--image", image]
     # Interrupts are held from the request record to codex-call's start, so the record, its withdrawal when the start

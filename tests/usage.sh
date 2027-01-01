@@ -6,8 +6,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib/isolate.sh" 2>/dev/null || true
 SCRIPT="$HERE/../plugins/codex-pro/skills/codex-usage/scripts/usage.swift"
-if [ "$(uname -s)" != Darwin ] || [ ! -x /usr/bin/swiftc ]; then
-  echo "SKIP: codex-usage needs /usr/bin/swift (macOS with the Command Line Tools)"
+if [ "$(uname -s)" != Darwin ]; then
+  echo "SKIP: codex-usage is for macOS; the macOS job runs this layer"
   echo "summary: 0 pass / 0 fail / 0 total"
   exit 0
 fi
@@ -21,6 +21,7 @@ cat "$work/out"
 total="$(sed -n 's/^Ran \([0-9]*\) test.*/\1/p' "$work/out")"; total="${total:-0}"
 bad="$(sed -n 's/^FAILED (\(.*\))/\1/p' "$work/out" | grep -oE '[0-9]+' | paste -sd+ - | sed 's/^$/0/' | bc)"; bad="${bad:-0}"
 [ "$rc" -eq 0 ] || [ "$bad" -gt 0 ] || bad=1
+[ "$bad" -le "$total" ] || bad="$total"   # a test with several failing parts counts once
 [ "$total" -gt 0 ] || { bad=1; total=1; }
 echo "summary: $((total - bad)) pass / $bad fail / $total total"
 [ "$bad" -eq 0 ]

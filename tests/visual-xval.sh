@@ -1631,7 +1631,7 @@ runtime_state ok
 new_run "$WORK/run_usage"
 HOME="$WORK/home" MOCK_HELP_USAGE=1 MOCK_REPLY="$WORK/codex_reply.md" MOCK_LOG="$WORK/mock_usage.log" MOCK_PROMPTS="$WORK/prompts_usage.txt" \
   PATH="$WORK/stubbin:$PATH" python3 "$SCRIPTS/xval.py" ask --run "$WORK/run_usage" --round 1 --model m --effort e --max-time 30 >/dev/null 2>&1
-assert_contains "$(cat "$WORK/mock_usage.log")" "--usage-task visual-xval --usage-round 1" "round 1 labels its request for the usage record (#72)"
+assert_contains "$(cat "$WORK/mock_usage.log")" "--usage-task visual-xval --usage-round 1 --usage-project " "round 1 labels its request for the usage record (#72)"
 
 # Blind Codex judgment: images by --image, neutral names, no Claude claims in the prompt.
 new_run "$WORK/run2"
