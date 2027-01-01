@@ -59,7 +59,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 ---
 ### Requirement: Producers label their requests
 
-`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer and `--usage-call-id` with the name of the result file without its extension. `codex-visual-xval` SHALL pass `--usage-task visual-xval` and its round as `--usage-round`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given these arguments.
+`codex-review`, `codex-adversarial-review` and `codex-rescue` SHALL pass `--usage-task` with the name of the producer, `--usage-project` with the name of the folder of the repository (or of the current folder outside one), and `--usage-call-id` with the name of the result file without its extension. The time in both names SHALL be UTC in the form `YYYYMMDDTHHMMSSZ`, because `codex-call` refuses a label with a `+` and then sends nothing. In the name of the folder, every character that `codex-call` does not accept SHALL be replaced. `--usage-issue`, `--usage-round` and `--usage-seat` SHALL be passed only when the user named them, quoted, and only when the value has characters that `codex-call` accepts. `codex-visual-xval` SHALL pass `--usage-task visual-xval`, its round as `--usage-round`, and the name of the current folder as `--usage-project`. A `codex-call` whose `--help` does not list `--usage-task` SHALL NOT be given any argument that starts with `--usage-`.
 
 #### Scenario: A producer labels its request
 
@@ -81,7 +81,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 ---
 ### Requirement: Unknown is never zero
 
-A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out: `unknown` for the total, and `left_out` for every other sum that leaves out a different number. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `partial`, `unknown` or `conflict`.
+A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out: `unknown` for the total, and `left_out` for every other sum that leaves out a different number. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `unknown` when the record has neither a count nor an unknown field, `conflict` when copies of one response contradict each other, and `partial` in every other case.
 
 #### Scenario: A missing count is unknown and never zero
 
@@ -149,7 +149,7 @@ A count that the server did not report SHALL be shown as unknown. A sum SHALL sa
 ---
 ### Requirement: A request is counted once
 
-Every attempt SHALL be a request of its own, also when it repeats an earlier one. The same response ID in more than one attempt SHALL be one request: it goes to the attempt whose terminal record is the earliest, a label that attempt lacks is taken from a copy, and counts that contradict each other become unknown.
+Every attempt SHALL be a request of its own, also when it repeats an earlier one. The same response ID in more than one attempt SHALL be one request: it goes to the attempt whose terminal record is the earliest, a label that attempt lacks is taken from a copy, and when counts of the copies contradict each other, all counts of that request become unknown.
 
 #### Scenario: Every attempt counts once
 
@@ -166,6 +166,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 
 - **WHEN** the server reports the tier `priority`
 - **THEN** the speed is `fast`, the word that the caller used, and `speed_source` says whether the server or only the caller named it
+- **AND** `requested_speed` keeps what the caller asked for; a table shows it when a request got another speed, and shows `speed_source` when a speed was never confirmed
 
 ##### Example: A fast request
 
@@ -173,10 +174,16 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 - **WHEN** the report runs with `--speed fast`
 - **THEN** it has both, one with the source `effective` and one with `requested`
 
+##### Example: A speed that was not given
+
+- **GIVEN** a request for `ultrafast` that the server answered with `default`
+- **WHEN** the report runs with `--requested-speed ultrafast`
+- **THEN** the row has the speed `default` and the requested speed `ultrafast`
+
 ---
 ### Requirement: Account limits are shown beside the requests and never divided among them
 
-`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two consecutive readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known, and SHALL NOT be attributed to one of them.
+`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. The first of the two SHALL be the latest reading before it, except after a reading that was lower: then it is the highest reading of that window, so that a way down and back up is not taken for use. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. The limits in a session file of the Codex CLI are the last ones that session knew: they SHALL be listed as `repeated` and never compared. A table with more than one account SHALL name the account of each row. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known, and SHALL NOT be attributed to one of them.
 
 #### Scenario: A limit changes only between two comparable readings
 
@@ -189,6 +196,12 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 - **WHEN** the limits are reported
 - **THEN** only the last reading has a change, of 2 points
 
+##### Example: A reading that falls and comes back
+
+- **GIVEN** the readings 48 %, 30 %, 48 % and 50 % of one window
+- **WHEN** the limits are reported
+- **THEN** the second row says that it fell, the third has a change of 0 points and the fourth of 2 points
+
 ##### Example: Two answers at one moment
 
 - **GIVEN** the readings 1 %, then 2 % and 80 % at one moment, then 81 % and 82 %
@@ -199,7 +212,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 
 - **WHEN** requests overlap the interval between two readings
 - **THEN** the row counts them, and counts apart those that may have run in it but have no known end
-- **AND** a request that ended as the interval began, or started as it ended, is not counted
+- **AND** a request that ended as the interval began, or started as it ended, is not counted, and a response that came in several attempts counts in the time of the first
 
 ##### Example: Two requests in one interval
 
@@ -239,3 +252,25 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 - **GIVEN** a request whose task holds a comma and quotation marks
 - **WHEN** the report runs with `--format csv --output r.csv`
 - **THEN** a CSV reader gets the task back unchanged, and the same command again ends with exit status 2
+
+---
+### Requirement: Recording never costs the caller the reply
+
+Every request that the vendored `codex-call` sends SHALL leave its records under `~/.codex-call-usage/`, in folders of mode 0700 and files of mode 0600: what was asked for, the limits and the usage that the server reported, and how the request ended. The records SHALL NOT hold the prompt, the reply, an error body, a credential or the account ID itself; the account is kept as a hash. Recording SHALL NOT change the standard output, the exit status or the result file of `codex-call`, and a record that cannot be written SHALL be said on standard error and SHALL NOT make it send the request again. `codex-batch` and `codex-verified` run `codex exec` and are not recorded; the skill SHALL say so.
+
+#### Scenario: Recording never costs the caller the reply
+
+- **WHEN** requests run at the same time, or the journal cannot be written
+- **THEN** every caller gets its reply, and each request that could be recorded is in the journal once
+
+##### Example: Six seats in two projects
+
+- **GIVEN** six requests that run at the same time, three labelled with each of two projects
+- **WHEN** they have ended and the report groups them by project
+- **THEN** each project has 3 requests with all their tokens, and no file of the journal holds the prompt, the reply, the token or the account ID
+
+##### Example: A journal that cannot be written
+
+- **GIVEN** a file where the folder of the journal should be
+- **WHEN** a request runs
+- **THEN** it ends with exit status 0 and its result file holds the reply

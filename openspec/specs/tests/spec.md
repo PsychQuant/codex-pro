@@ -955,7 +955,7 @@ code:
 ---
 ### Requirement: Continuous integration runs the automated layers
 
-The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.yml` for every pull request and for every push to `main`. It SHALL run `bash tests/run.sh` on a standard GitHub-hosted Linux runner. On a standard GitHub-hosted macOS runner it SHALL run what only a Mac can show: the layers `static` (its `bash -n` with the system's bash), `codex-plugin` (its checker with the system's Python), `setup`, `codex-runtime`, `batch`, `review`, `rescue`, `adversarial-review`, `status`, `result`, `config` and `verified` with the `bash` and the `python3` of the system, the layer `visual-xval` with a `python3` that is new enough for it (3.10), and `bash tests/codex-runtime.sh --smoke`; each of the three also when one before it failed. A failure on one system SHALL NOT cancel the run on the other. The workflow SHALL give its token no permission beyond reading the repository contents, SHALL use no secret, SHALL NOT use the `pull_request_target` event, and SHALL NOT run `tests/e2e.sh` or any other command that calls Codex. `tests/static.sh` SHALL compare the file, without its comments and blank lines, with the text that has these properties, so that any other change to it fails too.
+The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.yml` for every pull request and for every push to `main`. It SHALL run `bash tests/run.sh` on a standard GitHub-hosted Linux runner. On a standard GitHub-hosted macOS runner it SHALL run what only a Mac can show: the layers `static` (its `bash -n` with the system's bash), `codex-plugin` (its checker with the system's Python), `setup`, `codex-runtime`, `batch`, `review`, `rescue`, `adversarial-review`, `status`, `usage`, `result`, `config` and `verified` with the `bash` and the `python3` of the system, the layer `visual-xval` with a `python3` that is new enough for it (3.10), and `bash tests/codex-runtime.sh --smoke`; each of the three also when one before it failed. A failure on one system SHALL NOT cancel the run on the other. The workflow SHALL give its token no permission beyond reading the repository contents, SHALL use no secret, SHALL NOT use the `pull_request_target` event, and SHALL NOT run `tests/e2e.sh` or any other command that calls Codex. `tests/static.sh` SHALL compare the file, without its comments and blank lines, with the text that has these properties, so that any other change to it fails too.
 
 #### Scenario: A pull request gets both results
 
@@ -986,25 +986,3 @@ The repository SHALL have a GitHub Actions workflow at `.github/workflows/tests.
 | the job may fail without a red result | `continue-on-error` |
 | an event gets a filter on paths | `paths` |
 | the file is missing | `missing` |
-
-
-<!-- @trace
-source: idd-60-github-actions-suite
-updated: 2026-12-25
-code:
-  - .codex/skills/codex-setup/SKILL.md
-  - .github/workflows/tests.yml
-  - CHANGELOG.md
-  - CLAUDE.md
-  - plugins/codex-pro/skills/codex-setup/SKILL.md
-  - skills/codex-setup/SKILL.md
-  - tests/codex-plugin.sh
-  - tests/codex-runtime.sh
-  - tests/lib/assert.sh
-  - tests/run-dispatcher.sh
-  - tests/run.sh
-  - tests/setup.sh
-  - tests/static.sh
-  - tests/verified.sh
-  - tests/visual-xval.sh
--->
