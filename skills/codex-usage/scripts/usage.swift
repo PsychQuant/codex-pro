@@ -22,18 +22,21 @@ func number(_ x: Any?) -> Double? {
     guard let n = x as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue >= 0 else { return nil }
     return n.doubleValue
 }
-func count(_ x: Any?) -> Int? { number(x).flatMap { $0 < 9e18 && $0 == $0.rounded() ? Int($0) : nil } }
+// Above 2^53 a JSON number is no longer exact, and no real count comes near it: unknown rather than nearly right.
+func count(_ x: Any?) -> Int? { number(x).flatMap { $0 < 9_007_199_254_740_992 && $0 == $0.rounded() ? Int($0) : nil } }
+func path(_ s: String) -> String { (s as NSString).expandingTildeInPath }   // a quoted ~ reaches us as it is
 
 let withFraction: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
 let withoutFraction = ISO8601DateFormatter()
 func moment(_ x: Any?) -> Date? { text(x).flatMap { withFraction.date(from: $0) ?? withoutFraction.date(from: $0) } }
 
-func formatter(_ pattern: String) -> DateFormatter {
+func formatter(_ pattern: String, _ zone: TimeZone = .current) -> DateFormatter {
     let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .current; f.dateFormat = pattern; f.isLenient = false
+    f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = pattern; f.isLenient = false
     return f
 }
 let localTime = formatter("yyyy-MM-dd'T'HH:mm:ssxxx"), localDay = formatter("yyyy-MM-dd")
+let calendarDay = formatter("yyyy-MM-dd", TimeZone(identifier: "UTC")!)   // whether a day exists: some have no midnight in their own zone
 
 // MARK: - Arguments
 
@@ -56,7 +59,9 @@ while !words.isEmpty {
     let name = String(word.dropFirst(2))
     guard word.hasPrefix("--"), (filters + ["view", "since", "until", "group", "sort", "format", "output", "journal", "events"]).contains(name) else { stop("unknown argument \(word); see --help") }
     if value == nil { if words.isEmpty { stop("\(word) needs a value") }; value = words.removeFirst() }
-    if name == "events" { eventFiles.append(value!) } else { options[name] = value! }
+    if name == "events" { eventFiles.append(path(value!)); continue }
+    if options[name] != nil { stop("\(word) is given twice") }
+    options[name] = name == "output" || name == "journal" ? path(value!) : value!
 }
 func choice(_ name: String, _ allowed: [String]) -> String {
     let value = options[name] ?? allowed[0]
@@ -66,11 +71,11 @@ func choice(_ name: String, _ allowed: [String]) -> String {
 let view = choice("view", ["requests", "limits", "threads"]), format = choice("format", ["table", "csv", "json"])
 func day(_ name: String) -> String? {
     guard let value = options[name] else { return nil }
-    guard value.count == 10, localDay.date(from: value) != nil else { stop("--\(name) is a day, YYYY-MM-DD") }
+    guard value.range(of: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", options: .regularExpression) != nil, calendarDay.date(from: value) != nil else { stop("--\(name) is a day, YYYY-MM-DD") }
     return value
 }
 let since = day("since"), until = day("until")
-let groupBy = options["group"].map { $0.split(separator: ",").map(String.init) } ?? []
+let groupBy = (options["group"] ?? "").split(separator: ",").map(String.init).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
 if let bad = groupBy.first(where: { !groupings.contains($0) }) { stop("cannot group by \(bad); see --help") }
 if !groupBy.isEmpty && view != "requests" { stop("--group belongs to --view requests") }
 
@@ -112,8 +117,13 @@ func readJournal(_ folder: String, given: Bool) {
         if given { stop("no such folder: \(folder)") }
         return say("nothing recorded yet: codex-call creates \(folder) with its first request")
     }
-    for month in ((try? files.contentsOfDirectory(atPath: folder)) ?? []).sorted() where month.range(of: #"^\d{4}-\d{2}$"#, options: .regularExpression) != nil {
-        for name in ((try? files.contentsOfDirectory(atPath: folder + "/" + month)) ?? []).sorted() where name.hasSuffix(".json") && !name.hasPrefix(".") {
+    // A folder that cannot be listed is said, never taken for an empty one: the sums would be too low without a word.
+    guard let all = try? files.contentsOfDirectory(atPath: folder) else { stop("cannot read \(folder)") }
+    let months = all.sorted().filter { $0.range(of: "^[0-9]{4}-[0-9]{2}$", options: .regularExpression) != nil }
+    if months.isEmpty && given { say("no month folder (YYYY-MM) in \(folder)") }
+    for month in months {
+        guard let names = try? files.contentsOfDirectory(atPath: folder + "/" + month) else { unread.append("all of \(month)"); continue }
+        for name in names.sorted() where name.hasSuffix(".json") && !name.hasPrefix(".") {
             let path = folder + "/" + month + "/" + name
             guard (try? files.attributesOfItem(atPath: path))?[.type] as? FileAttributeType == .typeRegular,   // the link itself, not its target
                   let data = files.contents(atPath: path), let row = (try? JSONSerialization.jsonObject(with: data)) as? Object, takeRecord(row)
@@ -126,16 +136,19 @@ func readJournal(_ folder: String, given: Bool) {
 func readEvents(_ path: String) {
     guard let data = FileManager.default.contents(atPath: path) else { stop("cannot read \(path)") }
     let file = (path as NSString).lastPathComponent
+    let known: Set = ["thread/tokenUsage/updated", "account/rateLimits/read", "account/rateLimits/updated"]
+    var nameless = false
     var session: String? = nil   // a forked session repeats the session_meta of its parent after its own
     for (n, line) in data.split(separator: 10, omittingEmptySubsequences: false).enumerated() where !line.isEmpty {
         guard let row = (try? JSONSerialization.jsonObject(with: Data(line))) as? Object else { unread.append("\(file):\(n + 1)"); continue }
         let payload = object(row["payload"]), type = text(payload["type"]), method = text(row["method"])
         if text(row["type"]) == "session_meta" { session = session ?? text(payload["id"]); continue }
-        guard method != nil || type == "token_count" else { continue }
+        guard method.map(known.contains) ?? (type == "token_count") else { continue }
         guard let at = moment(row["at"] ?? row["timestamp"]) else { unread.append("\(file):\(n + 1)"); continue }
         let account = text(row["account"])
         if type == "token_count" {
             let info = object(payload["info"])
+            if session == nil && !info.isEmpty { nameless = true }
             if let thread = session, !info.isEmpty {
                 counters.append(Counter(at: at, source: "session file", thread: thread, total: count(object(info["total_token_usage"])["total_tokens"]),
                                         last: count(object(info["last_token_usage"])["total_tokens"])))
@@ -152,12 +165,13 @@ func readEvents(_ path: String) {
             for (name, bucket) in named { addLimits(object(bucket), source: "read", at: at, account: account, name: name) }
         }
     }
+    if nameless { unread.append("the totals of \(file) before or without a session_meta") }
 }
 
 // MARK: - Requests
 
 // The server answers "priority" for what codex-call and the Codex CLI call "fast".
-func speed(_ tier: String?) -> String? { tier == "priority" ? "fast" : tier }
+func speed(_ tier: String?) -> String? { (tier?.lowercased()).map { $0 == "priority" ? "fast" : $0 } }
 
 let countFields = ["input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"]
 func counts(_ usage: Object) -> [String: Int] {
@@ -169,7 +183,10 @@ func counts(_ usage: Object) -> [String: Int] {
 
 struct Request { var id: String; var phases: [String: Phase]; var first: Date
     var start: Date? { phases["start"]?.at }
-    var end: Date? { phases["end"]?.at ?? phases["terminal"]?.at }
+    // An end without elapsed_ms was written by --poll, --abort or --force-reap, maybe days later: it only says that
+    // the request was over by then.
+    var end: Date? { (count(value("end", "elapsed_ms")) == nil ? nil : phases["end"]?.at) ?? phases["terminal"]?.at }
+    var overBy: Date? { end ?? phases["end"]?.at }
     func value(_ phase: String, _ key: String) -> Any? { phases[phase]?.row[key] }
 }
 
@@ -187,8 +204,8 @@ func requests() -> [(row: Object, request: Request)] {
         }
         let r = copies[0]
         func from(_ phase: String, _ key: String) -> String? { copies.lazy.compactMap { text($0.value(phase, key)) }.first }
-        let usage = object(r.value("terminal", "usage")), unknown = object(usage["unrecognized"])
-        var c = counts(usage)
+        var c = counts(object(r.value("terminal", "usage"))), unknown = Object()
+        for copy in copies { unknown.merge(object(object(copy.value("terminal", "usage"))["unrecognized"])) { mine, _ in mine } }
         let all = copies.map { counts(object($0.value("terminal", "usage"))) }
         let conflict = countFields.contains { f in Set(all.compactMap { $0[f] }).count > 1 }
         if conflict { c = [:] } else { for other in all { c.merge(other) { mine, _ in mine } } }
@@ -212,12 +229,13 @@ func requests() -> [(row: Object, request: Request)] {
         row["http_status"] = count(r.value("end", "http_status"))
         row["response_id"] = text(r.value("terminal", "response_id")) ?? text(r.value("end", "response_id"))
         if !unknown.isEmpty { row["unrecognized"] = unknown }
+        if let refused = r.value("start", "rejected") as? [Any], !refused.isEmpty { row["rejected"] = refused.map { "\($0)" }.joined(separator: ",") }
         return (row, r)
     }.sorted { a, b in (a.row["at"] as! Date, a.request.id) < (b.row["at"] as! Date, b.request.id) }
 }
 let requestColumns = ["start", "end", "day", "project", "task", "issue", "round", "seat", "call_id", "model", "requested_model", "effort", "speed", "speed_source",
                       "status", "coverage", "elapsed_ms", "input_tokens", "cached_input_tokens", "net_new_input_tokens", "cache_write_tokens", "output_tokens",
-                      "reasoning_output_tokens", "total_tokens", "unrecognized", "copies", "http_status", "account", "runtime", "attempt_id", "response_id"]
+                      "reasoning_output_tokens", "total_tokens", "unrecognized", "rejected", "copies", "http_status", "account", "runtime", "attempt_id", "response_id"]
 
 func grouped(_ rows: [Object]) -> [Object] {
     var order = [String](), members = [String: [Object]]()
@@ -233,30 +251,36 @@ func grouped(_ rows: [Object]) -> [Object] {
         out["requests"] = rows.count
         out["unknown"] = rows.filter { $0["total_tokens"] == nil }.count
         out["complete"] = rows.filter { text($0["coverage"]) == "complete" }.count
-        // a sum of what is known; `unknown` says how many requests it leaves out
+        out["attempts"] = rows.reduce(0) { $0 + ($1["copies"] as? Int ?? 1) }
+        // A sum of what is known. `unknown` says how many requests the total leaves out, `left_out` where another sum
+        // leaves out a different number.
+        var leftOut = Object()
         for field in countFields + ["net_new_input_tokens", "elapsed_ms"] {
             let known = rows.compactMap { $0[field] as? Int }
-            if !known.isEmpty { out[field] = known.reduce(0, +) }
+            guard !known.isEmpty, let sum = known.reduce(Optional(0), { s, n in s.flatMap { let (x, over) = $0.addingReportingOverflow(n); return over ? nil : x } }) else { continue }
+            out[field] = sum
+            if rows.count - known.count != out["unknown"] as! Int { leftOut[field] = rows.count - known.count }
         }
+        if !leftOut.isEmpty { out["left_out"] = leftOut }
         out["start"] = rows.compactMap { $0["start"] as? Date }.min(); out["end"] = rows.compactMap { $0["end"] as? Date }.max()
         return out
     }
 }
-let groupColumns = ["requests", "complete", "unknown", "input_tokens", "cached_input_tokens", "net_new_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens", "elapsed_ms", "start", "end"]
+let groupColumns = ["requests", "attempts", "complete", "unknown", "input_tokens", "cached_input_tokens", "net_new_input_tokens", "cache_write_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens", "elapsed_ms", "left_out", "start", "end"]
 
 // MARK: - Limits of the account
 
 func limitRows() -> [Object] {
     // For each account: when its requests started and ended, each in order. What lies between two readings is then
     // a difference of two counts, whatever the number of requests.
-    var starts = [String: [Date]](), ends = [String: [Date]](), open = [String: [Date]]()
-    for phases in attempts.values {
-        guard let start = phases["start"], let account = text(start.row["account"]) else { continue }
-        if let end = phases["end"] ?? phases["terminal"] { starts[account, default: []].append(start.at); ends[account, default: []].append(end.at) }
-        else { open[account, default: []].append(start.at) }
+    var starts = [String: [Date]](), ends = [String: [Date]](), open = [String: [Date]](), over = [String: [Date]]()
+    for (row, request) in requests() {
+        guard let start = request.start, let account = text(row["account"]) else { continue }
+        if let end = request.end { starts[account, default: []].append(start); ends[account, default: []].append(max(start, end)) }   // a clock can be set back
+        else { open[account, default: []].append(start); if let by = request.overBy { over[account, default: []].append(max(start, by)) } }
     }
     for key in starts.keys { starts[key]!.sort(); ends[key]!.sort() }
-    for key in open.keys { open[key]!.sort() }
+    for key in open.keys { open[key]!.sort(); over[key]?.sort() }
     func before(_ list: [Date]?, _ t: Date, orAt: Bool = false) -> Int {
         guard let list else { return 0 }
         var low = 0, high = list.count
@@ -289,9 +313,9 @@ func limitRows() -> [Object] {
                 state = "observed"
                 row["change"] = ((x.used! - old!.used!) * 1e6).rounded() / 1e6
                 row["since"] = old!.at
-                // finished requests that ran between the two readings, and those without a known end
+                // requests that ran between the two readings, and those that may have: their end is not known
                 row["requests_in_interval"] = before(starts[x.account!], x.at) - before(ends[x.account!], old!.at, orAt: true)
-                row["open_requests"] = before(open[x.account!], x.at)
+                row["open_requests"] = before(open[x.account!], x.at) - before(over[x.account!], old!.at, orAt: true)
             }
         }
         row["state"] = state
@@ -348,7 +372,7 @@ func less(_ a: Any, _ b: Any) -> Bool? {   // nil: equal
 }
 if let sort = options["sort"] {
     let terms = sort.split(separator: ",").map { (field: String($0.hasPrefix("-") ? $0.dropFirst() : $0), down: $0.hasPrefix("-")) }
-    if let bad = terms.first(where: { !columns.contains($0.field) || $0.field == "unrecognized" }) { stop("cannot sort by \(bad.field)") }
+    if let bad = terms.first(where: { !columns.contains($0.field) || ["unrecognized", "left_out"].contains($0.field) }) { stop("cannot sort by \(bad.field)") }
     rows = rows.enumerated().sorted { a, b in
         for (field, down) in terms {
             switch (a.element[field], b.element[field]) {
@@ -375,16 +399,19 @@ case "json":
     let whole: [Object] = rows.map { row in Dictionary(uniqueKeysWithValues: columns.map { ($0, printed(row[$0]) ?? NSNull()) }) }
     out = String(decoding: try! JSONSerialization.data(withJSONObject: whole, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self) + "\n"
 case "csv":
+    // Text that a spreadsheet would run as a formula gets an apostrophe in front.
+    func guarded(_ x: Any?) -> String { let s = plain(x); return x is String && s.first.map { "=+-@\t\r".contains($0) } == true ? "'" + s : s }
     func cell(_ s: String) -> String { s.contains(where: { ",\"\n\r".contains($0) }) ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s }
-    out = ([columns] + rows.map { row in columns.map { plain(row[$0]) } }).map { $0.map(cell).joined(separator: ",") + "\r\n" }.joined()
+    out = ([columns] + rows.map { row in columns.map { guarded(row[$0]) } }).map { $0.map(cell).joined(separator: ",") + "\r\n" }.joined()
 default:
     // Columns without any value stay out; the identifiers are for the other two formats.
     let long: Set = ["attempt_id", "response_id", "account", "runtime", "http_status", "speed_source"]
     let repeated = rows.contains { ($0["copies"] as? Int ?? 1) > 1 }   // then the table says so: fewer rows than attempts
-    let shown = columns.filter { c in !long.contains(c) && (c != "copies" || repeated) && !(c == "day" && groupBy.isEmpty) && rows.contains { $0[c] != nil } }
+    let shown = columns.filter { c in !long.contains(c) && (c != "copies" || repeated) && (c != "attempts" || rows.contains { $0["attempts"] as? Int != $0["requests"] as? Int }) && !(c == "day" && groupBy.isEmpty) && rows.contains { $0[c] != nil } }
     func cell(_ s: String) -> String {
-        let flat = s.unicodeScalars.map { $0.value < 32 || $0.value == 127 || $0.value == 0x2028 || $0.value == 0x2029 ? " " : String($0) }.joined()
-        return flat.map { "\\|_*`<>[]&@".contains($0) ? "\\\($0)" : String($0) }.joined()
+        let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+        let flat = s.unicodeScalars.map { hidden.contains($0.properties.generalCategory) ? " " : String($0) }.joined()
+        return flat.map { "\\|_*`<>[]&@".contains($0) ? "\\\($0)" : String($0) }.joined().replacingOccurrences(of: "://", with: "\\://")
     }
     if rows.isEmpty { out = "No records match.\n" } else {
         out = "| " + shown.map(cell).joined(separator: " | ") + " |\n|" + String(repeating: " --- |", count: shown.count) + "\n"
@@ -395,8 +422,8 @@ if let path = options["output"] {
     let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)   // a private file, and never in the place of another
     guard fd >= 0 else { stop("cannot create \(path): \(String(cString: strerror(errno)))") }
     let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    do { try file.write(contentsOf: Data(out.utf8)); try file.close() } catch { stop("cannot write \(path)") }
+    do { try file.write(contentsOf: Data(out.utf8)); try file.close() } catch { unlink(path); stop("cannot write \(path)") }   // ours: O_EXCL made it above
     say("wrote \(rows.count) rows to \(path)")
 } else {
-    FileHandle.standardOutput.write(Data(out.utf8))
+    do { try FileHandle.standardOutput.write(contentsOf: Data(out.utf8)) } catch { stop("cannot write the report to standard output") }
 }

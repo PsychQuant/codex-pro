@@ -20,7 +20,7 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 
 - **WHEN** the user gives a field and a value, `--group`, or `--sort`
 - **THEN** only the matching requests are shown, added up over the named fields, or put in that order with unknown values last
-- **AND** a field, a view or a day that does not exist ends with exit status 2 and a message, without a report
+- **AND** a field, a view or a day that does not exist, or an argument given twice, ends with exit status 2 and a message, without a report
 
 ##### Example: Six seats of one task
 
@@ -41,18 +41,30 @@ The plugin SHALL expose a `/codex-pro:codex-usage` skill at `plugins/codex-pro/s
 
 ### Requirement: Unknown is never zero
 
-A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `partial`, `unknown` or `conflict`.
+A count that the server did not report SHALL be shown as unknown. A sum SHALL say how many requests it leaves out: `unknown` for the total, and `left_out` for every other sum that leaves out a different number. `coverage` SHALL be `complete` only for a completed request whose input, cached input, output, reasoning and total are all known and consistent and whose usage has no field that the recorder did not know; otherwise it is `partial`, `unknown` or `conflict`.
 
 #### Scenario: A missing count is unknown and never zero
 
-- **WHEN** a request failed, was cut off, reported no usage, or has no end record
-- **THEN** its missing counts are empty, and a request without an end has the status `open`
+- **WHEN** a request failed, was cut off, reported no usage, or has neither a terminal nor an end record
+- **THEN** its missing counts are empty, and a request with neither record has the status `open`
 
 ##### Example: Failed, cut off and still open requests
 
 - **GIVEN** one rate-limited, one timed-out, one incomplete request with only its input count, one without usage, and one without an end
 - **WHEN** the report groups them
 - **THEN** the row says 5 requests, 5 unknown, and no total
+
+##### Example: A request without the details
+
+- **GIVEN** a complete request, and one that reported only its input 90, output 10 and total 100
+- **WHEN** the report groups them
+- **THEN** the input is 180, the cached input is 50, `unknown` is 0, and `left_out` says 1 for the cached input
+
+##### Example: A lost worker that was found days later
+
+- **GIVEN** a request whose `end` record was written by another process three days after its start, without `elapsed_ms`
+- **WHEN** the report runs
+- **THEN** its status is `worker_lost`, and its end and its elapsed time are unknown
 
 #### Scenario: A field the recorder does not know keeps a row from being complete
 
@@ -67,14 +79,21 @@ A count that the server did not report SHALL be shown as unknown. A sum SHALL sa
 
 #### Scenario: What cannot be read is named and does not stop the report
 
-- **WHEN** a file of the journal is damaged, has another schema, or is a symbolic link
-- **THEN** standard error names the file, and the other records are reported
+- **WHEN** a file of the journal is damaged, has another schema, or is a symbolic link, or a month of it cannot be listed
+- **THEN** standard error names the file or the month, and the other records are reported
+- **AND** a journal that cannot be listed at all ends with exit status 2
 
 ##### Example: A damaged file among good ones
 
 - **GIVEN** one good request, one file that is cut off, one of schema 99, and one symbolic link
 - **WHEN** the report runs
 - **THEN** it has one row, and standard error names the three files
+
+##### Example: A month without permission
+
+- **GIVEN** one good request in February and a folder of March that cannot be listed
+- **WHEN** the report runs
+- **THEN** it has one row, and standard error names March
 
 #### Scenario: No journal is told apart from an empty result
 
@@ -115,7 +134,7 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 
 ### Requirement: Account limits are shown beside the requests and never divided among them
 
-`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two consecutive readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. A change SHALL come with the number of recorded requests that ran in that interval, and SHALL NOT be attributed to one of them.
+`--view limits` SHALL list each reading of a limit. A change SHALL be given only between two consecutive readings of the same account, limit and window length that have the same reset time, where the second is not lower and is not past that reset time. Two different answers at one moment SHALL make both, and the interval after them, incomparable. A reading without a name SHALL NOT be taken for the main limit. A change SHALL come with the number of recorded requests that ran in that interval and the number of those that may have, because their end is not known, and SHALL NOT be attributed to one of them.
 
 #### Scenario: A limit changes only between two comparable readings
 
@@ -137,7 +156,8 @@ Every attempt SHALL be a request of its own, also when it repeats an earlier one
 #### Scenario: A change of a limit is never given to one request
 
 - **WHEN** requests overlap the interval between two readings
-- **THEN** the row counts them, and counts apart those without a known end
+- **THEN** the row counts them, and counts apart those that may have run in it but have no known end
+- **AND** a request that ended as the interval began, or started as it ended, is not counted
 
 ##### Example: Two requests in one interval
 

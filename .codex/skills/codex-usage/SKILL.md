@@ -21,7 +21,7 @@ allowed-tools:
 
 ## 執行
 
-把 user 的問題換成參數，跑下面這一個指令。`SKILL_DIR` 是本 skill 所在的目錄（載入時顯示的 base directory）。參數的值用單引號包住，值裡的單引號寫成 `'\''`。
+把 user 的問題換成參數，跑下面這一個指令。`SKILL_DIR` 是本 skill 所在的目錄（載入時顯示的 base directory）。參數的值用單引號包住，值裡的單引號寫成 `'\''`；檔案路徑開頭的 `~` 腳本會自己展開。
 
 ```bash
 /usr/bin/swift "$SKILL_DIR/scripts/usage.swift" --since 2001-02-03 --group day,task,model
@@ -44,14 +44,15 @@ allowed-tools:
 
 把表格原樣當作回答，再用一兩句說重點。下面這幾點決定能不能那樣說：
 
-- **空格或 `unknown` 是不知道，不是 0。** `coverage` 是 `complete` 才代表每個欄位都有、而且加得起來；`partial` 是少了幾項，或服務端用了這個版本不認得的欄位（列在 `unrecognized`）；`conflict` 是同一個回覆有兩份互相矛盾的數字。加總時 `unknown` 欄是沒有數字、沒算進去的筆數，要一起說。
+- **空格或 `unknown` 是不知道，不是 0。** `coverage` 是 `complete` 才代表請求正常結束、每個欄位都有、而且加得起來；`partial` 是有數字但不到那個程度：少了幾項、加不起來、請求沒有正常結束，或服務端用了這個版本不認得的欄位（列在 `unrecognized`）；`conflict` 是同一個回覆有兩份互相矛盾的數字。加總時 `unknown` 欄是沒有總數、沒算進去的筆數，要一起說；出現 `left_out` 時，它列出的那幾欄漏掉的筆數和 `unknown` 不同，那幾欄不能直接跟總數相比。
+- `rejected` 是呼叫時給了、但不能存的值（例如含空白的模型名稱）：那一欄空著是因為沒存，不是沒給。
 - `cached_input_tokens` 已經包含在 `input_tokens` 裡，`reasoning_output_tokens` 已經包含在 `output_tokens` 裡，不要再加一次。`net_new_input_tokens` 是沒有命中快取的部分。
-- 表格出現 `copies` 欄時，有些回覆在兩次以上的請求裡出現（同一個 response ID），只算一次，所以列數比送出的次數少。
-- `status` 是 `open`：送出之後沒有看到結束，可能還在跑，也可能行程被中斷。
+- 表格出現 `copies` 欄時，有些回覆在兩次以上的請求裡出現（同一個 response ID），只算一次，所以列數比送出的次數少；加總時看 `attempts`。
+- `status` 是 `open`：送出之後沒有看到結束，可能還在跑，也可能行程被中斷。`worker_lost`、`aborted` 這類由另一個行程補記的結束，不知道實際何時停的，`end` 與 `elapsed_ms` 是空的。
 - `speed` 是服務端實際用的速度；`speed_source` 是 `requested` 時只知道要了什麼，不知道服務端給了什麼。
-- **`--view limits` 是整個帳戶的額度，不是某一次請求的扣款。** `change` 是相鄰兩次可比讀數之間上升的百分點；`requests_in_interval` 是同一段時間 `codex-call` 跑過的請求數，`open_requests` 是不知道何時結束的。別的裝置、別的工具也用同一個額度，所以不能說「這次請求扣了 N%」。`state` 不是 `observed` 時沒有差可算（換了窗口、數字倒退、同一時刻兩個答案等）。
+- **`--view limits` 是整個帳戶的額度，不是某一次請求的扣款。** `change` 是相鄰兩次可比讀數之間上升的百分點；`requests_in_interval` 是同一段時間 `codex-call` 跑過的請求數，`open_requests` 是可能也在跑、但不知道何時結束的。別的裝置、別的工具也用同一個額度，所以不能說「這次請求扣了 N%」。`state` 不是 `observed` 時沒有差可算（換了窗口、數字倒退、同一時刻兩個答案等）。
 
-標準錯誤有 `not read, and left out` 時，把列出的檔名轉告 user：那些紀錄讀不懂，沒有算進去。`nothing recorded yet` 表示還沒有任何紀錄，不是用量為 0。
+標準錯誤有 `not read, and left out` 時，把列出的檔名轉告 user：那些紀錄讀不到或讀不懂，沒有算進去，總數因此偏低。`nothing recorded yet` 表示還沒有任何紀錄，不是用量為 0。
 
 ## 對照官方工具的紀錄
 

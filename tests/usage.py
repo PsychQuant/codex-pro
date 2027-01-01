@@ -8,6 +8,7 @@ import csv
 import io
 import json
 import os
+import resource
 import stat
 import subprocess
 import tempfile
@@ -68,7 +69,7 @@ class Report(unittest.TestCase):
     def run_bin(self, *args, ok=True, tz="UTC", journal=True):
         where = ["--journal", str(self.journal)] if journal else []
         p = subprocess.run([BIN, *where, *args], capture_output=True, text=True,
-                           env={**os.environ, "TZ": tz, "HOME": self.tmp.name})
+                           env={**os.environ, "TZ": tz, "CFFIXED_USER_HOME": self.tmp.name})   # Foundation does not look at HOME
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         self.err = p.stderr
         return p.stdout
@@ -103,6 +104,41 @@ class Requests(Report):
         (g,) = self.rows("--group", "account")
         self.assertEqual((g["requests"], g["unknown"], g["total_tokens"]), (5, 5, None))
 
+    # spectra-scenario: usage / A missing count is unknown and never zero / A request without the details
+    def test_every_sum_says_what_it_leaves_out(self):
+        self.request("a", task="t")
+        self.request("b", task="t", usage={"input_tokens": 90, "output_tokens": 10, "total_tokens": 100})
+        (g,) = self.rows("--group", "task,task")
+        self.assertEqual((g["input_tokens"], g["cached_input_tokens"], g["unknown"]), (180, 50, 0))
+        self.assertEqual(g["left_out"], {"cached_input_tokens": 1, "net_new_input_tokens": 1, "reasoning_output_tokens": 1})
+        self.assertIn("left\\_out", self.run_bin("--group", "task"))
+        self.assertIsNone(self.rows("--group", "task", "--status", "completed", "--seat", "x") or None)
+
+    # spectra-scenario: usage / A missing count is unknown and never zero / A lost worker that was found days later
+    def test_lost_worker(self):
+        self.write("a", "start", 0, account="acc", requested_model="m")
+        self.write("a", "end", 3 * 86400, status="worker_lost")
+        (r,) = self.rows()
+        self.assertEqual((r["status"], r["end"], r["elapsed_ms"]), ("worker_lost", None, None))
+        for when, used in ((10, 1), (20, 2), (3 * 86400, 3), (3 * 86400 + 5, 4)):
+            self.limit(when, used, reset=9999999)
+        self.assertEqual([(r["requests_in_interval"], r["open_requests"]) for r in self.rows("--view", "limits")][1:], [(0, 1), (0, 1), (0, 0)])
+
+    def test_complete_needs_a_sound_total(self):
+        bad = {"sum": {**USAGE, "total_tokens": 101}, "reasoning": {**USAGE, "output_tokens_details": {"reasoning_tokens": 11}},
+               "cached": {**USAGE, "input_tokens_details": {"cached_tokens": 91}}}
+        for name, usage in bad.items():
+            self.request(name, usage=usage)
+        self.request("cut", status="incomplete")
+        self.request("huge", usage={**USAGE, "input_tokens": 2 ** 53, "total_tokens": 8 * 10 ** 18})
+        rows = {r["attempt_id"]: r for r in self.rows()}
+        self.assertEqual({r["coverage"] for r in rows.values()}, {"partial"})
+        self.assertIsNone(rows["huge"]["total_tokens"])
+
+    def test_rejected_label_is_shown(self):
+        self.request("a", rejected=["requested_model"])
+        self.assertEqual(self.rows()[0]["rejected"], "requested_model")
+
     # spectra-scenario: usage / A field the recorder does not know keeps a row from being complete / A renamed field
     def test_unrecognized(self):
         self.request("a", usage={**USAGE, "unrecognized": {"audio_tokens": 3}})
@@ -122,6 +158,15 @@ class Requests(Report):
         self.assertNotIn("copies", self.run_bin("--until", "2001-02-03", "--status", "transport_error"))
         (g,) = self.rows("--group", "task")
         self.assertEqual((g["task"], g["requests"], g["unknown"], g["total_tokens"]), ("t", 3, 1, 200))
+        self.assertEqual(g["attempts"], 4)
+        self.assertIn("| attempts |", self.run_bin("--group", "task"))
+        self.assertNotIn("attempts", self.run_bin("--group", "task", "--status", "transport_error"))
+
+    def test_replay_keeps_an_unrecognized_field(self):
+        self.request("a", start=0, end=2, rid="same", usage=None)
+        self.request("b", start=1, end=3, rid="same", usage={**USAGE, "unrecognized": {"new": 1}})
+        (r,) = self.rows()
+        self.assertEqual((r["total_tokens"], r["coverage"], r["unrecognized"]), (100, "partial", {"new": 1}))
 
     def test_replay_fills_in_labels_but_not_conflicting_counts(self):
         self.request("a", start=0, end=2, rid="same")
@@ -138,6 +183,8 @@ class Requests(Report):
         rows = {r["attempt_id"]: (r["speed"], r["speed_source"]) for r in self.rows()}
         self.assertEqual(rows, {"a": ("fast", "effective"), "b": ("fast", "requested"), "c": ("none", "requested")})
         self.assertEqual(len(self.rows("--speed", "fast")), 2)
+        self.request("d", requested_tier="Fast", status="timeout", terminal=False)
+        self.assertEqual(len(self.rows("--speed", "fast")), 3)
 
     # spectra-scenario: usage / Requests can be selected, grouped and sorted / Six seats of one task
     def test_filters_groups_sort(self):
@@ -148,9 +195,22 @@ class Requests(Report):
         (g,) = self.rows("--group", "day,task")
         self.assertEqual((g["day"], g["requests"], g["total_tokens"], g["elapsed_ms"]), ("2001-02-03", 6, 600, 30000))
         self.assertEqual(self.rows("--task", "nothing"), [])
-        for bad in (["--group", "secret"], ["--sort", "secret"], ["--status"], ["--since", "yesterday"], ["--nope"], ["--view", "x"]):
+        for bad in (["--group", "secret"], ["--sort", "secret"], ["--status"], ["--since", "yesterday"], ["--nope"], ["--view", "x"],
+                    ["--since", "2001/02/03"], ["--since", "2001-2-3  "], ["--since", "2001-02-30"], ["--task", "a", "--task", "b"],
+                    ["--limit", "codex"], ["--view", "limits", "--task", "a"], ["--view", "limits", "--group", "day"]):
             self.run_bin(*bad, ok=False)
             self.assertTrue(self.err.startswith("usage: "), self.err)
+
+    def test_unknown_sorts_last_either_way(self):
+        self.request("none", usage=None)
+        self.request("big", usage={**USAGE, "input_tokens": 190, "total_tokens": 200})
+        self.request("small")
+        for sort, want in (("total_tokens", ["small", "big", "none"]), ("-total_tokens", ["big", "small", "none"])):
+            self.assertEqual([r["attempt_id"] for r in self.rows(f"--sort={sort}")], want)
+
+    def test_a_day_without_midnight(self):
+        for tz, day in (("America/Santiago", "2024-09-08"), ("Africa/Cairo", "2024-04-26")):
+            self.assertEqual(self.rows("--since", day, tz=tz), [])
 
     # spectra-scenario: usage / Days and times are those of the reader / Midnight in Taipei
     def test_local_day(self):
@@ -176,6 +236,24 @@ class Requests(Report):
             self.assertIn(name, self.err)
         self.assertNotIn(".left.tmp", self.err)
 
+    # spectra-scenario: usage / What cannot be read is named and does not stop the report / A month without permission
+    def test_unreadable_folder(self):
+        self.request("a")
+        march = self.journal / "2001-03"
+        march.mkdir(mode=0o000)
+        (self.journal / "old").mkdir()
+        (self.journal / "old" / "x.start.json").write_text("{cut")
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("2001-03", self.err)
+        self.assertNotIn("old", self.err)
+        march.rmdir()
+        self.journal.chmod(0o000)
+        self.run_bin(ok=False)
+        self.journal.chmod(0o700)
+        self.assertIn("cannot read", self.err)
+        self.run_bin("--journal", str(self.journal / MONTH), journal=False)
+        self.assertIn("no month folder", self.err)
+
     # spectra-scenario: usage / No journal is told apart from an empty result / First use and a mistyped folder
     def test_missing_journal(self):
         self.assertEqual(json.loads(self.run_bin("--format", "json", journal=False)), [])
@@ -194,12 +272,32 @@ class Requests(Report):
         before = out.read_text()
         self.run_bin("--format", "csv", "--output", str(out), ok=False)
         self.assertEqual(out.read_text(), before)
+        self.run_bin("--output", "~/home.md")
+        self.assertTrue((Path(self.tmp.name) / "home.md").is_file())
+
+    def test_a_write_that_fails_leaves_no_half_report(self):
+        self.request("a")
+        out = Path(self.tmp.name) / "half"
+        def small(): resource.setrlimit(resource.RLIMIT_FSIZE, (10, 10))
+        p = subprocess.run([BIN, "--journal", str(self.journal), "--output", str(out)], capture_output=True, text=True, preexec_fn=small, restore_signals=False)
+        self.assertEqual((p.returncode, out.exists()), (2, False), p.stderr)
+        p = subprocess.run(["/bin/sh", "-c", 'exec "$0" --journal "$1" >&-', BIN, str(self.journal)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
 
     def test_table_is_safe_markdown(self):
         self.request("a", task="a|b\n<c>")
         out = self.run_bin()
         self.assertIn("a\\|b \\<c\\>", out)
         self.assertEqual(len([line for line in out.splitlines() if line.startswith("|")]), 3)
+
+    def test_hostile_text(self):
+        self.request("a", task="=1+1", seat="a\u202eb\u009bc", issue="https://x.example")
+        (r,) = csv.DictReader(io.StringIO(self.run_bin("--format", "csv")))
+        self.assertEqual((r["task"], r["total_tokens"]), ("'=1+1", "100"))
+        out = self.run_bin()
+        self.assertIn("a b c", out)
+        self.assertNotIn("https://", out)
 
 
 class Limits(Report):
@@ -226,6 +324,39 @@ class Limits(Report):
         self.limit(20, 81)
         self.limit(30, 82)
         self.assertEqual(self.states(), [("first", None), ("conflict", None), ("conflict", None), ("first", None), ("observed", 1)])
+
+    def test_conflict_in_the_reset_alone(self):
+        self.limit(0, 5, name="x")
+        self.limit(0, 5, name="y", reset=9900)
+        self.assertEqual(self.states(), [("conflict", None)] * 2)
+
+    def test_a_gap_starts_again(self):
+        self.limit(0, 1)
+        self.limit(1, None)
+        self.limit(2, 3)
+        self.limit(3, 3, reset=3)
+        self.limit(4, 4)
+        self.assertEqual(self.states(), [("first", None), ("incomplete", None), ("first", None), ("past its reset", None), ("first", None)])
+
+    def test_without_account_or_window_nothing_is_compared(self):
+        for when in (0, 1):
+            self.limit(when, when, account=None)
+            self.limit(when, when, minutes=None, name=f"w{when}")
+        self.assertEqual(self.states(), [("incomplete", None)] * 4)
+
+    def test_borders_of_an_interval(self):
+        self.request("before", start=0, end=10)
+        self.request("after", start=20, end=30)
+        self.request("inside", start=10, end=20)
+        self.request("opens", start=20, end=None)
+        self.request("whole", start=5, end=25)
+        self.write("back", "start", 50, account="acc")
+        self.write("back", "end", 5, status="completed", elapsed_ms=1)
+        self.request("once", start=11, end=12, rid="r-inside")
+        self.limit(10, 1)
+        self.limit(20, 2)
+        row = self.rows("--view", "limits")[1]
+        self.assertEqual((row["requests_in_interval"], row["open_requests"]), (2, 0))
 
     def test_series_are_separate(self):
         self.limit(0, 10)
@@ -296,6 +427,10 @@ class Events(Report):
         self.assertEqual([(r["thread"], r["increase"]) for r in rows], [("fork", None), ("fork", 400)])
         # a session file repeats the last limits it knew: shown, never compared
         self.assertEqual([(r["state"], r["change"]) for r in self.rows("--view", "limits", *args)], [("repeated", None)] * 2)
+        self.limit(1, 20, account=None)
+        self.assertEqual([r["state"] for r in self.rows("--view", "limits", *args)], ["incomplete", "repeated", "repeated"])
+        self.assertEqual(self.rows("--view", "threads", *self.events(count(1, 150))), [])
+        self.assertIn("session_meta", self.err)
 
     def test_active_read_joins_the_series(self):
         self.limit(0, 20)
@@ -311,6 +446,8 @@ class Events(Report):
         self.assertEqual(len(self.rows("--view", "threads", "--events", str(path))), 1)
         self.assertIn("events.jsonl:2", self.err)
         self.run_bin("--events", str(path) + ".no", ok=False)
+        self.run_bin(*self.events({"method": "other/thing"}))
+        self.assertNotIn("not read", self.err)
 
 
 if __name__ == "__main__":
